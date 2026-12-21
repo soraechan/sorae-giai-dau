@@ -1,8 +1,8 @@
 # frozen_string_literal: true
 
 # name: sorae-giai-dau
-# about: Giải đấu câu cá Sorae – quản lý ca câu, cảnh báo hết giờ, ảnh trao giải và LIVE
-# version: 0.1.4
+# about: Giải đấu câu cá Sorae – nhiều hạng mục trao giải, quản lý ca câu và LIVE
+# version: 0.1.6
 # authors: Sorae.vn
 
 enabled_site_setting :sorae_giai_dau_bat

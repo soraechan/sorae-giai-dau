@@ -93,7 +93,7 @@ export default class TournamentMedia extends Component {
             {{#if this.success}}<p role="status">{{this.success}}</p>{{/if}}
             <div class="sorae-media-logos-list">
               {{#each this.logos as |m|}}
-                <div><img src={{m.url}} alt={{m.label}} /><span>{{m.label}}</span>{{#unless m.shared}}<button class={{if @live "sl-btn" "btn"}} type="button" disabled={{this.busy}} {{on "click" (fn this.remove m.id)}}>Gỡ</button>{{/unless}}</div>
+                <div><img src={{m.url}} alt={{m.label}} /><span>{{m.label}}</span><button class={{if @live "sl-btn" "btn"}} type="button" disabled={{this.busy}} {{on "click" (fn this.remove m.id)}}>Gỡ</button></div>
               {{/each}}
             </div>
             <form class="sorae-media-form" {{on "submit" this.add}}>

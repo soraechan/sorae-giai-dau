@@ -30,16 +30,9 @@ RSpec.describe SoraeTournaments::TournamentsController, type: :request do
     owner_group.add(other_owner)
   end
 
-  def register_pond(name = "Hồ thử nghiệm")
-    post "/giai-dau/ponds.json", params: { pond: { name: name, address: "Hà Nội", description: "Hồ dịch vụ" } }
-    expect(response.status).to eq(201)
-    response.parsed_body
-  end
-
   def create_tournament(custom = {})
     sign_in(owner)
-    pond = register_pond
-    post "/giai-dau/create.json", params: { tournament: attrs.merge(custom).merge(pond_id: pond["id"]) }
+    post "/giai-dau/create.json", params: { tournament: attrs.merge(custom) }
     expect(response.status).to eq(201)
     response.parsed_body["id"]
   end
@@ -65,9 +58,6 @@ RSpec.describe SoraeTournaments::TournamentsController, type: :request do
     expect(response.status).to eq(403)
     sign_in(admin)
     post "/giai-dau/create.json", params: { tournament: attrs }
-    expect(response.status).to eq(422)
-    pond = register_pond("Hồ quản trị")
-    post "/giai-dau/create.json", params: { tournament: attrs.merge(pond_id: pond["id"]) }
     expect(response.status).to eq(201)
     create_tournament
   end
@@ -148,30 +138,47 @@ RSpec.describe SoraeTournaments::TournamentsController, type: :request do
 
   it "rejects invalid dates and out-of-range capacity" do
     sign_in(owner)
-    pond = register_pond
-    post "/giai-dau/create.json", params: { tournament: attrs.merge(capacity: "501", pond_id: pond["id"]) }
+    post "/giai-dau/create.json", params: { tournament: attrs.merge(capacity: "501") }
     expect(response.status).to eq(422)
-    post "/giai-dau/create.json", params: { tournament: attrs.merge(ends_at: attrs[:starts_at], pond_id: pond["id"]) }
+    post "/giai-dau/create.json", params: { tournament: attrs.merge(ends_at: attrs[:starts_at]) }
     expect(response.status).to eq(422)
   end
 
-  it "registers a profile, reserves its slug, and lists only its tournaments" do
-    sign_in(owner)
-    pond = register_pond("Hồ câu Chí Kiên")
-    expect(pond["slug"]).to eq("ho-cau-chi-kien")
-    post "/giai-dau/create.json", params: { tournament: attrs.merge(pond_id: pond["id"]) }
-    expect(response.status).to eq(201)
-    id = response.parsed_body["id"]
-    expect(response.parsed_body["public_path"]).to eq("/giai-dau/ho-cau-chi-kien/#{id}")
-    sign_in(other_owner)
-    post "/giai-dau/create.json", params: { tournament: attrs.merge(pond_id: pond["id"]) }
-    expect(response.status).to eq(422)
-    get "/giai-dau/ho-cau-chi-kien.json"
-    expect(response.parsed_body["items"].map { |t| t["id"] }).to eq([id])
+  it "creates a stable Vietnamese pond-title-date slug without a pond profile" do
+    custom = { pond_name: "Hồ câu Chí Kiên", title: "Giải câu cá khai trương", starts_at: "2026-12-21T06:00", ends_at: "2026-12-21T18:00" }
+    id = create_tournament(custom)
+    path = "/giai-dau/ho-cau-chi-kien-giai-cau-ca-khai-truong-21-12-2026"
+    expect(response.parsed_body["public_path"]).to eq(path)
+    expect(SoraeTournaments::Tournament.find(id).pond_id).to be_nil
+    get "#{path}.json"
+    expect(response.status).to eq(200)
+    expect(response.parsed_body["id"]).to eq(id)
+    get "/giai-dau/list.json"
+    expect(response.parsed_body).not_to have_key("ponds")
+    expect(response.parsed_body["items"].map { |t| t["public_path"] }).to include(path)
+    put "/giai-dau/#{id}/info.json", params: { tournament: { pond_name: "Hồ đổi tên", title: "Giải đổi tên" } }
+    expect(response.status).to eq(200)
+    get "#{path}.json"
+    expect(response.parsed_body.values_at("title", "pond_name", "public_path")).to eq(["Giải đổi tên", "Hồ đổi tên", path])
+    create_tournament(custom)
+    expect(response.parsed_body["public_path"]).to eq("#{path}-2")
+  end
+
+  it "continues serving legacy numeric and pond-plus-ID detail links" do
+    id = create_tournament
+    pond = SoraeTournaments::Pond.create!(owner_id: owner.id, name: "Hồ câu Chí Kiên", slug: "ho-cau-chi-kien", address: "Hà Nội")
+    SoraeTournaments::Tournament.find(id).update!(pond_id: pond.id)
+    get "/giai-dau/#{id}.json"
+    path = response.parsed_body["public_path"]
+    expect(response.status).to eq(200)
     get "/giai-dau/ho-cau-chi-kien/#{id}.json"
     expect(response.status).to eq(200)
+    expect(response.parsed_body["public_path"]).to eq(path)
     get "/giai-dau/ho-cau-khac/#{id}.json"
     expect(response.status).to eq(404)
+    get "/giai-dau/ho-cau-chi-kien.json"
+    expect(response.status).to eq(200)
+    expect(response.parsed_body).to have_key("items")
   end
 
   it "allows a member to withdraw and reapply while open" do
@@ -205,10 +212,7 @@ RSpec.describe SoraeTournaments::TournamentsController, type: :request do
 
   def create_live(overrides = {})
     sign_in(admin)
-    post "/giai-dau/ponds.json", params: { pond: { name: "Hồ thử", address: "Hà Nội" } }
-    expect(response.status).to eq(201)
-    pond_id = response.parsed_body["id"]
-    post "/giai-dau/create.json", params: { tournament: live_attrs.merge(overrides).merge(pond_id: pond_id) }
+    post "/giai-dau/create.json", params: { tournament: live_attrs.merge(overrides) }
     expect(response.status).to eq(201)
     response.parsed_body["id"]
   end
@@ -391,5 +395,99 @@ RSpec.describe SoraeTournaments::TournamentsController, type: :request do
     expect(response.parsed_body["seats"][4]["session_ends_at"]).to be_nil
     post "/giai-dau/#{id}/media.json", params: { kind: "award_photo" }
     expect(response.status).to eq(403)
+  end
+
+  it "supports multiple award categories and separately confirmed manual winners" do
+    categories = [
+      { key: "biggest", kind: "biggest", prize: "1 triệu" },
+      { key: "smallest", kind: "smallest", prize: "500k" },
+      { key: "most", kind: "most", prize: "2 ca" },
+      { key: "encourage", kind: "encouragement", title: "Giải khuyến khích", prize: "1 ca", criteria: "Do chủ hồ xác nhận" },
+      { key: "custom-1", kind: "custom", title: "Cá lên đầu tiên", prize: "Quà lưu niệm", criteria: "Trọng tài xác nhận" },
+    ]
+    id = create_live(award_categories_json: categories.to_json)
+    start_live(id)
+    [[1, "9"], [1, "7"], [1, "6"], [2, "1.5"], [3, "3"], [3, "4"], [4, "3"], [4, "1.0"]].each do |seat, weight|
+      weigh_live(id, seat.to_s, weight)
+      expect(response.status).to eq(200)
+    end
+    weigh_live(id, "4", "3", "Cá trắm")
+    expect(response.status).to eq(200)
+    get "/giai-dau/#{id}.json"
+    data = response.parsed_body
+    expect(data["award_categories"].length).to eq(5)
+    expect(data["biggest"]["seat"]).to eq(1)
+    expect(data["smallest"]["seat"]).to eq(2)
+    expect(data["count_ranking"].map { |r| [r["seat"], r["fish_count"]] }).to eq([[1,3],[3,2],[2,1],[4,1]])
+    expect(data["most"].values_at("seat", "fish_count")).to eq([3,2])
+    expect(data["seats"][2]["most_winner"]).to eq(true)
+
+    post "/giai-dau/#{id}/manual-award.json", params: { award_key: "encourage", seat: "4" }
+    expect(response.status).to eq(422)
+    post "/giai-dau/#{id}/transition.json", params: { target: "finished" }
+    expect(response.status).to eq(200)
+    post "/giai-dau/#{id}/manual-award.json", params: { award_key: "encourage", seat: "1" }
+    expect(response.status).to eq(422)
+    post "/giai-dau/#{id}/manual-award.json", params: { award_key: "encourage", seat: "4", recipient: "Anh Nam", note: "Nhà hồ xác nhận" }
+    expect(response.status).to eq(200)
+    post "/giai-dau/#{id}/manual-award.json", params: { award_key: "custom-1", seat: "4" }
+    expect(response.status).to eq(422)
+    post "/giai-dau/#{id}/manual-award.json", params: { award_key: "custom-1", seat: "5", note: "Giải phụ" }
+    expect(response.status).to eq(200)
+    get "/giai-dau/#{id}.json"
+    awards = response.parsed_body["awards"].index_by { |a| a["key"] }
+    expect(awards["encourage"]["result"].values_at("seat", "recipient")).to eq([4, "Anh Nam"])
+    expect(awards["custom-1"]["result"]["seat"]).to eq(5)
+    expect(awards["custom-1"]["result"]).not_to have_key("confirmed_by_id")
+
+    # After finalizing, prize wording may be corrected but scoring categories cannot change.
+    configured = response.parsed_body["award_categories"]
+    configured[0]["prize"] = "Phần thưởng đã đính chính"
+    put "/giai-dau/#{id}/info.json", params: { tournament: { award_categories_json: configured.to_json } }
+    expect(response.status).to eq(200)
+    put "/giai-dau/#{id}/info.json", params: { tournament: { award_categories_json: configured.drop(1).to_json } }
+    expect(response.status).to eq(422)
+
+    sign_in(spectator)
+    get "/giai-dau/#{id}.json"
+    expect(response.parsed_body["awards"].find { |a| a["key"] == "encourage" }["result"]["seat"]).to eq(4)
+    post "/giai-dau/#{id}/manual-award.json", params: { award_key: "encourage", seat: "7" }
+    expect(response.status).to eq(403)
+  end
+
+  it "supports a count-only event, excludes voided catches and allows multiple wins when configured" do
+    categories = [
+      { key: "most", kind: "most", prize: "2 ca" },
+      { key: "custom", kind: "custom", title: "Giải phụ", prize: "Quà" },
+    ]
+    id = create_live(award_categories_json: categories.to_json, one_award_per_seat: "false")
+    start_live(id)
+    [[8, "3"], [8, "4"], [9, "6"], [9, "5"]].each do |seat, weight|
+      weigh_live(id, seat.to_s, weight)
+      expect(response.status).to eq(200)
+    end
+    last = SoraeTournaments::Weighing.where(tournament_id: id, seat: 9).order(:id).last
+    post "/giai-dau/#{id}/weighings/#{last.id}/void.json", params: { reason: "Cân trùng" }
+    expect(response.status).to eq(200)
+    get "/giai-dau/#{id}.json"
+    expect(response.parsed_body.values_at("show_biggest", "show_smallest", "show_most")).to eq([false,false,true])
+    expect(response.parsed_body["most"].values_at("seat","fish_count")).to eq([8,2])
+    post "/giai-dau/#{id}/transition.json", params: { target: "finished" }
+    expect(response.status).to eq(200)
+    post "/giai-dau/#{id}/manual-award.json", params: { award_key: "custom", seat: "8" }
+    expect(response.status).to eq(200)
+  end
+
+  it "rejects an invalid award configuration" do
+    sign_in(admin)
+    [
+      "not JSON",
+      [].to_json,
+      [{ key: "m1", kind: "most" }, { key: "m2", kind: "most" }].to_json,
+      [{ key: "x", kind: "custom", title: "" }].to_json
+    ].each do |invalid|
+      post "/giai-dau/create.json", params: { tournament: live_attrs.merge(award_categories_json: invalid) }
+      expect(response.status).to eq(422)
+    end
   end
 end

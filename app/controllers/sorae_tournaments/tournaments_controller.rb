@@ -7,12 +7,12 @@ require "bigdecimal"
 module ::SoraeTournaments
   class TournamentsController < ::ApplicationController
     requires_plugin PLUGIN_NAME
-    requires_login except: [:index, :show, :pond_show, :pond_tournament]
-    before_action :load_tournament, except: [:index, :create, :pond_show, :create_pond, :update_pond, :pond_logo]
-    before_action :require_manager, only: [:update, :update_info, :add_media, :remove_media, :decision, :result, :transition, :draw, :live_count, :weigh, :void_weighing, :seat_status]
+    requires_login except: [:index, :show, :slug_show, :pond_tournament]
+    before_action :load_tournament, except: [:index, :create, :slug_show]
+    before_action :require_manager, only: [:update, :update_info, :add_media, :remove_media, :decision, :result, :transition, :draw, :live_count, :weigh, :void_weighing, :seat_status, :manual_award]
     before_action :require_registered_mode, only: [:register, :withdraw, :decision, :result, :draw]
-    before_action :require_live_mode, only: [:live_count, :weigh, :void_weighing, :seat_status]
-    before_action :require_active_user, except: [:index, :show, :pond_show, :pond_tournament]
+    before_action :require_live_mode, only: [:live_count, :weigh, :void_weighing, :seat_status, :manual_award]
+    before_action :require_active_user, except: [:index, :show, :slug_show, :pond_tournament]
     rescue_from ActiveRecord::RecordInvalid, with: :validation_error
     rescue_from ArgumentError, with: :invalid_value
 
@@ -40,17 +40,15 @@ module ::SoraeTournaments
 
       # ApplicationController renders the normal Discourse Ember shell for HTML.
       page = [params[:page].to_i, 1].max.clamp(1, 10_000)
-      scope = Tournament.includes(:owner, :pond).order(created_at: :desc, id: :desc)
+      scope = Tournament.includes(:owner).order(created_at: :desc, id: :desc)
       items = scope.offset((page - 1) * 30).limit(31).to_a
       counts = Registration.where(tournament_id: items.map(&:id), status: "approved").group(:tournament_id).count
       render json: {
         items: items.first(30).map { |t| summary(t, counts.fetch(t.id, 0)) },
         can_create: can_create?,
-        ponds: Pond.includes(:logo_upload).order(:name, :id).offset((page - 1) * 30).limit(30).map { |p| pond_row(p) },
-        my_ponds: can_create? ? owned_ponds.map { |p| pond_row(p) } : [],
         logged_in: current_user.present?,
         page: page,
-        has_more: items.length > 30 || Pond.count > page * 30,
+        has_more: items.length > 30,
       }
     end
 
@@ -60,64 +58,24 @@ module ::SoraeTournaments
 
     def create
       raise Discourse::InvalidAccess unless can_create?
-      pond = owned_ponds.find_by(id: params.dig(:tournament, :pond_id))
-      check!(pond.present?, "Hãy đăng ký hoặc chọn hồ câu thuộc tài khoản của bạn trước.")
-      t = Tournament.create!(tournament_params.merge(owner_id: pond.owner_id, status: "open",
-        pond: pond, pond_name: pond.name, address: pond.address))
+      t = Tournament.create!(tournament_params.merge(owner_id: current_user.id, status: "open"))
       render json: { id: t.id, public_path: tournament_path(t) }, status: :created
-    end
-
-    def create_pond
-      raise Discourse::InvalidAccess unless can_create?
-      attrs = params.require(:pond).permit(:name, :address, :description).to_h.symbolize_keys
-      check!(attrs[:name].present?, "Hãy nhập tên hồ.")
-      name = attrs[:name].to_s.strip
-      base = name.tr("đĐ", "dD").parameterize[0, 145].sub(/-+\z/, "").presence || "ho-cau"
-      base = "ho-cau-#{base}" unless base.start_with?("ho-cau-")
-      base = "ho-cau-#{current_user.id}" if base == "ho-cau"
-      check!(!Pond.where(owner_id: current_user.id).where("LOWER(name) = ?", name.downcase).exists?, "Bạn đã đăng ký hồ này.")
-      slug = base
-      number = 1
-      while Pond.exists?(slug: slug)
-        number += 1
-        slug = "#{base}-#{number}"
-      end
-      pond = Pond.create!(attrs.merge(name: name, owner_id: current_user.id, slug: slug))
-      render json: pond_row(pond), status: :created
     rescue ActiveRecord::RecordNotUnique
-      raise RuleViolation, "Tên đường dẫn vừa được đăng ký. Vui lòng thử lại."
+      raise RuleViolation, "Đường dẫn giải vừa được sử dụng. Vui lòng thử lại."
     end
 
-    def update_pond
-      pond = manageable_pond!
-      pond.update!(params.require(:pond).permit(:name, :address, :description))
-      success
-    end
-
-    def pond_logo
-      pond = manageable_pond!
-      pond.with_lock do
-        if params[:remove] == "true"
-          pond.update!(logo_upload: nil)
-        else
-          upload = receive_photo(params[:photo_data])
-          check!(upload.present?, "Hãy chọn ảnh logo.")
-          pond.update!(logo_upload: upload)
-        end
+    # Public, stable slug; legacy pond profile URLs lead back to the flat list.
+    def slug_show
+      t = Tournament.find_by(public_slug: params[:tournament_slug])
+      if t
+        return render("default/empty") unless request.format.json? || request.xhr?
+        return render json: detail(t)
       end
-      success
-    end
-
-    def pond_show
-      return render("default/empty") unless request.format.json? || request.xhr?
-      pond = Pond.find_by(slug: params[:pond_slug])
-      raise Discourse::NotFound unless pond
-      page = [params[:page].to_i, 1].max.clamp(1, 10_000)
-      scope = pond.tournaments.includes(:owner, :pond).order(Arel.sql("CASE sorae_tournaments.status WHEN 'running' THEN 0 WHEN 'open' THEN 1 WHEN 'closed' THEN 2 ELSE 3 END"), created_at: :desc, id: :desc)
-      items = scope.offset((page - 1) * 30).limit(31).to_a
-      render json: { pond: pond_row(pond), items: items.first(30).map { |t| summary(t) }, page: page,
-        has_more: items.length > 30, can_create: can_create? && (current_user.admin? || pond.owner_id == current_user.id),
-        my_ponds: can_create? ? owned_ponds.map { |p| pond_row(p) } : [] }
+      if Pond.exists?(slug: params[:tournament_slug])
+        return index if request.format.json? || request.xhr?
+        return redirect_to("/giai-dau")
+      end
+      raise Discourse::NotFound
     end
 
     def pond_tournament
@@ -133,7 +91,6 @@ module ::SoraeTournaments
         check!(!@tournament.registrations.exists?, "Đã có người đăng ký. Không được thay đổi điều lệ hoặc thông tin giải.")
         check!(!@tournament.weighings.exists?, "Giải đã có kết quả cân.")
         attrs = tournament_params
-        attrs.merge!(pond_name: @tournament.pond.name, address: @tournament.pond.address) if @tournament.pond
         if @tournament.mode != attrs[:mode]
           check!(@tournament.manual_count.zero? && !@tournament.seat_events.exists?, "Giải đã có suất đặt hoặc lịch sử nhận ô. Không thể đổi chế độ.")
         end
@@ -148,11 +105,18 @@ module ::SoraeTournaments
     def update_info
       @tournament.with_lock do
         attrs = params.require(:tournament).permit(:title, :pond_name, :address, :fishing_type, :fee_text,
-          :rules, :prizes, :award_biggest, :award_smallest, :seat_warning_minutes).to_h.symbolize_keys
+          :rules, :prizes, :award_biggest, :award_smallest, :seat_warning_minutes, :award_categories_json).to_h.symbolize_keys
         attrs[:fee_text] = attrs[:fee_text].to_s.strip.presence if attrs.key?(:fee_text)
         attrs[:fee_vnd] = 0 if attrs.key?(:fee_text)
         attrs[:seat_warning_minutes] = parse_number(attrs[:seat_warning_minutes]) if attrs.key?(:seat_warning_minutes)
-        attrs.except!(:pond_name, :address) if @tournament.pond
+        if attrs.key?(:award_categories_json)
+          check!(@tournament.live?, "Hạng mục này chỉ dành cho giải LIVE.")
+          proposed = parse_award_config(attrs.delete(:award_categories_json))
+          current = AwardConfiguration.effective(@tournament)
+          check!(current.map { |c| c.except("prize") } == proposed.map { |c| c.except("prize") },
+            "Sau khi khóa thể thức, chỉ được sửa nội dung phần thưởng, không đổi hạng mục hoặc tiêu chí.")
+          attrs.merge!(award_config_attrs(proposed))
+        end
         @tournament.update!(attrs)
       end
       success
@@ -169,23 +133,25 @@ module ::SoraeTournaments
         end
         upload = receive_photo(params[:photo_data])
         check!(upload.present?, "Hãy chọn ảnh.")
-        if kind == "pond_logo" && @tournament.pond
-          pond = @tournament.pond
-          pond.with_lock { pond.update!(logo_upload: upload) }
-          @tournament.media_items.where(kind: kind).destroy_all
-        else
-          @tournament.media_items.where(kind: kind).destroy_all if kind != "award_photo"
-          @tournament.media_items.create!(kind: kind, upload: upload, caption: caption, created_by_id: current_user.id)
-        end
+        @tournament.media_items.where(kind: kind).destroy_all if kind != "award_photo"
+        @tournament.media_items.create!(kind: kind, upload: upload, caption: caption, created_by_id: current_user.id)
+        @tournament.update!(suppress_legacy_pond_logo: true) if kind == "pond_logo"
       end
       success
     end
 
     def remove_media
       @tournament.with_lock do
-        item = @tournament.media_items.find_by(id: params[:media_id])
-        raise Discourse::NotFound unless item
-        item.destroy!
+        if params[:media_id] == "legacy-pond-logo"
+          raise Discourse::NotFound unless @tournament.pond&.logo_upload && !@tournament.suppress_legacy_pond_logo
+          @tournament.update!(suppress_legacy_pond_logo: true)
+          @tournament.media_items.where(kind: "pond_logo").destroy_all
+        else
+          item = @tournament.media_items.find_by(id: params[:media_id])
+          raise Discourse::NotFound unless item
+          @tournament.update!(suppress_legacy_pond_logo: true) if item.kind == "pond_logo"
+          item.destroy!
+        end
       end
       success
     end
@@ -402,6 +368,39 @@ module ::SoraeTournaments
       success
     end
 
+    # Manual awards can be confirmed separately after scoring has been finalized.
+    # The recipient seat is mandatory so the per-seat award limit can be enforced.
+    def manual_award
+      @tournament.with_lock do
+        t = @tournament
+        check!(t.status == "finished", "Hãy kết thúc và chốt bảng xếp hạng trước khi xác nhận giải thủ công.")
+        categories = AwardConfiguration.effective(t)
+        category = categories.find { |c| c["key"] == params[:award_key] && AwardConfiguration.manual?(c) }
+        check!(category.present?, "Không tìm thấy hạng mục thủ công.")
+        results = t.manual_award_results.deep_dup
+        if params[:remove] == "true"
+          results.delete(category["key"])
+        else
+          seat = parse_number(params[:seat])
+          check!(seat.between?(1, t.capacity), "Ô nhận giải không hợp lệ.")
+          recipient = AwardConfiguration.field(params[:recipient], 100)
+          note = AwardConfiguration.field(params[:note], 500)
+          if t.one_award_per_seat
+            auto = automatic_awards(t, categories)
+            used = [auto[:biggest]&.seat, auto[:smallest]&.seat, auto[:most]&.dig(:seat)].compact
+            results.each { |key, row| used << row["seat"] if key != category["key"] }
+            check!(!used.include?(seat), "Ô đã nhận một giải khác. Điều lệ mỗi ô chỉ nhận một giải.")
+          end
+          results[category["key"]] = { "seat" => seat, "recipient" => recipient, "note" => note,
+            "confirmed_at" => Time.current.iso8601, "confirmed_by_id" => current_user.id }
+        end
+        t.update!(manual_award_results: results)
+      end
+      success
+    rescue ArgumentError => e
+      raise RuleViolation, e.message
+    end
+
     private
 
     def transition_live!(target)
@@ -532,7 +531,7 @@ module ::SoraeTournaments
         :title, :pond_name, :address, :fishing_type, :starts_at, :ends_at,
         :fee_vnd, :fee_text, :capacity, :rules, :prizes, :mode,
         :award_biggest, :award_smallest, :award_mode, :qualifying_species,
-        :min_weight_kg, :one_award_per_seat, :photo_required, :seat_warning_minutes,
+        :min_weight_kg, :one_award_per_seat, :photo_required, :seat_warning_minutes, :award_categories_json,
       )
       attrs = p.to_h.symbolize_keys
       attrs[:starts_at] = parse_datetime(p[:starts_at])
@@ -548,7 +547,57 @@ module ::SoraeTournaments
       attrs[:photo_required] = p[:photo_required] == "true"
       attrs[:capacity] = parse_number(p[:capacity])
       attrs[:seat_warning_minutes] = parse_number(p[:seat_warning_minutes]) if p.key?(:seat_warning_minutes)
+      if p.key?(:award_categories_json)
+        check!(attrs[:mode] == "live", "Hạng mục này chỉ dành cho giải LIVE.")
+        attrs.merge!(award_config_attrs(parse_award_config(p[:award_categories_json])))
+      elsif @tournament && @tournament.award_categories.present?
+        # An older client cannot inadvertently replace a new-format scoring configuration.
+        attrs[:award_mode] = @tournament.award_mode
+        attrs[:award_biggest] = @tournament.award_biggest
+        attrs[:award_smallest] = @tournament.award_smallest
+      end
+      if attrs[:mode] != "live"
+        attrs[:award_categories] = nil
+        attrs[:manual_award_results] = {}
+      end
+      attrs.delete(:award_categories_json)
       attrs
+    end
+
+    def parse_award_config(raw)
+      AwardConfiguration.parse(raw)
+    rescue ArgumentError => e
+      raise RuleViolation, e.message
+    end
+
+    def award_config_attrs(categories)
+      biggest = categories.find { |c| c["kind"] == "biggest" }
+      smallest = categories.find { |c| c["kind"] == "smallest" }
+      # award_mode is retained for compatibility with the old database constraint.
+      mode = biggest && smallest ? "both" : (smallest ? "smallest" : "biggest")
+      { award_categories: categories, award_mode: mode,
+        award_biggest: biggest && biggest["prize"], award_smallest: smallest && smallest["prize"] }
+    end
+
+    # Award ranking is derived from confirmed, qualifying, non-void fish, independently of occupancy.
+    # Fixed order maintains the original preference of the largest award.
+    def automatic_awards(t, categories, eligible = t.weighings.eligible)
+      kinds = categories.map { |c| c["kind"] }
+      used = []
+      biggest = kinds.include?("biggest") ? eligible.order(weight_grams: :desc, weighed_at: :asc, id: :asc).includes(:photo_upload).first : nil
+      used << biggest.seat if biggest && t.one_award_per_seat
+      small_scope = used.empty? ? eligible : eligible.where.not(seat: used)
+      smallest = kinds.include?("smallest") ? small_scope.order(weight_grams: :asc, weighed_at: :asc, id: :asc).includes(:photo_upload).first : nil
+      used << smallest.seat if smallest && t.one_award_per_seat
+      # On count ties, the seat that reached that final count earlier wins; then lower seat number.
+      counts = if kinds.include?("most")
+        eligible.group(:seat).order(Arel.sql("COUNT(*) DESC, MAX(weighed_at) ASC, seat ASC"))
+          .pluck(:seat, Arel.sql("COUNT(*)")).each_with_index.map { |(seat, count), i| { seat: seat.to_i, fish_count: count.to_i, rank: i + 1 } }
+      else
+        []
+      end
+      most = counts.find { |row| !used.include?(row[:seat]) }
+      { biggest: biggest, smallest: smallest, most: most, count_ranking: counts }
     end
 
     def datetime_local(value)
@@ -559,34 +608,15 @@ module ::SoraeTournaments
       value.in_time_zone("Asia/Ho_Chi_Minh").strftime("%d/%m/%Y · %H:%M")
     end
 
-    def owned_ponds
-      current_user.admin? ? Pond.order(:name, :id) : Pond.where(owner_id: current_user.id).order(:name, :id)
-    end
-
-    def manageable_pond!
-      raise Discourse::InvalidAccess unless can_create?
-      pond = owned_ponds.find_by(id: params[:pond_id])
-      raise Discourse::NotFound unless pond
-      pond
-    end
-
-    def pond_row(pond)
-      logo = pond.logo_upload
-      { id: pond.id, name: pond.name, slug: pond.slug, address: pond.address, description: pond.description,
-        link: "/giai-dau/#{pond.slug}", logo_url: logo && !logo.secure? ? Discourse.store.cdn_url(logo.url) : nil,
-        tournament_count: pond.tournaments.count,
-        can_manage: can_create? && (current_user.admin? || pond.owner_id == current_user.id) }
-    end
-
     def tournament_path(t)
-      t.pond ? "/giai-dau/#{t.pond.slug}/#{t.id}" : "/giai-dau?id=#{t.id}"
+      "/giai-dau/#{t.public_slug}"
     end
 
     def summary(t, count = nil)
       count = t.live? ? t.manual_count : (count || t.approved.count)
       {
-        id: t.id, title: t.title, pond_name: t.pond&.name || t.pond_name, address: t.pond&.address || t.address,
-        pond_id: t.pond_id, pond_link: t.pond && "/giai-dau/#{t.pond.slug}", public_path: tournament_path(t),
+        id: t.id, title: t.title, pond_name: t.pond_name, address: t.address,
+        public_path: tournament_path(t),
         fishing_type: t.fishing_type, owner: t.owner&.username || "Tài khoản đã xóa",
         starts_at: datetime_local(t.starts_at), ends_at: datetime_local(t.ends_at),
         starts_label: datetime_display(t.starts_at), ends_label: datetime_display(t.ends_at),
@@ -624,11 +654,13 @@ module ::SoraeTournaments
         next unless upload && !upload.secure?
         { id: item.id, kind: item.kind, caption: item.caption, url: Discourse.store.cdn_url(upload.url) }
       end
+      pond_logo = images.find { |i| i[:kind] == "pond_logo" }
+      legacy = t.pond&.logo_upload
+      if !t.suppress_legacy_pond_logo && legacy && !legacy.secure?
+        pond_logo = { id: "legacy-pond-logo", kind: "pond_logo", url: Discourse.store.cdn_url(legacy.url) }
+      end
       { media: images, event_logo: images.find { |i| i[:kind] == "event_logo" },
-        pond_logo: t.pond&.logo_upload && !t.pond.logo_upload.secure? ?
-          { id: nil, kind: "pond_logo", url: Discourse.store.cdn_url(t.pond.logo_upload.url), shared: true } :
-          images.find { |i| i[:kind] == "pond_logo" },
-        award_photos: images.select { |i| i[:kind] == "award_photo" } }
+        pond_logo: pond_logo, award_photos: images.select { |i| i[:kind] == "award_photo" } }
     end
 
     def detail(t)
@@ -666,17 +698,31 @@ module ::SoraeTournaments
       valid = t.weighings.valid_records
       eligible = t.weighings.eligible
       # Only the best eligible fish per seat belongs on the overall ranking.
-      direction = t.award_mode == "smallest" ? :asc : :desc
+      categories = AwardConfiguration.effective(t)
+      kinds = categories.map { |c| c["kind"] }
+      direction = kinds.include?("smallest") && !kinds.include?("biggest") ? :asc : :desc
       best = eligible.select("DISTINCT ON (seat) sorae_tournament_weighings.*")
         .order(:seat, weight_grams: direction, weighed_at: :asc, id: :asc)
         .includes(:photo_upload).to_a
         .sort_by { |r| [direction == :asc ? r.weight_grams : -r.weight_grams, r.weighed_at, r.id] }
-      biggest = t.award_mode == "smallest" ? nil : best.first
-      smallest_scope = eligible
-      if t.one_award_per_seat && biggest && t.award_mode == "both"
-        smallest_scope = smallest_scope.where.not(seat: biggest.seat)
+      automatic = automatic_awards(t, categories, eligible)
+      biggest = automatic[:biggest]
+      smallest = automatic[:smallest]
+      most = automatic[:most]
+      count_ranking = automatic[:count_ranking]
+      count_by_seat = count_ranking.index_by { |r| r[:seat] }
+      manual_results = t.manual_award_results || {}
+      awards = categories.map do |category|
+        result = case category["kind"]
+        when "biggest" then biggest && weighing_row(biggest)
+        when "smallest" then smallest && weighing_row(smallest)
+        when "most" then most
+        else
+          value = manual_results[category["key"]]
+          value && value.except("confirmed_by_id")
+        end
+        category.merge("manual" => AwardConfiguration.manual?(category), "result" => result)
       end
-      smallest = t.award_mode == "biggest" ? nil : smallest_scope.order(weight_grams: :asc, weighed_at: :asc, id: :asc).includes(:photo_upload).first
       seat_counts = valid.group(:seat).count
       best_by_seat = best.index_by(&:seat)
       occupied = t.seat_assignments.occupied.index_by(&:seat)
@@ -684,7 +730,7 @@ module ::SoraeTournaments
       photo_by_seat = valid.where.not(photo_upload_id: nil)
         .select("DISTINCT ON (seat) sorae_tournament_weighings.*")
         .order(:seat, weighed_at: :desc, id: :desc).includes(:photo_upload).to_a.index_by(&:seat)
-      top_ranks = t.award_mode == "smallest" ? {} : best.first(3).each_with_index.to_h { |r, i| [r.seat, i + 1] }
+      top_ranks = kinds.include?("biggest") ? best.first(3).each_with_index.to_h { |r, i| [r.seat, i + 1] } : {}
       history = t.weighings
       history = history.valid_records unless manage
       if params[:seat].present?
@@ -699,6 +745,10 @@ module ::SoraeTournaments
         seat_warning_minutes: t.seat_warning_minutes,
         manual_count: t.manual_count, occupied_count: occupied.size, vacant_count: t.capacity - occupied.size, award_mode: t.award_mode,
         award_biggest: t.award_biggest, award_smallest: t.award_smallest,
+        award_categories: categories, awards: awards,
+        show_biggest: kinds.include?("biggest"), show_smallest: kinds.include?("smallest"),
+        show_most: kinds.include?("most"), ranking_smallest: direction == :asc,
+        most: most, count_ranking: count_ranking,
         qualifying_species: t.qualifying_species, min_weight_kg: (t.min_weight_grams / 1000.0).to_s,
         one_award_per_seat: t.one_award_per_seat, photo_required: t.photo_required,
         actual_started_at: t.actual_started_at && datetime_display(t.actual_started_at),
@@ -721,6 +771,9 @@ module ::SoraeTournaments
             session_starts_iso: manage && person&.session_starts_at ? person.session_starts_at.iso8601 : nil,
             weight_grams: best_by_seat[n]&.weight_grams,
             top_rank: top_ranks[n],
+            eligible_fish_count: count_by_seat[n]&.dig(:fish_count),
+            most_winner: most&.dig(:seat) == n,
+            manual_awards: awards.filter_map { |award| award["title"] if award["manual"] && award["result"]&.dig("seat") == n },
             min_weight_grams: smallest&.seat == n ? smallest.weight_grams : nil,
             photo_url: photo && !photo.secure? ? Discourse.store.cdn_url(photo.url) : nil,
           }

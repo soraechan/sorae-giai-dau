@@ -15,6 +15,7 @@ import ShareTournament from "./sorae-share-tournament";
 export default class LiveBoard extends Component {
   @tracked data;
   @tracked busy = false;
+  @tracked activeAwardKey = null;
   @tracked error = "";
   @tracked sync_error = false;
   @tracked now = Date.now();
@@ -66,10 +67,48 @@ export default class LiveBoard extends Component {
   get isFinished() { return this.data.status === "finished"; }
   get showManage() { return this.data.can_manage && !this.tv; }
   get canChangeCount() { return this.showManage && (this.isOpen || this.isRunning); }
-  get showBiggest() { return this.data.award_mode !== "smallest"; }
-  get showSmallest() { return this.data.award_mode !== "biggest"; }
-  get biggest() { return this.data.biggest ? this.decorate(this.data.biggest) : null; }
-  get smallest() { return this.data.smallest ? this.decorate(this.data.smallest) : null; }
+  get showBiggest() { return this.data.show_biggest; }
+  get showSmallest() { return this.data.show_smallest; }
+  get showMost() { return this.data.show_most; }
+  get canConfirmAwards() { return this.showManage && this.isFinished; }
+  get hasManualAwards() { return (this.data.awards || []).some((a) => a.manual); }
+  get awards() {
+    return (this.data.awards || []).map((a) => ({
+      ...a,
+      isCount: a.kind === "most",
+      isWeight: ["biggest", "smallest"].includes(a.kind),
+      result: a.result ? { ...a.result, weight_label: formatKg(a.result.weight_grams), clock: formatTime(a.result.weighed_at),
+        confirmed_label: a.result.confirmed_at ? new Date(a.result.confirmed_at).toLocaleString("vi-VN", { timeZone: "Asia/Ho_Chi_Minh" }) : "" } : null,
+      activeError: this.activeAwardKey === a.key ? this.error : "",
+      editing: this.activeAwardKey === a.key,
+    }));
+  }
+  get countRanking() {
+    const rows = this.data.count_ranking || [];
+    return this.tv ? rows.slice(0, 10) : rows;
+  }
+  @action openManualAward(key) {
+    this.activeAwardKey = this.activeAwardKey === key ? null : key;
+    this.error = "";
+  }
+  @action confirmManualAward(key, event) {
+    event.preventDefault();
+    if (!this.canConfirmAwards || !window.confirm("Xác nhận công bố ô nhận hạng mục này?")) { return; }
+    const payload = Object.fromEntries(new FormData(event.currentTarget));
+    payload.award_key = key;
+    this.perform(async () => {
+      await ajax(`/giai-dau/${this.data.id}/manual-award.json`, { type: "POST", data: payload });
+      this.activeAwardKey = null;
+    });
+  }
+  @action removeManualAward(key) {
+    if (!this.canConfirmAwards || !window.confirm("Gỡ kết quả của hạng mục này?")) { return; }
+    this.activeAwardKey = key;
+    this.perform(async () => {
+      await ajax(`/giai-dau/${this.data.id}/manual-award.json`, { type: "POST", data: { award_key: key, remove: "true" } });
+      this.activeAwardKey = null;
+    });
+  }
   get ranking() {
     const rows = this.data.ranking.map((r) => this.decorate(r));
     return this.tv ? rows.slice(0, 10) : rows;
@@ -209,7 +248,7 @@ export default class LiveBoard extends Component {
     const ss = String(remaining % 60).padStart(2, "0");
     return `${hh}:${mm}:${ss}`;
   }
-  get rankingTitle() { return this.data.award_mode === "smallest" ? "Xếp hạng cá nhỏ theo ô" : "Xếp hạng cá lớn theo ô"; }
+  get rankingTitle() { return this.data.ranking_smallest ? "Xếp hạng cá nhỏ theo ô" : "Xếp hạng cá lớn theo ô"; }
   get selectedSeatLabel() { return this.activeSeat ? `Nhật ký ô ${this.activeSeat}` : "Nhật ký cân cá"; }
   get eligibleText() {
     const fish = this.data.qualifying_species || "Mọi loại cá";
@@ -442,7 +481,7 @@ export default class LiveBoard extends Component {
           <div>
           <div class="sl-live-status" data-status={{this.data.status}}>{{this.data.status_label}} · SORAE LIVE</div>
           <h1>{{this.data.title}}</h1>
-          <p>{{#if this.data.pond_link}}<a href={{this.data.pond_link}}>{{this.data.pond_name}}</a>{{else}}{{this.data.pond_name}}{{/if}} · {{this.data.address}}</p>
+          <p>{{this.data.pond_name}} · {{this.data.address}}</p>
           </div>
         </div>
         <div class="sl-header-actions">
@@ -514,30 +553,70 @@ export default class LiveBoard extends Component {
         </section>
       {{/if}}
 
-      <div class="sl-awards">
-        {{#if this.showBiggest}}
-          <article class="sl-award sl-biggest">
-            <div class="sl-award-head"><span>🐟 Cá to nhất</span><span>{{if this.isFinished "Chung cuộc" "Đang dẫn đầu"}}</span></div>
-            {{#if this.biggest}}
-              <div class="sl-award-main"><div><span>Ô câu</span><strong>{{this.biggest.seat}}</strong></div><div><span>Trọng lượng</span><strong>{{this.biggest.weight_label}}</strong><small>{{this.biggest.clock}} · {{this.biggest.species}}</small></div></div>
-            {{else}}
-              <p class="sl-no-result">Chưa có cá đủ điều kiện</p>
-            {{/if}}
-            <div class="sl-prize">{{if this.data.award_biggest this.data.award_biggest "Chưa công bố phần thưởng"}}</div>
-          </article>
-        {{/if}}
-        {{#if this.showSmallest}}
-          <article class="sl-award sl-smallest">
-            <div class="sl-award-head"><span>🐟 Cá nhỏ nhất</span><span>{{if this.isFinished "Chung cuộc" "Đang dẫn đầu"}}</span></div>
-            {{#if this.smallest}}
-              <div class="sl-award-main"><div><span>Ô câu</span><strong>{{this.smallest.seat}}</strong></div><div><span>Trọng lượng</span><strong>{{this.smallest.weight_label}}</strong><small>{{this.smallest.clock}} · {{this.smallest.species}}</small></div></div>
-            {{else}}
-              <p class="sl-no-result">Chưa có cá đủ điều kiện</p>
-            {{/if}}
-            <div class="sl-prize">{{if this.data.award_smallest this.data.award_smallest "Chưa công bố phần thưởng"}}</div>
-          </article>
-        {{/if}}
-      </div>
+      <section class="sl-award-section">
+        <div class="sl-section-head"><h2>Hạng mục trao giải</h2><span class="sl-muted">{{if this.isFinished "Kết quả chung cuộc" "Kết quả tạm thời"}}</span></div>
+        {{#if this.data.one_award_per_seat}}<p class="sl-muted">Mỗi ô chỉ nhận một giải. Ưu tiên: cá to → cá nhỏ → nhiều cá → giải thủ công.</p>{{/if}}
+        <div class="sl-awards">
+          {{#each this.awards key="key" as |award|}}
+            <article class="sl-award" data-kind={{award.kind}}>
+              <div class="sl-award-head"><span>{{award.title}}</span><span>{{if award.manual "Chủ hồ xác nhận" (if this.isFinished "Chung cuộc" "Đang dẫn đầu")}}</span></div>
+              {{#if award.criteria}}<p class="sl-muted">{{award.criteria}}</p>{{/if}}
+              {{#if award.result}}
+                <div class="sl-award-main">
+                  <div><span>Ô câu</span><strong>{{award.result.seat}}</strong></div>
+                  <div>
+                    {{#if award.isWeight}}
+                      <span>Trọng lượng</span><strong>{{award.result.weight_label}}</strong><small>{{award.result.clock}} · {{award.result.species}}</small>
+                    {{else if award.isCount}}
+                      <span>Cá đủ điều kiện</span><strong>{{award.result.fish_count}} con</strong>
+                    {{else}}
+                      {{#if award.result.recipient}}<span>Cần thủ</span><b>{{award.result.recipient}}</b>{{/if}}
+                      {{#if award.result.note}}<small>{{award.result.note}}</small>{{/if}}
+                      <small>Đã xác nhận {{award.result.confirmed_label}}</small>
+                    {{/if}}
+                  </div>
+                </div>
+              {{else}}
+                <p class="sl-no-result">{{if award.manual "Chờ nhà hồ xác nhận" "Chưa có ô đủ điều kiện"}}</p>
+              {{/if}}
+              <div class="sl-prize">{{if award.prize award.prize "Chưa công bố phần thưởng"}}</div>
+              {{#if award.manual}}
+                {{#if this.canConfirmAwards}}
+                  <div class="sl-header-actions">
+                    <button class="sl-btn sl-primary" type="button" disabled={{this.busy}} {{on "click" (fn this.openManualAward award.key)}}>{{if award.result "Sửa kết quả" "Xác nhận nhận giải"}}</button>
+                    {{#if award.result}}<button class="sl-btn" type="button" disabled={{this.busy}} {{on "click" (fn this.removeManualAward award.key)}}>Gỡ kết quả</button>{{/if}}
+                  </div>
+                  {{#if award.editing}}
+                    {{#if award.activeError}}<p class="sl-warning" role="alert">{{award.activeError}}</p>{{/if}}
+                    <form class="sl-manual-award-form" {{on "submit" (fn this.confirmManualAward award.key)}}>
+                      <label>Ô nhận giải<input name="seat" type="number" min="1" max={{this.data.capacity}} step="1" required value={{award.result.seat}} /></label>
+                      <label>Tên cần thủ công khai (không bắt buộc)<input name="recipient" maxlength="100" value={{award.result.recipient}} /></label>
+                      <label>Thành tích / lý do trao giải<textarea name="note" maxlength="500" rows="2">{{award.result.note}}</textarea></label>
+                      <button class="sl-btn sl-primary" type="submit" disabled={{this.busy}}>Lưu và công bố</button>
+                    </form>
+                  {{/if}}
+                {{/if}}
+              {{/if}}
+            </article>
+          {{/each}}
+        </div>
+        {{#if this.hasManualAwards}}{{#unless this.isFinished}}<p class="sl-muted">Giải thủ công do nhà hồ xác nhận sau khi chốt kết quả.</p>{{/unless}}{{/if}}
+      </section>
+      {{#if this.showMost}}
+        <section class="sl-panel">
+          <div class="sl-section-head"><h2>Xếp hạng số cá đủ điều kiện</h2><span class="sl-muted">{{if this.isFinished "Chính thức" "Tạm thời"}}</span></div>
+          <div class="sl-table-wrap">
+            <table class="sl-table">
+              <thead><tr><th>Hạng</th><th>Ô</th><th>Số cá đủ điều kiện</th></tr></thead>
+              <tbody>
+                {{#each this.countRanking as |r|}}<tr><td>{{r.rank}}</td><td><strong>Ô {{r.seat}}</strong></td><td>{{r.fish_count}} con</td></tr>
+                {{else}}<tr><td colspan="3">Chưa có cá đủ điều kiện.</td></tr>{{/each}}
+              </tbody>
+            </table>
+          </div>
+          <p class="sl-muted">Bảng hiển thị số cá thực tế; người nhận giải có thể khác hạng 1 nếu áp dụng mỗi ô chỉ nhận một giải.</p>
+        </section>
+      {{/if}}
       <div class="sl-results-grid">
         <section class="sl-panel">
           <div class="sl-section-head"><h2>{{this.rankingTitle}}</h2><span class="sl-muted">{{if this.isFinished "Chính thức" "Tạm thời"}}</span></div>
@@ -587,8 +666,10 @@ export default class LiveBoard extends Component {
           <span><i></i>Trống / chưa nhận ô</span>
           <span><i class="sl-dot-occupied"></i>Có người ngồi</span>
           <span><i class="sl-dot-fish"></i>Đã cân</span>
-          <span><i class="sl-dot-rank"></i>Top 1–3 cá lớn</span>
-          <span><i class="sl-dot-small"></i>Cá nhỏ nhất</span>
+          {{#if this.showBiggest}}<span><i class="sl-dot-rank"></i>Top 1–3 cá lớn</span>{{/if}}
+          {{#if this.showSmallest}}<span><i class="sl-dot-small"></i>Cá nhỏ nhất</span>{{/if}}
+          {{#if this.showMost}}<span><i class="sl-dot-most"></i>Nhiều cá nhất</span>{{/if}}
+          {{#if this.hasManualAwards}}<span>🏅 Giải thủ công</span>{{/if}}
           <span>📷 Ảnh cân cá</span>
         </div>
         <div class="sl-seats sl-seats-v3">
@@ -598,6 +679,8 @@ export default class LiveBoard extends Component {
                 <span class="sl-seat-badges">
                   {{#if s.rank_badge}}<span class="sl-rank-badge">{{s.rank_badge}}</span>{{/if}}
                   {{#if s.min_label}}<span class="sl-min-badge">🐟 Min</span>{{/if}}
+                  {{#if s.most_winner}}<span class="sl-most-badge">Nhiều cá</span>{{/if}}
+                  {{#each s.manual_awards as |title|}}<span class="sl-manual-badge" title={{title}}>🏅 {{title}}</span>{{/each}}
                 </span>
                 <strong>{{s.number}}</strong>
                 {{#if s.occupied}}
@@ -635,15 +718,15 @@ export default class LiveBoard extends Component {
                 {{#if this.sessionFormOpen}}
                   <form class="sl-session-form" {{on "submit" this.saveSession}}>
                     {{#if this.sessionNew}}
-                      <label>Ô cho ca mới
+                      <label class="sl-session-field sl-session-field-wide"><span>Ô cho ca mới</span>
                         <select name="target_seat" required>
                           <option value={{this.currentSeat.number}}>Giữ ô {{this.currentSeat.number}}</option>
                           {{#each this.vacantSeats as |s|}}<option value={{s.number}}>Ô {{s.number}}</option>{{/each}}
                         </select>
                       </label>
                     {{/if}}
-                    {{#if this.sessionStartVisible}}<label>Vào ca (giờ Việt Nam)<input type="datetime-local" name="session_starts_at" required value={{this.sessionStart}} {{on "input" this.setSessionStart}} /></label>{{/if}}
-                    <label>Hết ca (giờ Việt Nam)<input type="datetime-local" name="session_ends_at" required value={{this.sessionEnd}} {{on "input" this.setSessionEnd}} /></label>
+                    {{#if this.sessionStartVisible}}<label class="sl-session-field"><span>Vào ca (giờ Việt Nam)</span><input type="datetime-local" name="session_starts_at" required value={{this.sessionStart}} {{on "input" this.setSessionStart}} /></label>{{/if}}
+                    <label class="sl-session-field"><span>Hết ca (giờ Việt Nam)</span><input type="datetime-local" name="session_ends_at" required value={{this.sessionEnd}} {{on "input" this.setSessionEnd}} /></label>
                     <div class="sl-header-actions">
                       <button class="sl-btn" type="button" {{on "click" (fn this.quickHours 5)}}>+5 giờ</button>
                       <button class="sl-btn" type="button" {{on "click" (fn this.quickHours 6)}}>+6 giờ</button>
@@ -651,24 +734,26 @@ export default class LiveBoard extends Component {
                       <button class="sl-btn" type="button" {{on "click" (fn this.quickHours 12)}}>+12 giờ</button>
                     </div>
                     {{#if this.sessionExtending}}<p class="sl-muted">Nối ca tại đúng ô, không đổi chỗ. Mốc cộng giờ tính từ giờ hết ca hiện tại.</p>{{/if}}
-                    <button class="sl-btn sl-primary" type="submit" disabled={{this.busy}}>{{this.sessionModeLabel}}</button>
+                    <div class="sl-session-submit-actions"><button class="sl-btn sl-primary" type="submit" disabled={{this.busy}}>{{this.sessionModeLabel}}</button></div>
                   </form>
                 {{/if}}
               {{else}}
                 <form class="sl-session-form" {{on "submit" this.checkIn}}>
-                  <label>Tên hiển thị công khai (không bắt buộc, tối đa 50 ký tự)
+                  <label class="sl-session-field sl-session-field-wide"><span>Tên hiển thị công khai (không bắt buộc, tối đa 50 ký tự)</span>
                     <input name="angler_label" maxlength="50" placeholder="Ví dụ: Anh Nam / Cần thủ A" />
                   </label>
-                  <label>Vào ca (giờ Việt Nam)<input type="datetime-local" name="session_starts_at" required value={{this.sessionStart}} {{on "input" this.setSessionStart}} /></label>
-                  <label>Hết ca (giờ Việt Nam)<input type="datetime-local" name="session_ends_at" required value={{this.sessionEnd}} {{on "input" this.setSessionEnd}} /></label>
+                  <label class="sl-session-field"><span>Vào ca (giờ Việt Nam)</span><input type="datetime-local" name="session_starts_at" required value={{this.sessionStart}} {{on "input" this.setSessionStart}} /></label>
+                  <label class="sl-session-field"><span>Hết ca (giờ Việt Nam)</span><input type="datetime-local" name="session_ends_at" required value={{this.sessionEnd}} {{on "input" this.setSessionEnd}} /></label>
                   <div class="sl-header-actions">
                     <button class="sl-btn" type="button" {{on "click" (fn this.quickHours 5)}}>5 giờ</button>
                     <button class="sl-btn" type="button" {{on "click" (fn this.quickHours 6)}}>6 giờ</button>
                     <button class="sl-btn" type="button" {{on "click" (fn this.quickHours 10)}}>10 giờ</button>
                     <button class="sl-btn" type="button" {{on "click" (fn this.quickHours 12)}}>12 giờ</button>
                   </div>
-                  <button class="sl-btn sl-primary" type="submit" disabled={{this.busy}}>Nhận ô / Đang câu</button>
-                  {{#if this.canReport}}<button type="button" class="sl-btn" disabled={{this.busy}} {{on "click" (fn this.openWeigh this.currentSeat.number)}}>Báo cá ô này</button>{{/if}}
+                  <div class="sl-session-submit-actions">
+                    <button class="sl-btn sl-primary" type="submit" disabled={{this.busy}}>Nhận ô / Đang câu</button>
+                    {{#if this.canReport}}<button type="button" class="sl-btn" disabled={{this.busy}} {{on "click" (fn this.openWeigh this.currentSeat.number)}}>Báo cá ô này</button>{{/if}}
+                  </div>
                 </form>
               {{/if}}
             {{/if}}

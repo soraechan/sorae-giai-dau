@@ -1,10 +1,10 @@
-# Giải đấu câu cá Sorae 0.1.4 (beta)
+# Giải đấu câu cá Sorae 0.1.6 (beta)
 
 **Tên plugin:** Giải đấu câu cá Sorae. **Tên mã nguồn:** `sorae-giai-dau`.
 
 Plugin Discourse dành cho Sorae.vn: tạo giải câu cá, đăng ký, duyệt danh sách, bốc thăm, nhập kết quả, công bố bảng xếp hạng. Giao diện tiếng Việt và sử dụng tài khoản Discourse.
 
-**Bản thử nghiệm cho Discourse v2026.12.0-latest+879. Bản 0.1.1 đã xuất hiện trên trang quản trị và giao diện quản lý của Sorae; ảnh chụp từ Sorae.vn cho thấy giao diện LIVE của 0.1.2 đang hoạt động. Bản 0.1.4 chưa được chạy thử trong môi trường Discourse thật.** Mã nguồn không sửa core. Chưa build/chạy được trên đúng phiên bản Discourse thực tế do môi trường tạo plugin không có Ruby, Rails, PostgreSQL và mã nguồn Discourse. Vì vậy cần cài trên diễn đàn thử nghiệm trước; không bảo đảm tương thích tuyệt đối trước khi thử build và kiểm thử.
+**Bản thử nghiệm cho Discourse v2026.12.0-latest+879. Bản 0.1.1 đã xuất hiện trên trang quản trị và giao diện quản lý của Sorae; ảnh chụp từ Sorae.vn cho thấy giao diện LIVE của 0.1.2 đang hoạt động. Bản 0.1.6 chưa được chạy thử trong môi trường Discourse thật.** Mã nguồn không sửa core. Chưa build/chạy được trên đúng phiên bản Discourse thực tế do môi trường tạo plugin không có Ruby, Rails, PostgreSQL và mã nguồn Discourse. Vì vậy cần cài trên diễn đàn thử nghiệm trước; không bảo đảm tương thích tuyệt đối trước khi thử build và kiểm thử.
 
 ## 1. Chuẩn bị
 
@@ -204,7 +204,9 @@ Tại thời điểm phát hành 0.1.2, chưa có môi trường Discourse thự
 - Mã được đóng gói ở trạng thái beta; chưa chạy Rails/RSpec, biên dịch Ember, migration PostgreSQL hoặc thử trực tiếp với R2/TV và điện thoại thực tế. Cần kiểm thử staging trước khi cập nhật trang đang hoạt động.
 
 
-## 13. Bản 0.1.4 – Hồ câu, URL theo hồ, ca câu và album trao giải
+## 13. Lịch sử bản 0.1.4 – Hồ câu, URL theo hồ, ca câu và album trao giải
+
+**Lưu ý:** Phần hồ sơ hồ câu và URL theo hồ của bản này đã được thay thế ở mục 15 (bản 0.1.6).
 
 ### Cài đặt nâng cấp
 - Dùng đúng repository sorae-giai-dau hiện tại, tải đè toàn bộ nội dung folder plugin; giữ nguyên ba migration đã chạy và bổ sung hai migration 00004/00005. Không cài plugin thứ hai.
@@ -229,3 +231,30 @@ Tại thời điểm phát hành 0.1.2, chưa có môi trường Discourse thự
 - Chọn Quản lý logo và ảnh trao giải trong chi tiết giải. Mỗi giải có một logo riêng, một logo hồ dùng chung và tối đa 12 ảnh trao giải có chú thích. Ảnh công khai; chỉ đăng ảnh khi được đồng ý. Chọn từ máy/chụp điện thoại; logo PNG giữ trong suốt, tối đa 1.024 px và 900 KiB, ảnh trao giải JPEG tối đa 1.600 px và 900 KiB. Lưu qua UploadCreator vào kho Discourse đã cấu hình (R2 của Sorae), không cần thêm khóa.
 - Chỉnh sửa thông tin hiển thị sau khi giải kết thúc: tên giải, hình thức, lệ phí/giá ca, văn bản điều lệ, mô tả giải thưởng; ảnh và logo vẫn sửa được. Thể thức xếp hạng, thời gian tính giải, tổng số ô, lượt cân và điểm đã chốt không được sửa hồi tố. Chỉnh điều lệ dạng chữ không tính lại điểm; không dùng để thay đổi điều kiện thực tế của giải đã công bố.
 - Bản beta: kiểm tra JavaScript đã bỏ decorator/template, cân đối block template, YAML, ánh xạ route/controller, ba migration trước giữ nguyên. RSpec đã thêm hồ sơ, quyền quản lý, nối ca, cấm đổi ô giữa ca, sửa thông tin sau kết thúc; chưa chạy được RSpec/Rails, build Ember, migration PostgreSQL, upload R2 thực tế hoặc thử nghiệm trên điện thoại/TV. Trước cập nhật production, xem kỹ các tình huống đó tại staging.
+
+
+## 14. Lịch sử bản 0.1.5 – Nhiều hạng mục trao giải trong một giải LIVE
+
+### Nâng cấp
+- Vẫn dùng repository sorae-giai-dau cũ; sao lưu và chạy thử staging trước, thay toàn bộ nội dung thư mục mã nguồn và rebuild. Giữ nguyên năm migration trước; migration 20261221000006 thêm hai cột JSONB cho hạng mục và kết quả thủ công. Không xóa dữ liệu, không đổi URL hoặc tên plugin.
+- Giải LIVE cũ không có cấu hình mới vẫn sử dụng Cá to/Cá nhỏ theo chế độ đã lưu. Không cần nhập lại kết quả; không tự bật giải nhiều cá ở các giải cũ. Giải chưa bắt đầu có thể thay cấu hình; giải đã khóa chỉ chỉnh nội dung phần thưởng.
+- Chức năng đa hạng mục này dành cho LIVE theo lượt cân từng con. Giải đăng ký tài khoản/tổng trọng lượng vẫn dùng thể thức cũ.
+
+### Tạo hạng mục
+- Trong Tạo giải / Chỉnh sửa giải LIVE, mục Hạng mục trao giải cho phép thêm tối đa 20 hạng mục, tối thiểu một. Cá to nhất, Cá nhỏ nhất, Nhiều cá nhất mỗi loại chọn một lần; các giải Khuyến khích / tùy chỉnh có thể thêm nhiều lần với tên và tiêu chí khác nhau. Mỗi hạng mục có phần thưởng dạng chữ, tối đa 250 ký tự; tên thủ công tối đa 100, tiêu chí 500 ký tự.
+- Giải Cá to nhất: con đủ điều kiện nặng nhất; Cá nhỏ nhất: con đủ điều kiện nhẹ nhất. Nếu bằng trọng lượng, giờ cân trước thắng (sau đó ID lượt cân).
+- Giải Nhiều cá nhất: tổng số lượt cân đủ điều kiện và chưa bị hủy (mỗi lượt một con) trong giải theo ô, không chuyển thành tích theo người hay theo ca. Bảng xếp hạng số cá hiển thị theo số lượng giảm dần. Nếu bằng số cá, ưu tiên ô đạt số lượng cuối cùng sớm hơn (giờ cân của con cuối), nếu vẫn bằng thì ô số nhỏ hơn. Điều kiện loại cá và cân tối thiểu chung của giải áp dụng cho tất cả ba hạng mục tự động. Không phải tổng trọng lượng.
+- Nếu bật mỗi ô chỉ nhận một giải, hệ thống ưu tiên cá to → cá nhỏ → nhiều cá; hạng mục sau chọn ô đủ điều kiện tiếp theo, có thể không tìm được ô. Bảng xếp hạng vẫn phản ánh thành tích thực tế, không thay đổi thứ hạng để phân giải. Nếu tắt, một ô có thể thắng nhiều hạng mục. Giải thủ công cũng chịu giới hạn mỗi ô một giải khi bật.
+- Sau khi kết thúc và chốt bảng xếp hạng, chủ hồ chọn ô nhận từng giải khuyến khích/tùy chỉnh (có thể nhập tên cần thủ và lý do/thành tích công khai). Mỗi hạng mục thủ công chọn một ô; thêm nhiều hạng mục nếu muốn nhiều giải khuyến khích. Có thể sửa/gỡ kết quả thủ công sau khi kết thúc, thời điểm xác nhận mới nhất hiển thị công khai; không sửa lượt cân hoặc giải tự động. Chưa có nhật ký đầy đủ các lần thay đổi kết quả thủ công.
+- Sơ đồ ô và TV cập nhật huy hiệu riêng theo hạng mục, bảng nhiều cá và thẻ nhận giải. Khi đã khóa thể thức, có thể sửa chữ phần thưởng từng hạng mục; không thêm/bỏ hạng mục hay đổi tiêu chí tính giải. So sánh hiệu lực thực tế ở staging trước khi công bố.
+- Kiểm thử: thêm các request spec cho nhiều hạng mục, cá không đủ điều kiện hoặc bị hủy, ưu tiên mỗi ô một giải, quyền công bố thủ công và khóa thể thức. Chưa chạy Rails/RSpec hoặc build Ember trên Discourse thật; kiểm tra cú pháp JavaScript tĩnh, cấu trúc template, YAML và ZIP không thay thế test ứng dụng.
+
+## 15. Bản 0.1.6 – Sửa bố cục nhận ô và đường dẫn giải đấu
+
+- **Thay đổi so với bản 0.1.5:** Bỏ chức năng đăng ký/tạo hồ sơ hồ câu từ giao diện và API. Danh sách /giai-dau trở lại danh sách giải chung, mới nhất trước; không chia theo hồ. Tạo giải trực tiếp bằng tên hồ, địa chỉ và tên giải. Quyền tạo/quản lý theo nhóm chủ hồ và chủ sở hữu giải như trước.
+- Đường dẫn tự tạo từ tên hồ + tên giải + ngày bắt đầu theo giờ Việt Nam, bỏ dấu, dùng dấu gạch nối. Ví dụ /giai-dau/ho-cau-chi-kien-giai-cau-ca-khai-truong-21-12-2026. Nếu tên đã kết thúc bằng ngày này thì không thêm ngày lần nữa. Trùng đường dẫn thêm -2, -3... Đường dẫn đã tạo giữ nguyên khi chỉnh sửa tên/ngày để liên kết cũ không hỏng. Tên dài được rút gọn trong đường dẫn (không rút gọn tên hiển thị).
+- Migration 20261221000007 bổ sung slug duy nhất vào bảng giải, lấy tên/địa chỉ hồ đang hiển thị theo hồ sơ cũ rồi lưu lại trong từng giải. Không xóa bảng hồ, giải, lượt cân, ca, ảnh, kết quả hay liên kết hồ cũ. Link cũ dạng ?id=123 và /giai-dau/ho-cau-.../123 vẫn xem được giải. Link trang hồ cũ trở về danh sách chung. Nút chia sẻ và TV dùng link mới.
+- Logo hồ và logo giải thuộc từng giải. Logo chung đang hiển thị của hồ từ bản 0.1.5 được giữ cho giải cũ cho đến khi chủ giải thay/gỡ tại giải đó; không tác động đến giải khác.
+- Nhận ô: tên cần thủ một hàng; hai trường giờ vào/hết ca có nhãn phía trên, nằm cạnh nhau ở màn hình rộng, xếp dọc ở màn hình hẹp. Nút thời lượng và nút lưu/báo cá có hàng riêng. Cùng bố cục cho sửa ca, nối ca và nhận ca mới. Giữ nguyên nghiệp vụ ca, thông báo, ảnh, giải thưởng, chế độ LIVE/TV, phân quyền và kết quả bản 0.1.5.
+- Nâng cấp: sao lưu cơ sở dữ liệu và ảnh, giữ nguyên repository cũ, cập nhật toàn bộ mã nguồn (không đưa ZIP vào repository), chạy rebuild ở staging trước. Không sửa app.yml nếu đã cài plugin. Migration mới không đảo ngược tự động; quay lại bản cũ nên phục hồi bản sao lưu phù hợp. Kiểm tra giải cũ, trang chi tiết bằng link cũ và mới, tạo hai giải trùng tên/ngày, chia sẻ link, nhận ô và nối ca trên điện thoại/máy tính, TV và ảnh.
+- Mã nguồn beta: chưa chạy được migration, RSpec, Ember build hay toàn bộ Discourse thực tế trong môi trường này.

@@ -1,0 +1,100 @@
+import Component from "@glimmer/component";
+import { tracked } from "@glimmer/tracking";
+import { action } from "@ember/object";
+import { on } from "@ember/modifier";
+import { fn } from "@ember/helper";
+
+const titles = {
+  biggest: "Cá to nhất",
+  smallest: "Cá nhỏ nhất",
+  most: "Nhiều cá nhất",
+  encouragement: "Giải khuyến khích",
+  custom: "",
+};
+const autoKinds = ["biggest", "smallest", "most"];
+
+export default class SoraeAwardEditor extends Component {
+  @tracked items = [];
+  nextId = 0;
+
+  constructor(...args) {
+    super(...args);
+    const configured = this.args.categories;
+    this.items = configured?.length ? configured.map((row) => ({ ...row })) :
+      ["biggest", "smallest"].map((kind) => ({ key: kind, kind, title: titles[kind], prize: "", criteria: "" }));
+  }
+
+  get payload() { return JSON.stringify(this.items); }
+  get full() { return this.items.length >= 20; }
+  get last() { return this.items.length <= 1; }
+  get rows() {
+    return this.items.map((row) => ({ ...row, manual: !autoKinds.includes(row.kind) }));
+  }
+  get choices() {
+    return Object.keys(titles).map((kind) => ({
+      kind, label: kind === "custom" ? "Giải tùy chỉnh" : titles[kind],
+      disabled: this.full || (autoKinds.includes(kind) && this.items.some((row) => row.kind === kind))
+    }));
+  }
+
+  @action add(kind) {
+    if (this.args.locked || this.full || (autoKinds.includes(kind) && this.items.some((r) => r.kind === kind))) { return; }
+    let key = kind;
+    if (!autoKinds.includes(kind)) {
+      do { key = "manual-" + (++this.nextId); } while (this.items.some((r) => r.key === key));
+    }
+    this.items = [...this.items, { key, kind, title: titles[kind], prize: "", criteria: "" }];
+  }
+
+  @action remove(key) {
+    if (this.args.locked || this.last) { return; }
+    this.items = this.items.filter((row) => row.key !== key);
+  }
+
+  @action change(key, field, event) {
+    if (this.args.locked && field !== "prize") { return; }
+    this.items = this.items.map((row) => row.key === key ? { ...row, [field]: event.target.value } : row);
+  }
+
+  <template>
+    <fieldset class="sorae-award-editor">
+      <legend>Hạng mục trao giải ({{this.items.length}})</legend>
+      <input type="hidden" name="award_categories_json" value={{this.payload}} />
+      {{#unless @locked}}
+        <p class="sorae-note">Chọn nhiều hạng mục trong cùng một giải. Cá to, cá nhỏ và nhiều cá tự tính từ lượt cân hợp lệ; các giải còn lại do chủ hồ xác nhận.</p>
+        <div class="sorae-award-add">
+          {{#each this.choices as |choice|}}
+            <button class="btn" type="button" disabled={{choice.disabled}} {{on "click" (fn this.add choice.kind)}}>+ {{choice.label}}</button>
+          {{/each}}
+        </div>
+      {{else}}
+        <p class="sorae-note">Thể thức đã khóa. Có thể sửa phần thưởng nhưng không đổi danh sách hay tiêu chí hạng mục.</p>
+      {{/unless}}
+      {{#each this.rows key="key" as |row|}}
+        <article class="sorae-award-edit-row">
+          <div class="sorae-award-edit-head">
+            <strong>{{if row.title row.title "Giải tùy chỉnh"}}</strong>
+            <span class="sorae-award-type">{{if row.manual "Chủ hồ xác nhận" "Tự động"}}</span>
+            {{#unless @locked}}
+              <button class="btn" type="button" disabled={{this.last}} {{on "click" (fn this.remove row.key)}}>Bỏ</button>
+            {{/unless}}
+          </div>
+          {{#if row.manual}}
+            <div class="sorae-form-grid">
+              <label>Tên hạng mục
+                <input type="text" required maxlength="100" disabled={{@locked}} value={{row.title}} {{on "input" (fn this.change row.key "title")}} placeholder="Ví dụ: Cá lên sớm nhất" />
+              </label>
+              <label>Tiêu chí trao giải
+                <input type="text" maxlength="500" disabled={{@locked}} value={{row.criteria}} {{on "input" (fn this.change row.key "criteria")}} placeholder="Ví dụ: Do trọng tài xác nhận" />
+              </label>
+            </div>
+          {{/if}}
+          <label>Phần thưởng
+            <input type="text" maxlength="250" value={{row.prize}} {{on "input" (fn this.change row.key "prize")}} placeholder="Ví dụ: 1.000.000đ hoặc 2 ca câu miễn phí" />
+          </label>
+        </article>
+      {{/each}}
+      {{#unless @locked}}<p class="sorae-note">Tối đa 20 hạng mục. Giải thủ công được xác nhận theo ô sau khi chốt kết quả.</p>{{/unless}}
+    </fieldset>
+  </template>
+}

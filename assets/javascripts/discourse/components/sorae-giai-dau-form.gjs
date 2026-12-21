@@ -2,17 +2,14 @@ import Component from "@glimmer/component";
 import { tracked } from "@glimmer/tracking";
 import { action } from "@ember/object";
 import { on } from "@ember/modifier";
+import AwardEditor from "./sorae-award-editor";
 
 export default class TournamentForm extends Component {
   @tracked mode = "live";
-  @tracked awardMode = "both";
-  @tracked pondId = null;
 
   constructor(...args) {
     super(...args);
     this.mode = this.args.item?.mode || "live";
-    this.awardMode = this.args.item?.award_mode || "both";
-    this.pondId = this.args.pond?.id || this.args.ponds?.[0]?.id || null;
   }
 
   get item() {
@@ -20,18 +17,9 @@ export default class TournamentForm extends Component {
   }
 
   get limited() { return Boolean(this.args.item && !this.args.item.can_edit_full); }
-  get linkedPond() { return Boolean(this.args.item?.pond_id); }
-  get ponds() { return (this.args.ponds || []).map((p) => ({ ...p, selected: p.id === this.pondId })); }
-  get selectedPond() { return this.ponds.find((p) => p.id === this.pondId); }
-  @action choosePond(e) { this.pondId = Number(e.target.value); }
 
   get isLive() { return this.mode === "live"; }
   get isRegistered() { return !this.isLive; }
-  get isBoth() { return this.awardMode === "both"; }
-  get isBiggest() { return this.awardMode === "biggest"; }
-  get isSmallest() { return this.awardMode === "smallest"; }
-  get biggestEnabled() { return !this.isSmallest; }
-  get smallestEnabled() { return !this.isBiggest; }
 
   get fee() {
     return this.item.fee_text ?? (this.item.fee_vnd ? this.item.fee_vnd.toLocaleString("vi-VN") + " đ/người" : "");
@@ -40,20 +28,10 @@ export default class TournamentForm extends Component {
   get oneAward() { return this.item.one_award_per_seat !== false; }
 
   @action chooseMode(event) { this.mode = event.target.value; }
-  @action chooseAward(event) { this.awardMode = event.target.value; }
 
   <template>
     <form class="sorae-form" {{on "submit" @onSave}}>
       <h2>{{if @item "Chỉnh sửa giải đấu" "Tạo giải đấu mới"}}</h2>
-      {{#unless @item}}
-        <label>Hồ câu đã đăng ký
-          <select name="pond_id" required {{on "change" this.choosePond}}>
-            <option value="">Chọn hồ câu</option>
-            {{#each this.ponds as |p|}}<option value={{p.id}} selected={{p.selected}}>{{p.name}}</option>{{/each}}
-          </select>
-        </label>
-        {{#if this.selectedPond}}<p class="sorae-note">{{this.selectedPond.address}}</p>{{/if}}
-      {{/unless}}
       {{#if this.limited}}
         <p class="sorae-note">Bạn có thể sửa tên, thông tin hiển thị, giải thưởng và điều lệ dạng văn bản. Thời gian tính điểm, số ô, thể thức và kết quả đã ghi vẫn khóa.</p>
       {{else}}
@@ -69,14 +47,8 @@ export default class TournamentForm extends Component {
         <input name="title" value={{this.item.title}} required maxlength="140" placeholder="Ví dụ: Săn chép – Cá to cá nhỏ" />
       </label>
       <div class="sorae-form-grid">
-        {{#if @item}}
-          {{#if this.linkedPond}}
-            <p class="sorae-note">Hồ: {{this.item.pond_name}} · {{this.item.address}} (sửa tại hồ sơ hồ câu)</p>
-          {{else}}
-            <label>Tên hồ câu<input name="pond_name" value={{this.item.pond_name}} required maxlength="140" /></label>
-            <label>Địa chỉ hồ câu<input name="address" value={{this.item.address}} required maxlength="250" /></label>
-          {{/if}}
-        {{/if}}
+        <label>Tên hồ câu<input name="pond_name" value={{this.item.pond_name}} required maxlength="140" placeholder="Ví dụ: Hồ câu Chí Kiên" /></label>
+        <label>Địa chỉ hồ câu<input name="address" value={{this.item.address}} required maxlength="250" /></label>
         <label>Hình thức câu
           <input name="fishing_type" value={{this.item.fishing_type}} required maxlength="80" placeholder="Câu đài, câu lure, ..." />
         </label>
@@ -101,13 +73,6 @@ export default class TournamentForm extends Component {
         </label>
         <div class="sorae-form-grid">
           {{#unless this.limited}}
-          <label>Hạng mục giải
-            <select name="award_mode" {{on "change" this.chooseAward}}>
-              <option value="both" selected={{this.isBoth}}>Cá to nhất &amp; cá nhỏ nhất</option>
-              <option value="biggest" selected={{this.isBiggest}}>Cá to nhất</option>
-              <option value="smallest" selected={{this.isSmallest}}>Cá nhỏ nhất</option>
-            </select>
-          </label>
           <label>Loại cá tính giải (để trống = mọi loại)
             <input name="qualifying_species" maxlength="80" value={{this.item.qualifying_species}} placeholder="Ví dụ: Cá chép" />
           </label>
@@ -115,22 +80,13 @@ export default class TournamentForm extends Component {
             <input name="min_weight_kg" type="number" min="0" max="1000" step="0.001" value={{if this.item.min_weight_kg this.item.min_weight_kg "0"}} />
           </label>
           {{/unless}}
-          {{#if this.biggestEnabled}}
-            <label>Phần thưởng cá to nhất
-              <input name="award_biggest" maxlength="250" value={{this.item.award_biggest}} />
-            </label>
-          {{/if}}
-          {{#if this.smallestEnabled}}
-            <label>Phần thưởng cá nhỏ nhất
-              <input name="award_smallest" maxlength="250" value={{this.item.award_smallest}} />
-            </label>
-          {{/if}}
         </div>
+        <AwardEditor @categories={{this.item.award_categories}} @locked={{this.limited}} />
         {{#unless this.limited}}
-        <label class="sorae-checkbox"><input name="one_award_per_seat" type="checkbox" value="true" checked={{this.oneAward}} /> Mỗi ô chỉ nhận một giải (ưu tiên giải cá to)</label>
+        <label class="sorae-checkbox"><input name="one_award_per_seat" type="checkbox" value="true" checked={{this.oneAward}} /> Mỗi ô chỉ nhận một giải (ưu tiên cá to → cá nhỏ → nhiều cá → giải thủ công)</label>
         <label class="sorae-checkbox"><input name="photo_required" type="checkbox" value="true" checked={{this.item.photo_required}} /> Bắt buộc có ảnh xác nhận mỗi lần cân</label>
         {{/unless}}
-        <p class="sorae-note">Cân mỗi con một lượt. Xếp hạng theo con lớn nhất của từng ô (con nhỏ nhất nếu chỉ tính cá nhỏ); nếu bằng cân, lượt cân sớm hơn được ưu tiên. Cá không đạt điều kiện vẫn lưu nhật ký nhưng không tính giải.</p>
+        <p class="sorae-note">Cân mỗi con một lượt. Giải nhiều cá đếm các con đủ điều kiện, chưa hủy. Nếu bằng số cá, ưu tiên ô đạt số lượng đó sớm hơn. Cá không đủ điều kiện chỉ lưu nhật ký.</p>
       {{else}}
         <p class="sorae-note">Xếp hạng theo tổng trọng lượng cá (gram), sau đó theo số cá; bằng cả hai chỉ số thì đồng hạng.</p>
       {{/if}}

@@ -39,6 +39,8 @@ module ::SoraeTournaments
     validates :capacity, numericality: { only_integer: true, greater_than: 0, less_than_or_equal_to: 500 }
     validates :fee_vnd, numericality: { only_integer: true, greater_than_or_equal_to: 0, less_than_or_equal_to: 100_000_000 }
     validates :status, inclusion: { in: STATUSES }
+    before_validation :assign_public_slug, on: :create
+    validates :public_slug, presence: true, uniqueness: true, length: { maximum: 260 }, format: { with: /\A[a-z0-9]+(?:-[a-z0-9]+)+\z/ }
     validate :dates_in_order
 
     def approved
@@ -50,6 +52,22 @@ module ::SoraeTournaments
     end
 
     private
+
+    def assign_public_slug
+      return if public_slug.present? || starts_at.blank?
+      date = starts_at.in_time_zone("Asia/Ho_Chi_Minh").strftime("%d-%m-%Y")
+      base = [pond_name, title].map { |v| v.to_s.tr("đĐ", "dD").parameterize.gsub(/_+/, "-").gsub(/-+/, "-").sub(/\A-+/, "").sub(/-+\z/, "") }.reject(&:blank?).join("-")
+      base = base.delete_suffix("-#{date}")
+      base = base[0, 230].sub(/-+\z/, "").presence || "giai-dau"
+      base = "#{base}-#{date}"
+      candidate = base
+      suffix = 1
+      while self.class.exists?(public_slug: candidate)
+        suffix += 1
+        candidate = "#{base}-#{suffix}"
+      end
+      self.public_slug = candidate
+    end
 
     def manual_count_within_capacity
       if manual_count && capacity && manual_count > capacity
