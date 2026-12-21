@@ -1,0 +1,4 @@
+# SORAE TRỰC TIẾP 0.1.9 Beta — Hotfix 1
+Sửa lỗi frontend Ember 7.3 thực tế: `{{#if}} cannot receive named parameters, received includeZero:` tại sorae-gifts.gjs. Thay bằng getter limitedStock để phân biệt 0 (hết quà) và null (không giới hạn). Không sửa backend/migration, không xóa dữ liệu. Plugin vẫn ghi phiên bản 0.1.9 vì chỉ sửa frontend; nhận biết bản sửa qua commit Git mới và file này.
+Có thể chỉ cập nhật file assets/javascripts/discourse/components/sorae-gifts.gjs vào đúng repo đang chạy v0.1.9, commit lên branch đang sử dụng, sau đó rebuild bằng launcher trên máy chủ. Sao lưu trước. Xác nhận quá trình build hoàn thành rồi tải lại /giai-dau và xem Console.
+Đã chạy kiểm tra static JavaScript, khối template, so sánh migration, test getter các trường hợp 0/20/null/undefined. Chưa chạy lại compiler Ember 7.3 thực tế hoặc rebuild trên VPS.

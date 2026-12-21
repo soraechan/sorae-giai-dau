@@ -7,6 +7,7 @@ for path in (root/'assets/javascripts').rglob('*'):
     if path.suffix not in ('.js','.gjs'): continue
     source = path.read_text()
     for t in re.findall(r'<template>(.*?)</template>',source,re.S):
+        assert not re.search(r'{{#(?:if|unless)\b[^}]*\bincludeZero\s*=',t), f'{path}: legacy includeZero is not supported by Ember 7.3'
         stack = []
         for match in re.finditer(r'{{([#/])([\w-]+)\b',t):
             direction,name=match.groups()

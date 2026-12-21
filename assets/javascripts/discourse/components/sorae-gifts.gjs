@@ -14,6 +14,7 @@ export default class Gifts extends Component {
     return (this.args.data?.gifts || []).map((gift) => ({
       ...gift,
       limitedStock: gift.stock !== null && gift.stock !== undefined,
+      hasStockBar: Number(gift.stock) > 0,
     }));
   }
 
@@ -63,13 +64,13 @@ export default class Gifts extends Component {
   @action deliverAll(id) { if(window.confirm("Xác nhận đã trao tất cả phần quà đã duyệt của chương trình này?")) { return this.send("gift-deliver",{gift_id:id,operation:"deliver_all"}); } }
   @action grant(gift, grant, operation) { return this.send("gift-deliver", { gift_id: gift, grant_id: grant, operation }); }
   <template>
-    <section class="sl-panel sl-gifts" data-tv-section="awards">
+    <section class="sl-panel sl-gifts" id="sorae-gift-section" data-tv-section="awards">
       <div class="sl-section-head"><h2>Rung &amp; tặng quà</h2>
         {{#if @manage}}<button type="button" class="sl-btn sl-primary" {{on "click" this.toggle}}>+ Tạo chương trình quà</button>{{/if}}
       </div>
       {{#if this.error}}<p class="sl-warning" role="alert">{{this.error}}</p>{{/if}}
       {{#if @manage}}
-        <details><summary>Lịch lặp chương trình</summary>
+        <details class="sl-gift-admin"><summary>Lịch lặp chương trình</summary>
           <form class="sl-inline-form" {{on "submit" this.saveDays}}>
             <label>Ngày lặp (0 = Chủ nhật, 1 = Thứ hai … 6 = Thứ bảy)<input name="days" value={{this.days}} placeholder="6 hoặc 0,6" /></label>
             <label><input type="checkbox" name="auto" value="true" checked={{@data.recurrence_auto}} /> Tự tạo phiên trong ngày lặp</label>
@@ -100,20 +101,36 @@ export default class Gifts extends Component {
             <div class="sl-section-head"><h3>{{gift.title}}</h3><span>{{gift.status}}</span></div>
             <p><strong>{{gift.reward}}</strong></p>
             {{#if gift.photo_url}}<a href={{gift.photo_url}} target="_blank" rel="noopener noreferrer"><img class="sl-gift-photo" src={{gift.photo_url}} alt="Ảnh phần quà" loading="lazy" /></a>{{/if}}
-            {{#if @manage}}<label>Ảnh quà (tùy chọn)<input type="file" accept="image/*" disabled={{this.busy}} {{on "change" (fn this.photo gift.id)}} /></label>
+            {{#if @manage}}<details class="sl-gift-admin"><summary>Ảnh quà tặng</summary><label>Ảnh quà (tùy chọn)<input type="file" accept="image/*" disabled={{this.busy}} {{on "change" (fn this.photo gift.id)}} /></label>
               {{#if gift.photo_url}}<button class="sl-btn" type="button" {{on "click" (fn this.removePhoto gift.id)}} disabled={{this.busy}}>Gỡ ảnh</button>{{/if}}
-            {{/if}}
+            </details>{{/if}}
             <p class="sl-muted">{{gift.starts_label}} – {{gift.ends_label}}</p>
-            <p>Đã ghi nhận: <strong>{{gift.allocated}}</strong> · Đã trao: <strong>{{gift.delivered}}</strong></p>
-            {{#if gift.limitedStock}}<p>Còn <strong>{{gift.remaining}} / {{gift.stock}}</strong> phần</p>{{else}}<p>Không giới hạn số phần</p>{{/if}}
+            {{#if gift.limitedStock}}
+              <div class="sl-gift-metrics">
+                <div><span>Còn lại</span><strong class="sl-gift-remaining">{{gift.remaining}}</strong></div>
+                <div><span>Tổng số</span><strong>{{gift.stock}}</strong></div>
+                <div><span>Đã trao</span><strong>{{gift.delivered}}</strong></div>
+              </div>
+              {{#if gift.hasStockBar}}<progress class="sl-gift-progress" aria-label="Số phần quà đã ghi nhận" max={{gift.stock}} value={{gift.allocated}}></progress>{{/if}}
+              <p class="sl-muted">Đã ghi nhận {{gift.allocated}} phần</p>
+            {{else}}
+              <div class="sl-gift-metrics">
+                <div><span>Đã ghi nhận</span><strong class="sl-gift-remaining">{{gift.allocated}}</strong></div>
+                <div><span>Đã trao</span><strong>{{gift.delivered}}</strong></div>
+              </div>
+              <p class="sl-muted">Không giới hạn số phần quà</p>
+            {{/if}}
             {{#if @manage}}
+              <details class="sl-gift-admin"><summary>Quản lý số lượng và trao quà</summary>
               <form class="sl-inline-form" {{on "submit" (fn this.stock gift.id)}}>
                 <label>Tổng số quà<input name="stock" type="number" min={{gift.delivered}} max="10000" value={{gift.stock}} /></label>
                 <button class="sl-btn" type="submit" disabled={{this.busy}}>Cập nhật</button>
               </form>
               {{#unless gift.stopped}}<button class="sl-btn" type="button" disabled={{this.busy}} {{on "click" (fn this.stop gift.id)}}>Dừng chương trình</button>{{/unless}}
+              <button class="sl-btn" type="button" {{on "click" (fn this.deliverAll gift.id)}} disabled={{this.busy}}>Đã trao tất cả quà đã duyệt</button>
+              </details>
             {{/if}}
-            {{#if @manage}}<button class="sl-btn" type="button" {{on "click" (fn this.deliverAll gift.id)}} disabled={{this.busy}}>Đã trao tất cả quà đã duyệt</button>{{/if}}
+            <details class="sl-gift-grants"><summary>Nhật ký quà tặng</summary>
             <ul class="sl-gift-list">
               {{#each gift.grants as |g|}}
                 <li>Ô {{g.seat}} · {{g.fish_count}} cá · {{if g.delivered "Đã trao" (if g.approved "Chờ trao" "Chờ duyệt")}}
@@ -124,6 +141,7 @@ export default class Gifts extends Component {
                 </li>
               {{/each}}
             </ul>
+            </details>
           </article>
         {{else}}<p class="sl-muted">Chưa có chương trình quà.</p>{{/each}}
       </div>
