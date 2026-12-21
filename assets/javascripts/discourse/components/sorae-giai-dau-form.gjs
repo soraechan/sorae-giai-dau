@@ -3,17 +3,30 @@ import { tracked } from "@glimmer/tracking";
 import { action } from "@ember/object";
 import { on } from "@ember/modifier";
 import AwardEditor from "./sorae-award-editor";
+import DEditor from "discourse/components/d-editor";
 import RulesEditor from "./sorae-rules-editor";
 
 export default class TournamentForm extends Component {
   @tracked mode = "live";
   @tracked ruleBusy = false;
+  @tracked programKind = "tournament";
+  @tracked markdown = "";
+  @tracked useLegacy = false;
+  @action toggleLegacy() { this.useLegacy = !this.useLegacy; }
+  @action changeMarkdown(value) { this.markdown = value; }
+  @action chooseKind(event) { this.programKind = event.target.value; }
+  get competition() { return this.programKind === "tournament"; }
+  get eventKind() { return this.programKind === "event"; }
+  get dailyKind() { return this.programKind === "daily"; }
+  get legacyRules() { return this.useLegacy || this.item.rules_blocks?.length > 0; }
   get savingDisabled() { return this.ruleBusy || this.args.busy; }
   @action setRuleBusy(value) { this.ruleBusy = value; }
 
   constructor(...args) {
     super(...args);
     this.mode = this.args.item?.mode || "live";
+    this.programKind = this.args.item?.program_kind || "tournament";
+    this.markdown = this.args.item?.rules || "";
   }
 
   get item() {
@@ -53,7 +66,14 @@ export default class TournamentForm extends Component {
       </label>
       <p class="sorae-note">{{if this.isLive "Chủ hồ tự cập nhật số suất đã đặt và từng lượt cân. Cần thủ chỉ xem, không cần tài khoản để tham gia." "Cần thủ đăng ký trên Sorae; chủ hồ duyệt, bốc thăm và chấm điểm."}}</p>
       {{/if}}
-      <label>Tên giải đấu
+      {{#if this.isLive}}{{#unless this.limited}}
+        <label>Loại chương trình<select name="program_kind" {{on "change" this.chooseKind}}>
+          <option value="tournament" selected={{this.competition}}>Giải đấu có xếp hạng</option>
+          <option value="event" selected={{this.eventKind}}>Sự kiện Rung / tặng quà</option>
+          <option value="daily" selected={{this.dailyKind}}>Quản lý hồ theo ngày</option>
+        </select></label>
+      {{/unless}}{{/if}}
+      <label>Tên giải / chương trình
         <input name="title" value={{this.item.title}} required maxlength="140" placeholder="Ví dụ: Săn chép – Cá to cá nhỏ" />
       </label>
       <div class="sorae-form-grid">
@@ -81,6 +101,7 @@ export default class TournamentForm extends Component {
         <label>Cảnh báo hết ca trước (phút)
           <input type="number" min="1" max="180" name="seat_warning_minutes" value={{if this.item.seat_warning_minutes this.item.seat_warning_minutes 30}} required />
         </label>
+        {{#if this.competition}}
         <div class="sorae-form-grid">
           {{#unless this.limited}}
           <label>Loại cá tính giải (để trống = mọi loại)
@@ -93,14 +114,25 @@ export default class TournamentForm extends Component {
         </div>
         <AwardEditor @categories={{this.item.award_categories}} @locked={{this.limited}} />
         {{#unless this.limited}}
-        <label class="sorae-checkbox"><input name="one_award_per_seat" type="checkbox" value="true" checked={{this.oneAward}} /> Mỗi ô chỉ nhận một giải (ưu tiên cá to → cá nhỏ → nhiều cá → giải thủ công)</label>
+        <label class="sorae-checkbox"><input name="one_award_per_seat" type="checkbox" value="true" checked={{this.oneAward}} /> Mỗi ô chỉ nhận một giải (ưu tiên cá to → cá nhỏ → nhiều cá → tổng trọng lượng → cá lên đầu → cá lên cuối → gần mục tiêu → thủ công)</label>
         <label class="sorae-checkbox"><input name="photo_required" type="checkbox" value="true" checked={{this.item.photo_required}} /> Bắt buộc có ảnh xác nhận mỗi lần cân</label>
         {{/unless}}
-        <p class="sorae-note">Cân mỗi con một lượt. Giải nhiều cá đếm các con đủ điều kiện, chưa hủy. Nếu bằng số cá, ưu tiên ô đạt số lượng đó sớm hơn. Cá không đủ điều kiện chỉ lưu nhật ký.</p>
+        <p class="sorae-note">Cân mỗi con một lượt. Giải nhiều cá đếm các con đủ điều kiện, chưa hủy. Nếu bằng số cá, ưu tiên ô đạt số lượng đó sớm hơn theo giờ lên cá. Cá không đủ điều kiện chỉ lưu nhật ký.</p>
+        {{/if}}
       {{else}}
         <p class="sorae-note">Xếp hạng theo tổng trọng lượng cá (gram), sau đó theo số cá; bằng cả hai chỉ số thì đồng hạng.</p>
       {{/if}}
-      <RulesEditor @plain={{this.item.rules}} @blocks={{this.item.rules_blocks}} @onBusy={{this.setRuleBusy}} />
+      {{#unless this.item.rules_blocks.length}}<button class="btn" type="button" {{on "click" this.toggleLegacy}} disabled={{this.ruleBusy}}>{{if this.useLegacy "Dùng trình soạn Discourse" "Dùng trình soạn ảnh và màu chữ"}}</button>{{/unless}}
+      {{#if this.legacyRules}}
+        <RulesEditor @plain={{this.markdown}} @blocks={{this.item.rules_blocks}} @onBusy={{this.setRuleBusy}} />
+      {{else}}
+        <section class="sorae-native-rules">
+          <h3>Điều lệ / nội dung chương trình</h3>
+          <DEditor @value={{this.markdown}} @change={{this.changeMarkdown}} />
+          <input type="hidden" name="rules" value={{this.markdown}} />
+          <input type="hidden" name="rules_markdown" value="true" />
+        </section>
+      {{/if}}
       <label>Thông tin giải thưởng khác
         <textarea name="prizes" rows="4" maxlength="5000">{{this.item.prizes}}</textarea>
       </label>

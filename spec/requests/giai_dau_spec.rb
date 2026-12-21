@@ -144,12 +144,12 @@ RSpec.describe SoraeTournaments::TournamentsController, type: :request do
     expect(response.status).to eq(422)
   end
 
-  it "creates a stable Vietnamese pond-title-date slug without a pond profile" do
+  it "creates a stable Vietnamese pond-title-date slug without requiring pond registration" do
     custom = { pond_name: "Hồ câu Chí Kiên", title: "Giải câu cá khai trương", starts_at: "2026-12-21T06:00", ends_at: "2026-12-21T18:00" }
     id = create_tournament(custom)
     path = "/giai-dau/ho-cau-chi-kien-giai-cau-ca-khai-truong-21-12-2026"
     expect(response.parsed_body["public_path"]).to eq(path)
-    expect(SoraeTournaments::Tournament.find(id).pond_id).to be_nil
+    expect(SoraeTournaments::Tournament.find(id).pond_id).to be_present
     get "#{path}.json"
     expect(response.status).to eq(200)
     expect(response.parsed_body["id"]).to eq(id)
@@ -378,6 +378,8 @@ RSpec.describe SoraeTournaments::TournamentsController, type: :request do
     weigh_live(id, "2", "3.5")
     expect(response.status).to eq(200)
     r = SoraeTournaments::Weighing.find_by!(tournament_id: id)
+    post "/giai-dau/#{id}/transition.json", params: { target: "settling", early_confirm: "true" }
+    expect(response.status).to eq(200)
     post "/giai-dau/#{id}/transition.json", params: { target: "finished" }
     expect(response.status).to eq(200)
     new_end = 2.hours.from_now.in_time_zone("Asia/Ho_Chi_Minh").strftime("%Y-%m-%dT%H:%M")
@@ -399,7 +401,7 @@ RSpec.describe SoraeTournaments::TournamentsController, type: :request do
     sign_in(admin)
     post "/giai-dau/#{id}/transition.json", params: { target: "reopened", reason: "Thi đấu thêm ca" }
     expect(response.status).to eq(200)
-    weigh_live(id, "4", "5")
+    weigh_live(id, "4", "5", "Cá chép", caught_at: 1.minute.ago.in_time_zone("Asia/Ho_Chi_Minh").strftime("%Y-%m-%dT%H:%M"), late_confirm: "true")
     expect(response.status).to eq(200)
   end
 
@@ -462,6 +464,8 @@ RSpec.describe SoraeTournaments::TournamentsController, type: :request do
     expect(response.status).to eq(200)
     get "/giai-dau/#{id}.json"
     expect(response.parsed_body["weigh_count"]).to eq(0)
+    post "/giai-dau/#{id}/transition.json", params: { target: "settling", early_confirm: "true" }
+    expect(response.status).to eq(200)
     post "/giai-dau/#{id}/transition.json", params: { target: "finished" }
     expect(response.status).to eq(200)
     weigh_live(id, "1", "2.5")
@@ -550,6 +554,8 @@ RSpec.describe SoraeTournaments::TournamentsController, type: :request do
     get "/giai-dau/#{id}.json"
     expect(response.parsed_body.values_at("manual_count", "occupied_count")).to eq([1, 1])
     start_live(id)
+    post "/giai-dau/#{id}/transition.json", params: { target: "settling", early_confirm: "true" }
+    expect(response.status).to eq(200)
     post "/giai-dau/#{id}/transition.json", params: { target: "finished" }
     expect(response.status).to eq(200)
     post "/giai-dau/#{id}/seat-status.json", params: { seat: "2", seat_action: "check_out" }
@@ -573,6 +579,8 @@ RSpec.describe SoraeTournaments::TournamentsController, type: :request do
     expect(response.parsed_body["seats"][4].values_at("occupied", "session_starts_at", "session_ends_at")).to eq([true, start_at, later])
     start_live(id)
     weigh_live(id, "5", "3.21")
+    expect(response.status).to eq(200)
+    post "/giai-dau/#{id}/transition.json", params: { target: "settling", early_confirm: "true" }
     expect(response.status).to eq(200)
     post "/giai-dau/#{id}/transition.json", params: { target: "finished" }
     expect(response.status).to eq(200)
@@ -617,6 +625,8 @@ RSpec.describe SoraeTournaments::TournamentsController, type: :request do
 
     post "/giai-dau/#{id}/manual-award.json", params: { award_key: "encourage", seat: "4" }
     expect(response.status).to eq(422)
+    post "/giai-dau/#{id}/transition.json", params: { target: "settling", early_confirm: "true" }
+    expect(response.status).to eq(200)
     post "/giai-dau/#{id}/transition.json", params: { target: "finished" }
     expect(response.status).to eq(200)
     post "/giai-dau/#{id}/manual-award.json", params: { award_key: "encourage", seat: "1" }
@@ -665,6 +675,8 @@ RSpec.describe SoraeTournaments::TournamentsController, type: :request do
     get "/giai-dau/#{id}.json"
     expect(response.parsed_body.values_at("show_biggest", "show_smallest", "show_most")).to eq([false,false,true])
     expect(response.parsed_body["most"].values_at("seat","fish_count")).to eq([8,2])
+    post "/giai-dau/#{id}/transition.json", params: { target: "settling", early_confirm: "true" }
+    expect(response.status).to eq(200)
     post "/giai-dau/#{id}/transition.json", params: { target: "finished" }
     expect(response.status).to eq(200)
     post "/giai-dau/#{id}/manual-award.json", params: { award_key: "custom", seat: "8" }
@@ -683,4 +695,108 @@ RSpec.describe SoraeTournaments::TournamentsController, type: :request do
       expect(response.status).to eq(422)
     end
   end
+
+  it "separates cutoff, delayed weighing and publication, rejecting fish caught after cutoff" do
+    local = ->(time) { time.in_time_zone("Asia/Ho_Chi_Minh").strftime("%Y-%m-%dT%H:%M") }
+    stop = 30.minutes.ago
+    id = create_live(starts_at: local.call(2.hours.ago), ends_at: local.call(stop))
+    start_live(id)
+    post "/giai-dau/#{id}/transition.json", params: { target: "finished" }
+    expect(response.status).to eq(422)
+    post "/giai-dau/#{id}/transition.json", params: { target: "settling" }
+    expect(response.status).to eq(200)
+    weigh_live(id, "34", "9", "Cá chép", caught_at: local.call(stop - 2.minutes), weighed_at: local.call(stop + 15.minutes))
+    expect(response.status).to eq(422)
+    weigh_live(id, "34", "9", "Cá chép", caught_at: local.call(stop - 2.minutes), weighed_at: local.call(stop + 15.minutes), late_confirm: "true")
+    expect(response.status).to eq(200)
+    weigh_live(id, "35", "10", "Cá chép", caught_at: local.call(stop + 1.minute), weighed_at: local.call(stop + 15.minutes), late_confirm: "true")
+    expect(response.status).to eq(422)
+    get "/giai-dau/#{id}.json"
+    expect(response.parsed_body.values_at("status", "weigh_count")).to eq(["settling", 1])
+    expect(response.parsed_body["biggest"].values_at("seat", "weight_grams")).to eq([34, 9000])
+    post "/giai-dau/#{id}/transition.json", params: { target: "finished" }
+    expect(response.status).to eq(200)
+    get "/giai-dau/#{id}.json"
+    expect(response.parsed_body["status"]).to eq("finished")
+  end
+
+  it "keeps reservations private and copies only reusable tournament settings" do
+    id = create_live
+    post "/giai-dau/#{id}/seat-status.json", params: { seat: "6", seat_action: "reserve", reservation_name: "Tên riêng", reservation_note: "Ghi chú riêng" }
+    expect(response.status).to eq(200)
+    post "/giai-dau/#{id}/live-count.json", params: { manual_count: "0" }
+    expect(response.status).to eq(422)
+    get "/giai-dau/#{id}.json"
+    data = response.parsed_body
+    expect(data.values_at("manual_count", "reserved_count", "occupied_count")).to eq([1, 1, 0])
+    sign_in(spectator)
+    get "/giai-dau/#{id}.json"
+    public_data = response.parsed_body
+    expect(public_data["seats"][5]["reserved"]).to eq(true)
+    expect(public_data["seats"][5]["reservation_name"]).to be_nil
+    expect(public_data["seats"][5]["reservation_note"]).to be_nil
+    sign_in(admin)
+    post "/giai-dau/#{id}/seat-status.json", params: { seat: "6", seat_action: "check_in" }
+    expect(response.status).to eq(200)
+    get "/giai-dau/#{id}.json"
+    expect(response.parsed_body.values_at("manual_count", "reserved_count", "occupied_count")).to eq([1, 0, 1])
+    post "/giai-dau/#{id}/copy.json", params: { title: "Săn cá mới", starts_at: live_attrs[:starts_at], ends_at: live_attrs[:ends_at] }
+    expect(response.status).to eq(201)
+    clone = response.parsed_body["id"]
+    expect(clone).not_to eq(id)
+    get "/giai-dau/#{clone}.json"
+    expect(response.parsed_body.values_at("status", "manual_count", "reserved_count", "occupied_count", "weigh_count")).to eq(["open", 0, 0, 0, 0])
+    expect(response.parsed_body["rules"]).to eq(live_attrs[:rules])
+  end
+
+  it "scores per species, total weight and nearest target separately with caught-time criteria" do
+    categories = [
+      { key: "carp", kind: "biggest", species: "Cá chép", title: "Chép lớn" },
+      { key: "grass", kind: "biggest", species: "Cá trắm", title: "Trắm lớn" },
+      { key: "total", kind: "total" },
+      { key: "near", kind: "nearest", target_grams: 4000 },
+      { key: "first", kind: "first" },
+      { key: "last", kind: "last" },
+    ]
+    id = create_live(award_categories_json: categories.to_json, qualifying_species: "", one_award_per_seat: "false")
+    start_live(id)
+    local = ->(minutes) { minutes.minutes.ago.in_time_zone("Asia/Ho_Chi_Minh").strftime("%Y-%m-%dT%H:%M") }
+    [[1,"5","Cá chép",10],[2,"9","Cá trắm",9],[1,"7","Cá chép",8],[3,"4.1","Cá chép",7]].each do |seat,weight,species,minutes|
+      weigh_live(id, seat.to_s, weight, species, caught_at: local.call(minutes))
+      expect(response.status).to eq(200)
+    end
+    get "/giai-dau/#{id}.json"
+    awards = response.parsed_body["awards"].index_by { |a| a["key"] }
+    expect(awards["carp"]["result"]["seat"]).to eq(1)
+    expect(awards["grass"]["result"]["seat"]).to eq(2)
+    expect(awards["total"]["result"]["weight_grams"]).to eq(12000)
+    expect(awards["near"]["result"]["seat"]).to eq(3)
+    expect(awards["first"]["result"]["seat"]).to eq(1)
+    expect(awards["last"]["result"]["seat"]).to eq(3)
+  end
+
+  it "allocates limited gifts without rankings and protects delivered gifts from reassignment" do
+    id = create_live(program_kind: "event")
+    post "/giai-dau/#{id}/gift-program.json", params: {title: "Rung sáng", reward: "Một phần quà", starts_at: live_attrs[:starts_at], ends_at: live_attrs[:ends_at], stock: "1"}
+    expect(response.status).to eq(200)
+    start_live(id)
+    weigh_live(id, "2", "4")
+    expect(response.status).to eq(200)
+    weigh_live(id, "3", "5")
+    expect(response.status).to eq(200)
+    get "/giai-dau/#{id}.json"
+    data = response.parsed_body
+    expect(data["awards"]).to eq([])
+    expect(data["ranking"]).to eq([])
+    gift = data["gifts"].first
+    expect(gift.values_at("allocated", "remaining")).to eq([1, 0])
+    post "/giai-dau/#{id}/gift-deliver.json", params: {gift_id: gift["id"], grant_id: gift["grants"].first["id"], operation: "deliver"}
+    expect(response.status).to eq(200)
+    sign_in(spectator)
+    post "/giai-dau/#{id}/gift-program.json", params: {title: "Không được phép"}
+    expect(response.status).to eq(403)
+    get "/giai-dau/#{id}.json"
+    expect(response.parsed_body["gifts"].first["delivered"]).to eq(1)
+  end
+
 end

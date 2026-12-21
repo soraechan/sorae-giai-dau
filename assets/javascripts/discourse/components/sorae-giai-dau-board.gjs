@@ -9,6 +9,7 @@ import LiveBoard from "./sorae-live-board";
 import TournamentMedia from "./sorae-tournament-media";
 import ShareTournament from "./sorae-share-tournament";
 import RulesContent from "./sorae-rules-content";
+import TournamentQR from "./sorae-tournament-qr";
 import ChangeLog from "./sorae-change-log";
 
 const VND = new Intl.NumberFormat("vi-VN", { style: "currency", currency: "VND" });
@@ -19,6 +20,7 @@ export default class TournamentBoard extends Component {
   @tracked busy = false;
   @tracked error = "";
   @tracked editSnapshot = null;
+  @tracked copying = false;
 
   get item() {
     const original = this.args.model.item;
@@ -58,13 +60,27 @@ export default class TournamentBoard extends Component {
     }));
   }
 
+  get pondLink() { return this.args.model.pond ? "/giai-dau?pond=" + encodeURIComponent(this.args.model.pond) : "/giai-dau"; }
+  get todayLink() {
+    const parts = Object.fromEntries(new Intl.DateTimeFormat("en-GB",{timeZone:"Asia/Ho_Chi_Minh",year:"numeric",month:"2-digit",day:"2-digit"}).formatToParts(new Date()).map(p => [p.type,p.value]));
+    const date = `${parts.year}-${parts.month}-${parts.day}`;
+    return this.pondLink + (this.args.model.pond ? "&" : "?") + "day=" + date;
+  }
   get previousPage() {
     const page = this.args.model.page;
-    return page > 1 ? `/giai-dau?page=${page - 1}${this.args.model.trash ? "&trash=true" : ""}` : null;
+    return page > 1 ? `/giai-dau?page=${page - 1}${this.args.model.trash ? "&trash=true" : ""}${this.args.model.pond ? "&pond=" + encodeURIComponent(this.args.model.pond) : ""}${this.args.model.kind ? "&kind=" + encodeURIComponent(this.args.model.kind) : ""}${this.args.model.day ? "&day=" + encodeURIComponent(this.args.model.day) : ""}` : null;
   }
 
   get nextPage() {
-    return this.args.model.has_more ? `/giai-dau?page=${this.args.model.page + 1}${this.args.model.trash ? "&trash=true" : ""}` : null;
+    return this.args.model.has_more ? `/giai-dau?page=${this.args.model.page + 1}${this.args.model.trash ? "&trash=true" : ""}${this.args.model.pond ? "&pond=" + encodeURIComponent(this.args.model.pond) : ""}${this.args.model.kind ? "&kind=" + encodeURIComponent(this.args.model.kind) : ""}${this.args.model.day ? "&day=" + encodeURIComponent(this.args.model.day) : ""}` : null;
+  }
+
+  @action toggleCopy() { this.copying = !this.copying; this.error = ""; }
+  @action copyTournament(event) {
+    event.preventDefault();
+    const data = Object.fromEntries(new FormData(event.currentTarget));
+    if (!window.confirm("Công bố giải mới từ mẫu giải này? Không sao chép người tham gia, ô hay kết quả.")) { return; }
+    this.execute(`/giai-dau/${this.item.id}/copy.json`, data, "POST", (result) => window.location.assign(result.public_path));
   }
 
   @action openCreate() {
@@ -194,6 +210,7 @@ export default class TournamentBoard extends Component {
             {{#unless @model.tv}}
               {{#unless this.editing}}
                 {{#if this.item.can_delete}}
+                  <button type="button" class="btn" disabled={{this.busy}} {{on "click" this.toggleCopy}}>Sao chép giải đấu</button>
                   <button type="button" class="btn btn-danger" disabled={{this.busy}} {{on "click" (fn this.deleteTournament this.item.id this.item.title)}}>Xóa giải đấu</button>
                 {{/if}}
               {{/unless}}
@@ -215,6 +232,18 @@ export default class TournamentBoard extends Component {
         <div class="sorae-error" role="alert">{{this.error}}</div>
       {{/if}}
 
+      {{#if this.copying}}
+        <form class="sorae-form" {{on "submit" this.copyTournament}}>
+          <h2>Sao chép giải đấu</h2>
+          <p>Giữ điều lệ, logo, giá ca, ảnh phần thưởng và thể thức. Giải mới không có đăng ký, ô nhận, cân cá hay ảnh trao giải.</p>
+          <label>Tên giải mới<input name="title" required maxlength="140" value={{this.item.title}} /></label>
+          <div class="sorae-form-grid">
+            <label>Bắt đầu (giờ Việt Nam)<input type="datetime-local" name="starts_at" required /></label>
+            <label>Kết thúc (giờ Việt Nam)<input type="datetime-local" name="ends_at" required /></label>
+          </div>
+          <div class="sorae-actions"><button class="btn btn-primary" type="submit" disabled={{this.busy}}>Tạo giải từ mẫu</button><button class="btn" type="button" {{on "click" this.toggleCopy}}>Bỏ qua</button></div>
+        </form>
+      {{/if}}
       {{#if this.creating}}
         <TournamentForm @onSave={{this.save}} @onCancel={{this.cancelForm}} @busy={{this.busy}} />
       {{else if this.editing}}
@@ -228,7 +257,7 @@ export default class TournamentBoard extends Component {
             {{#if this.item.pond_logo.url}}<img src={{this.item.pond_logo.url}} alt="Logo hồ câu" />{{/if}}
             {{#if this.item.event_logo.url}}<img src={{this.item.event_logo.url}} alt="Logo giải câu" />{{/if}}
             <div><h1>{{this.item.title}}</h1>
-              <p class="sorae-location">{{this.item.pond_name}} · {{this.item.address}}</p>
+              <p class="sorae-location">{{#if this.item.pond_path}}<a href={{this.item.pond_path}}>{{this.item.pond_name}}</a>{{else}}{{this.item.pond_name}}{{/if}} · {{this.item.address}}</p>
               <ShareTournament @id={{this.item.id}} @path={{this.item.public_path}} @title={{this.item.title}} />
             </div>
           </div>
@@ -258,7 +287,7 @@ export default class TournamentBoard extends Component {
           </div>
         </div>
         <div class="sorae-detail-grid">
-          <article class="sorae-panel"><h2>Điều lệ thi đấu</h2><RulesContent @plain={{this.item.rules}} @blocks={{this.item.rules_blocks}} /></article>
+          <article class="sorae-panel"><h2>Điều lệ thi đấu</h2><RulesContent @plain={{this.item.rules}} @blocks={{this.item.rules_blocks}} @html={{this.item.rules_html}} /></article>
           <article class="sorae-panel"><h2>Giải thưởng</h2><p class="sorae-pre">{{if this.item.prizes this.item.prizes "Chủ giải chưa công bố."}}</p></article>
         </div>
 
@@ -347,7 +376,11 @@ export default class TournamentBoard extends Component {
           {{#if @model.trash}}
             <h1>Giải đấu đã xóa</h1><p>Chủ hồ xem giải đã xóa của mình; quản trị viên xem được tất cả. Khôi phục để hiển thị lại giải và toàn bộ dữ liệu.</p>
           {{else}}
-            <h1>Giải đấu câu cá</h1><p>Tìm giải đấu, đăng ký tham gia và theo dõi kết quả.</p>
+            <h1>Sorae Trực Tiếp</h1><p>Theo dõi giải đấu, sự kiện và hoạt động hồ câu.</p>
+            <nav class="sorae-actions"><a href="/giai-dau">Tất cả</a><a href="/giai-dau?kind=tournament">Giải đấu</a><a href="/giai-dau?kind=event">Sự kiện</a><a href="/giai-dau?kind=daily">Hồ theo ngày</a></nav>
+            {{#if @model.pond_name}}<h2>{{@model.pond_name}}</h2><p>{{@model.pond_address}}</p>
+              <div class="sorae-actions"><a class="btn" href={{this.todayLink}}>Hôm nay</a><a class="btn" href={{this.pondLink}}>Tất cả ngày</a><TournamentQR @path={{this.pondLink}} @label="hồ câu" /></div>
+            {{else}}<a href={{this.todayLink}}>Chương trình hôm nay</a>{{/if}}
           {{/if}}
         </div>
         <div class="sorae-list">
@@ -355,7 +388,7 @@ export default class TournamentBoard extends Component {
             <article class="sorae-card">
               <div class="sorae-card-top"><span class="sorae-status" data-status={{t.status}}>{{t.status_label}}</span><span class="sorae-muted">{{t.fishing_type}}</span></div>
               <h2>{{#if @model.trash}}{{t.title}}{{else}}<a href={{t.link}}>{{t.title}}</a>{{/if}}</h2>
-              <p class="sorae-location">{{t.pond_name}} · {{t.address}}</p>
+              <p class="sorae-location">{{#if t.pond_path}}<a href={{t.pond_path}}>{{t.pond_name}}</a>{{else}}{{t.pond_name}}{{/if}} · {{t.address}}</p>
               <p>{{t.starts_label}}</p>
               <div class="sorae-card-bottom"><strong class="sorae-fee-text">{{t.fee_label}}</strong><span>{{t.approved_count}} / {{t.capacity}} đã đặt</span></div>
               <progress value={{t.approved_count}} max={{t.capacity}} aria-label="Số cần thủ đã xác nhận"></progress>

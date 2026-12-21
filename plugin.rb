@@ -1,8 +1,8 @@
 # frozen_string_literal: true
 
 # name: sorae-giai-dau
-# about: Giải đấu câu cá Sorae – nhiều hạng mục trao giải, quản lý ca câu và LIVE
-# version: 0.1.8
+# about: SORAE TRỰC TIẾP – giải câu, sự kiện Rung, tặng quà và quản lý hồ
+# version: 0.1.9
 # authors: Sorae.vn
 
 enabled_site_setting :sorae_giai_dau_bat
@@ -14,3 +14,7 @@ module ::SoraeTournaments
 end
 
 require_relative "lib/sorae_tournaments/engine"
+
+after_initialize do
+  require_relative "app/jobs/scheduled/sorae_recurring_programs"
+end

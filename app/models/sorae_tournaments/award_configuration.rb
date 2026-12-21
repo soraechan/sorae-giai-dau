@@ -7,13 +7,17 @@ module ::SoraeTournaments
       "biggest" => "Cá to nhất",
       "smallest" => "Cá nhỏ nhất",
       "most" => "Nhiều cá nhất",
+      "total" => "Tổng trọng lượng lớn nhất",
+      "first" => "Cá lên đầu tiên",
+      "last" => "Cá lên cuối cùng",
+      "nearest" => "Cá gần trọng lượng quy định",
     }.freeze
     MANUAL = %w[encouragement custom].freeze
     KINDS = (AUTOMATIC.keys + MANUAL).freeze
     MAX_CATEGORIES = 20
 
     def self.effective(tournament)
-      return tournament.award_categories if tournament.award_categories.present?
+      return tournament.award_categories.map { |row| normalize(row) } if tournament.award_categories.present?
 
       rows = []
       if tournament.award_mode != "smallest"
@@ -22,7 +26,11 @@ module ::SoraeTournaments
       if tournament.award_mode != "biggest"
         rows << { "key" => "smallest", "kind" => "smallest", "title" => AUTOMATIC["smallest"], "prize" => tournament.award_smallest.to_s, "criteria" => "" }
       end
-      rows
+      rows.map { |row| normalize(row) }
+    end
+
+    def self.normalize(row)
+      row.merge("species" => row["species"].to_s, "target_grams" => row["target_grams"])
     end
 
     # Returns normalized string-keyed records, with bounded fields and stable unique keys.
@@ -42,14 +50,22 @@ module ::SoraeTournaments
           raise ArgumentError, "Mã hạng mục trùng hoặc không hợp lệ."
         end
         keys << key
-        if AUTOMATIC.key?(kind)
-          raise ArgumentError, "Mỗi hạng mục tự động chỉ được chọn một lần." if auto.include?(kind)
-          auto << kind
+        species = AUTOMATIC.key?(kind) ? field(item["species"], 80) : ""
+        target = nil
+        if kind == "nearest"
+          raw_target = item["target_grams"]
+          raise ArgumentError, "Nhập trọng lượng mục tiêu từ 0,001 đến 1.000 kg." unless raw_target.is_a?(Integer) && raw_target.between?(1, 1_000_000)
+          target = raw_target
         end
-        title = AUTOMATIC[kind] || field(item["title"], 100)
-        raise ArgumentError, "Hãy nhập tên giải thủ công." if title.blank?
+        if AUTOMATIC.key?(kind)
+          signature = [kind, species.downcase, target]
+          raise ArgumentError, "Hạng mục tự động trùng tiêu chí." if auto.include?(signature)
+          auto << signature
+        end
+        title = field(item["title"], 100).presence || AUTOMATIC[kind]
+        raise ArgumentError, "Hãy nhập tên hạng mục." if title.blank?
         { "key" => key, "kind" => kind, "title" => title, "prize" => field(item["prize"], 250),
-          "criteria" => field(item["criteria"], 500) }
+          "criteria" => field(item["criteria"], 500), "species" => species, "target_grams" => target }
       end
     rescue JSON::ParserError
       raise ArgumentError, "Dữ liệu hạng mục không hợp lệ."

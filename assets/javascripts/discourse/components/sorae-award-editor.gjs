@@ -8,10 +8,14 @@ const titles = {
   biggest: "Cá to nhất",
   smallest: "Cá nhỏ nhất",
   most: "Nhiều cá nhất",
+  total: "Tổng trọng lượng lớn nhất",
+  first: "Cá lên đầu tiên",
+  last: "Cá lên cuối cùng",
+  nearest: "Cá gần trọng lượng quy định",
   encouragement: "Giải khuyến khích",
   custom: "",
 };
-const autoKinds = ["biggest", "smallest", "most"];
+const autoKinds = ["biggest", "smallest", "most", "total", "first", "last", "nearest"];
 
 export default class SoraeAwardEditor extends Component {
   @tracked items = [];
@@ -20,30 +24,30 @@ export default class SoraeAwardEditor extends Component {
   constructor(...args) {
     super(...args);
     const configured = this.args.categories;
-    this.items = configured?.length ? configured.map((row) => ({ ...row })) :
+    this.items = configured?.length ? configured.map((row) => ({ ...row, species: row.species || "", target_kg: row.target_grams ? row.target_grams / 1000 : "" })) :
       ["biggest", "smallest"].map((kind) => ({ key: kind, kind, title: titles[kind], prize: "", criteria: "" }));
   }
 
-  get payload() { return JSON.stringify(this.items); }
+  get payload() { return JSON.stringify(this.items.map(({target_kg, ...row}) => ({...row, target_grams: row.kind === "nearest" ? Math.round(Number(target_kg) * 1000) : null}))); }
   get full() { return this.items.length >= 20; }
   get last() { return this.items.length <= 1; }
   get rows() {
-    return this.items.map((row) => ({ ...row, manual: !autoKinds.includes(row.kind) }));
+    return this.items.map((row) => ({ ...row, manual: !autoKinds.includes(row.kind), nearest: row.kind === "nearest" }));
   }
   get choices() {
     return Object.keys(titles).map((kind) => ({
       kind, label: kind === "custom" ? "Giải tùy chỉnh" : titles[kind],
-      disabled: this.full || (autoKinds.includes(kind) && this.items.some((row) => row.kind === kind))
+      disabled: this.full
     }));
   }
 
   @action add(kind) {
-    if (this.args.locked || this.full || (autoKinds.includes(kind) && this.items.some((r) => r.kind === kind))) { return; }
+    if (this.args.locked || this.full) { return; }
     let key = kind;
-    if (!autoKinds.includes(kind)) {
-      do { key = "manual-" + (++this.nextId); } while (this.items.some((r) => r.key === key));
+    if (!autoKinds.includes(kind) || this.items.some((r) => r.key === kind)) {
+      do { key = (autoKinds.includes(kind) ? kind + "-" : "manual-") + (++this.nextId); } while (this.items.some((r) => r.key === key));
     }
-    this.items = [...this.items, { key, kind, title: titles[kind], prize: "", criteria: "" }];
+    this.items = [...this.items, { key, kind, title: titles[kind], prize: "", criteria: "", species: "", target_kg: "" }];
   }
 
   @action remove(key) {
@@ -61,7 +65,7 @@ export default class SoraeAwardEditor extends Component {
       <legend>Hạng mục trao giải ({{this.items.length}})</legend>
       <input type="hidden" name="award_categories_json" value={{this.payload}} />
       {{#unless @locked}}
-        <p class="sorae-note">Chọn nhiều hạng mục trong cùng một giải. Cá to, cá nhỏ và nhiều cá tự tính từ lượt cân hợp lệ; các giải còn lại do chủ hồ xác nhận.</p>
+        <p class="sorae-note">Chọn nhiều hạng mục trong cùng một giải. Chọn tiêu chí và loại cá riêng cho mỗi hạng mục tự động. Nếu có nhiều loại cá, để trống bộ lọc loại cá chung phía trên.</p>
         <div class="sorae-award-add">
           {{#each this.choices as |choice|}}
             <button class="btn" type="button" disabled={{choice.disabled}} {{on "click" (fn this.add choice.kind)}}>+ {{choice.label}}</button>
@@ -79,22 +83,29 @@ export default class SoraeAwardEditor extends Component {
               <button class="btn" type="button" disabled={{this.last}} {{on "click" (fn this.remove row.key)}}>Bỏ</button>
             {{/unless}}
           </div>
-          {{#if row.manual}}
             <div class="sorae-form-grid">
               <label>Tên hạng mục
                 <input type="text" required maxlength="100" disabled={{@locked}} value={{row.title}} {{on "input" (fn this.change row.key "title")}} placeholder="Ví dụ: Cá lên sớm nhất" />
               </label>
-              <label>Tiêu chí trao giải
-                <input type="text" maxlength="500" disabled={{@locked}} value={{row.criteria}} {{on "input" (fn this.change row.key "criteria")}} placeholder="Ví dụ: Do trọng tài xác nhận" />
-              </label>
+              {{#if row.manual}}
+                <label>Tiêu chí trao giải
+                  <input type="text" maxlength="500" disabled={{@locked}} value={{row.criteria}} {{on "input" (fn this.change row.key "criteria")}} placeholder="Ví dụ: Do trọng tài xác nhận" />
+                </label>
+              {{else}}
+                <label>Loại cá riêng của hạng mục (trống = mọi cá hợp lệ)
+                  <input maxlength="80" disabled={{@locked}} value={{row.species}} {{on "input" (fn this.change row.key "species")}} placeholder="Ví dụ: Cá trắm" />
+                </label>
+                {{#if row.nearest}}
+                  <label>Trọng lượng mục tiêu (kg)<input type="number" min="0.001" max="1000" step="0.001" required disabled={{@locked}} value={{row.target_kg}} {{on "input" (fn this.change row.key "target_kg")}} /></label>
+                {{/if}}
+              {{/if}}
             </div>
-          {{/if}}
           <label>Phần thưởng
             <input type="text" maxlength="250" value={{row.prize}} {{on "input" (fn this.change row.key "prize")}} placeholder="Ví dụ: 1.000.000đ hoặc 2 ca câu miễn phí" />
           </label>
         </article>
       {{/each}}
-      {{#unless @locked}}<p class="sorae-note">Tối đa 20 hạng mục. Giải thủ công được xác nhận theo ô sau khi chốt kết quả.</p>{{/unless}}
+      {{#unless @locked}}<p class="sorae-note">Tối đa 20 hạng mục. Giải thủ công được xác nhận theo ô khi đang tổng kết hoặc đã trao giải.</p>{{/unless}}
     </fieldset>
   </template>
 }

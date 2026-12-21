@@ -2,6 +2,7 @@ import Component from "@glimmer/component";
 import { tracked } from "@glimmer/tracking";
 import { action } from "@ember/object";
 import { on } from "@ember/modifier";
+import TournamentQR from "./sorae-tournament-qr";
 
 export default class ShareTournament extends Component {
   @tracked copied = false;
@@ -27,5 +28,6 @@ export default class ShareTournament extends Component {
 
   <template>
     <button type="button" class={{if @live "sl-btn" "btn"}} {{on "click" this.share}}>{{if this.copied "✓ Đã sao chép liên kết" "Chia sẻ giải câu"}}</button>
+    <TournamentQR @path={{@path}} @id={{@id}} @live={{@live}} />
   </template>
 }

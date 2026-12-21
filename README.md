@@ -1,10 +1,12 @@
-# Giải đấu câu cá Sorae 0.1.8 (beta)
+# SORAE TRỰC TIẾP 0.1.9 Beta
 
-**Tên plugin:** Giải đấu câu cá Sorae. **Tên mã nguồn:** `sorae-giai-dau`.
+**Tên hiển thị:** SORAE TRỰC TIẾP. **Tên mã nguồn:** `sorae-giai-dau`.
 
 Plugin Discourse dành cho Sorae.vn: tạo giải câu cá, đăng ký, duyệt danh sách, bốc thăm, nhập kết quả, công bố bảng xếp hạng. Giao diện tiếng Việt và sử dụng tài khoản Discourse.
 
-**Bản thử nghiệm cho Discourse v2026.12.0-latest+879. Bản 0.1.1 đã xuất hiện trên trang quản trị và giao diện quản lý của Sorae; ảnh chụp từ Sorae.vn cho thấy giao diện LIVE của 0.1.2 đang hoạt động. Bản 0.1.8 chưa được chạy thử trong môi trường Discourse thật.** Mã nguồn không sửa core. Chưa build/chạy được trên đúng phiên bản Discourse thực tế do môi trường tạo plugin không có Ruby, Rails, PostgreSQL và mã nguồn Discourse. Vì vậy cần cài trên diễn đàn thử nghiệm trước; không bảo đảm tương thích tuyệt đối trước khi thử build và kiểm thử.
+**Bản thử nghiệm cho Discourse v2026.12.0-latest+879. Bản 0.1.1 đã xuất hiện trên trang quản trị và giao diện quản lý của Sorae; ảnh chụp từ Sorae.vn cho thấy giao diện LIVE của 0.1.2 đang hoạt động. Bản 0.1.9 chưa được chạy thử trong môi trường Discourse thật.** Mã nguồn không sửa core. Chưa build/chạy được trên đúng phiên bản Discourse thực tế do môi trường tạo plugin không có Ruby, Rails, PostgreSQL và mã nguồn Discourse. Vì vậy cần cài trên diễn đàn thử nghiệm trước; không bảo đảm tương thích tuyệt đối trước khi thử build và kiểm thử.
+
+**Trước khi nâng cấp từ 0.1.8:** đọc [NANG_CAP_0.1.9.md](NANG_CAP_0.1.9.md) và [KIEM_THU_0.1.9.md](KIEM_THU_0.1.9.md). Các mục bên dưới là tài liệu lịch sử của các phiên bản trước.
 
 ## 1. Chuẩn bị
 

@@ -4,7 +4,7 @@ module ::SoraeTournaments
   class Tournament < ::ActiveRecord::Base
     self.table_name = "sorae_tournaments"
 
-    STATUSES = %w[open closed running finished cancelled].freeze
+    STATUSES = %w[open closed running settling finished cancelled].freeze
     scope :visible, -> { where(deleted_at: nil) }
     scope :trashed, -> { where.not(deleted_at: nil) }
 
@@ -20,6 +20,11 @@ module ::SoraeTournaments
     has_many :seat_assignments, class_name: "SoraeTournaments::Seat", foreign_key: :tournament_id, dependent: :destroy
     has_many :seat_events, class_name: "SoraeTournaments::SeatEvent", foreign_key: :tournament_id, dependent: :destroy
 
+    has_many :gift_programs, class_name: "SoraeTournaments::GiftProgram", foreign_key: :tournament_id, dependent: :destroy
+    validates :program_kind, inclusion: { in: %w[tournament event daily] }
+    def competition?
+      program_kind == "tournament"
+    end
     has_many :change_logs, class_name: "SoraeTournaments::ChangeLog", foreign_key: :tournament_id, dependent: :destroy
     has_many :media_items, class_name: "SoraeTournaments::Media", foreign_key: :tournament_id, dependent: :destroy
     validates :seat_warning_minutes, numericality: { only_integer: true, greater_than_or_equal_to: 1, less_than_or_equal_to: 180 }

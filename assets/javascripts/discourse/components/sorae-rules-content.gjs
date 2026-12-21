@@ -1,3 +1,4 @@
+import { htmlSafe } from "@ember/template";
 import Component from "@glimmer/component";
 
 const sizes = ["small", "normal", "large", "headline"];
@@ -13,6 +14,7 @@ export function ruleTextClass(block) {
 }
 
 export default class RulesContent extends Component {
+  get cooked() { return htmlSafe(this.args.html || ""); }
   get blocks() {
     return (this.args.blocks || []).map((block) => ({ ...block, image: block.type === "image", css: ruleTextClass(block) }));
   }
@@ -31,6 +33,8 @@ export default class RulesContent extends Component {
             <div class={{block.css}}>{{block.text}}</div>
           {{/if}}
         {{/each}}
+      {{else if @html}}
+        <div class="cooked">{{this.cooked}}</div>
       {{else}}
         <p class="sorae-rule-text">{{@plain}}</p>
       {{/if}}
