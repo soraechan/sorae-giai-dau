@@ -1,0 +1,31 @@
+import Component from "@glimmer/component";
+import { tracked } from "@glimmer/tracking";
+import { action } from "@ember/object";
+import { on } from "@ember/modifier";
+
+export default class ShareTournament extends Component {
+  @tracked copied = false;
+
+  @action async share() {
+    const url = new URL(this.args.path || "/giai-dau", window.location.origin);
+    if (!this.args.path) { url.searchParams.set("id", this.args.id); }
+    if (typeof navigator.share === "function") {
+      try {
+        await navigator.share({ title: this.args.title, url: url.href });
+        return;
+      } catch (e) {
+        if (e?.name === "AbortError") { return; }
+      }
+    }
+    try {
+      await navigator.clipboard.writeText(url.href);
+      this.copied = true;
+    } catch {
+      window.prompt("Sao chép đường dẫn giải câu:", url.href);
+    }
+  }
+
+  <template>
+    <button type="button" class={{if @live "sl-btn" "btn"}} {{on "click" this.share}}>{{if this.copied "✓ Đã sao chép liên kết" "Chia sẻ giải câu"}}</button>
+  </template>
+}

@@ -30,9 +30,16 @@ RSpec.describe SoraeTournaments::TournamentsController, type: :request do
     owner_group.add(other_owner)
   end
 
+  def register_pond(name = "Hồ thử nghiệm")
+    post "/giai-dau/ponds.json", params: { pond: { name: name, address: "Hà Nội", description: "Hồ dịch vụ" } }
+    expect(response.status).to eq(201)
+    response.parsed_body
+  end
+
   def create_tournament(custom = {})
     sign_in(owner)
-    post "/giai-dau/create.json", params: { tournament: attrs.merge(custom) }
+    pond = register_pond
+    post "/giai-dau/create.json", params: { tournament: attrs.merge(custom).merge(pond_id: pond["id"]) }
     expect(response.status).to eq(201)
     response.parsed_body["id"]
   end
@@ -58,6 +65,9 @@ RSpec.describe SoraeTournaments::TournamentsController, type: :request do
     expect(response.status).to eq(403)
     sign_in(admin)
     post "/giai-dau/create.json", params: { tournament: attrs }
+    expect(response.status).to eq(422)
+    pond = register_pond("Hồ quản trị")
+    post "/giai-dau/create.json", params: { tournament: attrs.merge(pond_id: pond["id"]) }
     expect(response.status).to eq(201)
     create_tournament
   end
@@ -138,10 +148,30 @@ RSpec.describe SoraeTournaments::TournamentsController, type: :request do
 
   it "rejects invalid dates and out-of-range capacity" do
     sign_in(owner)
-    post "/giai-dau/create.json", params: { tournament: attrs.merge(capacity: "501") }
+    pond = register_pond
+    post "/giai-dau/create.json", params: { tournament: attrs.merge(capacity: "501", pond_id: pond["id"]) }
     expect(response.status).to eq(422)
-    post "/giai-dau/create.json", params: { tournament: attrs.merge(ends_at: attrs[:starts_at]) }
+    post "/giai-dau/create.json", params: { tournament: attrs.merge(ends_at: attrs[:starts_at], pond_id: pond["id"]) }
     expect(response.status).to eq(422)
+  end
+
+  it "registers a profile, reserves its slug, and lists only its tournaments" do
+    sign_in(owner)
+    pond = register_pond("Hồ câu Chí Kiên")
+    expect(pond["slug"]).to eq("ho-cau-chi-kien")
+    post "/giai-dau/create.json", params: { tournament: attrs.merge(pond_id: pond["id"]) }
+    expect(response.status).to eq(201)
+    id = response.parsed_body["id"]
+    expect(response.parsed_body["public_path"]).to eq("/giai-dau/ho-cau-chi-kien/#{id}")
+    sign_in(other_owner)
+    post "/giai-dau/create.json", params: { tournament: attrs.merge(pond_id: pond["id"]) }
+    expect(response.status).to eq(422)
+    get "/giai-dau/ho-cau-chi-kien.json"
+    expect(response.parsed_body["items"].map { |t| t["id"] }).to eq([id])
+    get "/giai-dau/ho-cau-chi-kien/#{id}.json"
+    expect(response.status).to eq(200)
+    get "/giai-dau/ho-cau-khac/#{id}.json"
+    expect(response.status).to eq(404)
   end
 
   it "allows a member to withdraw and reapply while open" do
@@ -175,7 +205,10 @@ RSpec.describe SoraeTournaments::TournamentsController, type: :request do
 
   def create_live(overrides = {})
     sign_in(admin)
-    post "/giai-dau/create.json", params: { tournament: live_attrs.merge(overrides) }
+    post "/giai-dau/ponds.json", params: { pond: { name: "Hồ thử", address: "Hà Nội" } }
+    expect(response.status).to eq(201)
+    pond_id = response.parsed_body["id"]
+    post "/giai-dau/create.json", params: { tournament: live_attrs.merge(overrides).merge(pond_id: pond_id) }
     expect(response.status).to eq(201)
     response.parsed_body["id"]
   end
@@ -257,11 +290,13 @@ RSpec.describe SoraeTournaments::TournamentsController, type: :request do
     expect(response.status).to eq(403)
   end
 
-  it "tracks independent occupied seats and preserves catches after moving or returning a seat" do
+  it "preserves catches and prohibits changing seats within a session" do
     id = create_live
     post "/giai-dau/#{id}/live-count.json", params: { manual_count: "30" }
     expect(response.status).to eq(200)
-    post "/giai-dau/#{id}/seat-status.json", params: { seat: "1", seat_action: "check_in", angler_label: "Anh Nam" }
+    old_start = 6.hours.ago.in_time_zone("Asia/Ho_Chi_Minh").strftime("%Y-%m-%dT%H:%M")
+    old_end = 1.hour.ago.in_time_zone("Asia/Ho_Chi_Minh").strftime("%Y-%m-%dT%H:%M")
+    post "/giai-dau/#{id}/seat-status.json", params: { seat: "1", seat_action: "check_in", angler_label: "Anh Nam", session_starts_at: old_start, session_ends_at: old_end }
     expect(response.status).to eq(200)
     post "/giai-dau/#{id}/seat-status.json", params: { seat: "2", seat_action: "check_in" }
     expect(response.status).to eq(200)
@@ -274,6 +309,11 @@ RSpec.describe SoraeTournaments::TournamentsController, type: :request do
     expect(response.status).to eq(200)
 
     post "/giai-dau/#{id}/seat-status.json", params: { seat: "1", target_seat: "3", seat_action: "move" }
+    expect(response.status).to eq(422)
+    new_start = Time.current.in_time_zone("Asia/Ho_Chi_Minh").strftime("%Y-%m-%dT%H:%M")
+    new_end = 5.hours.from_now.in_time_zone("Asia/Ho_Chi_Minh").strftime("%Y-%m-%dT%H:%M")
+    post "/giai-dau/#{id}/seat-status.json", params: { seat: "1", target_seat: "3", seat_action: "new_session",
+      session_starts_at: new_start, session_ends_at: new_end }
     expect(response.status).to eq(200)
     get "/giai-dau/#{id}.json"
     data = response.parsed_body
@@ -281,7 +321,7 @@ RSpec.describe SoraeTournaments::TournamentsController, type: :request do
     expect(data["seats"][0].values_at("occupied", "count", "top_rank", "weight_grams")).to eq([false, 1, 1, 7090])
     expect(data["seats"][2].values_at("occupied", "angler_label", "count")).to eq([true, "Anh Nam", 0])
     expect(data["history"][0]["weigh_note"]).to eq("Cân tại ô")
-    expect(data["seat_events"].first["action"]).to eq("move")
+    expect(data["seat_events"].first["action"]).to eq("new_session")
 
     post "/giai-dau/#{id}/seat-status.json", params: { seat: "3", seat_action: "check_out" }
     expect(response.status).to eq(200)
@@ -319,5 +359,37 @@ RSpec.describe SoraeTournaments::TournamentsController, type: :request do
     expect(response.status).to eq(200)
     post "/giai-dau/#{id}/seat-status.json", params: { seat: "2", seat_action: "check_out" }
     expect(response.status).to eq(422)
+  end
+
+  it "extends the same seat and allows display corrections after completion" do
+    id = create_live
+    start_at = 1.hour.ago.in_time_zone("Asia/Ho_Chi_Minh").strftime("%Y-%m-%dT%H:%M")
+    end_at = 1.hour.from_now.in_time_zone("Asia/Ho_Chi_Minh").strftime("%Y-%m-%dT%H:%M")
+    later = 6.hours.from_now.in_time_zone("Asia/Ho_Chi_Minh").strftime("%Y-%m-%dT%H:%M")
+    post "/giai-dau/#{id}/seat-status.json", params: { seat: "5", seat_action: "check_in", session_starts_at: start_at, session_ends_at: end_at }
+    expect(response.status).to eq(200)
+    post "/giai-dau/#{id}/seat-status.json", params: { seat: "5", target_seat: "6", seat_action: "extend_session", session_ends_at: later }
+    expect(response.status).to eq(422)
+    post "/giai-dau/#{id}/seat-status.json", params: { seat: "5", seat_action: "extend_session", session_ends_at: later }
+    expect(response.status).to eq(200)
+    post "/giai-dau/#{id}/seat-status.json", params: { seat: "5", seat_action: "new_session", target_seat: "6", session_starts_at: end_at, session_ends_at: later }
+    expect(response.status).to eq(422)
+    get "/giai-dau/#{id}.json"
+    expect(response.parsed_body["seats"][4].values_at("occupied", "session_starts_at", "session_ends_at")).to eq([true, start_at, later])
+    start_live(id)
+    weigh_live(id, "5", "3.21")
+    expect(response.status).to eq(200)
+    post "/giai-dau/#{id}/transition.json", params: { target: "finished" }
+    expect(response.status).to eq(200)
+    put "/giai-dau/#{id}/info.json", params: { tournament: { title: "Tên giải đã sửa", capacity: "1", seat_warning_minutes: "20" } }
+    expect(response.status).to eq(200)
+    get "/giai-dau/#{id}.json"
+    expect(response.parsed_body.values_at("title", "capacity", "seat_warning_minutes", "status")).to eq(["Tên giải đã sửa", 50, 20, "finished"])
+    expect(response.parsed_body["biggest"]["weight_grams"]).to eq(3210)
+    sign_in(spectator)
+    get "/giai-dau/#{id}.json"
+    expect(response.parsed_body["seats"][4]["session_ends_at"]).to be_nil
+    post "/giai-dau/#{id}/media.json", params: { kind: "award_photo" }
+    expect(response.status).to eq(403)
   end
 end

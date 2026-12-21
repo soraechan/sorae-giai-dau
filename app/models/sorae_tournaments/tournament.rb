@@ -5,6 +5,7 @@ module ::SoraeTournaments
     self.table_name = "sorae_tournaments"
 
     STATUSES = %w[open closed running finished cancelled].freeze
+    belongs_to :pond, class_name: "SoraeTournaments::Pond", optional: true
     belongs_to :owner, class_name: "::User", optional: true
     has_many :registrations, class_name: "SoraeTournaments::Registration", foreign_key: :tournament_id, dependent: :destroy
 
@@ -12,6 +13,9 @@ module ::SoraeTournaments
 
     has_many :seat_assignments, class_name: "SoraeTournaments::Seat", foreign_key: :tournament_id, dependent: :destroy
     has_many :seat_events, class_name: "SoraeTournaments::SeatEvent", foreign_key: :tournament_id, dependent: :destroy
+
+    has_many :media_items, class_name: "SoraeTournaments::Media", foreign_key: :tournament_id, dependent: :destroy
+    validates :seat_warning_minutes, numericality: { only_integer: true, greater_than_or_equal_to: 1, less_than_or_equal_to: 180 }
 
     validates :mode, inclusion: { in: %w[registered live] }
     validates :award_mode, inclusion: { in: %w[both biggest smallest] }

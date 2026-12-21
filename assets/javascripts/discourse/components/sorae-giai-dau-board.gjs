@@ -6,6 +6,10 @@ import { fn } from "@ember/helper";
 import { ajax } from "discourse/lib/ajax";
 import TournamentForm from "./sorae-giai-dau-form";
 import LiveBoard from "./sorae-live-board";
+import PondForm from "./sorae-pond-form";
+import TournamentMedia from "./sorae-tournament-media";
+import ShareTournament from "./sorae-share-tournament";
+import { compressPhoto } from "../lib/sorae-photo";
 
 const VND = new Intl.NumberFormat("vi-VN", { style: "currency", currency: "VND" });
 
@@ -14,6 +18,9 @@ export default class TournamentBoard extends Component {
   @tracked editing = false;
   @tracked busy = false;
   @tracked error = "";
+  @tracked creatingPond = false;
+  @tracked editingPond = false;
+  @tracked logoBusy = false;
 
   get item() {
     const t = this.args.model.item;
@@ -42,10 +49,14 @@ export default class TournamentBoard extends Component {
     };
   }
 
+  get pond() { return this.args.model.pond; }
+  get ponds() { return this.args.model.ponds || []; }
+  get myPonds() { return this.args.model.my_ponds || []; }
+  get listTitle() { return this.pond ? "Các giải của hồ" : "Các giải gần đây"; }
   get items() {
     return (this.args.model.items || []).map((t) => ({
       ...t,
-      link: `/giai-dau?id=${t.id}`,
+      link: t.public_path || `/giai-dau?id=${t.id}`,
       fee_label: t.fee_text || (t.fee_vnd ? VND.format(t.fee_vnd) : "Miễn phí"),
       fill: Math.round((t.approved_count / t.capacity) * 100),
     }));
@@ -53,18 +64,46 @@ export default class TournamentBoard extends Component {
 
   get previousPage() {
     const page = this.args.model.page;
-    return page > 1 ? `/giai-dau?page=${page - 1}` : null;
+    return page > 1 ? `${this.pond?.link || "/giai-dau"}?page=${page - 1}` : null;
   }
 
   get nextPage() {
-    return this.args.model.has_more ? `/giai-dau?page=${this.args.model.page + 1}` : null;
+    return this.args.model.has_more ? `${this.pond?.link || "/giai-dau"}?page=${this.args.model.page + 1}` : null;
   }
 
   @action openCreate() {
+    if (!this.myPonds.length) { this.creatingPond = true; this.error = ""; return; }
     this.creating = true;
     this.error = "";
   }
 
+  @action openCreatePond() { this.creatingPond = true; this.error = ""; }
+  @action openEditPond() { this.editingPond = true; this.error = ""; }
+  @action savePond(event) {
+    event.preventDefault();
+    const pond = Object.fromEntries(new FormData(event.currentTarget));
+    if (this.editingPond) { this.execute("/giai-dau/ponds/" + this.pond.id + ".json", { pond }, "PUT"); }
+    else { this.execute("/giai-dau/ponds.json", { pond }, "POST", (data) => window.location.assign(data.link)); }
+  }
+  @action async changePondLogo(event) {
+    const file = event.target.files?.[0];
+    event.target.value = "";
+    if (!file || this.logoBusy) { return; }
+    this.logoBusy = true;
+    this.error = "";
+    try {
+      const compressed = await compressPhoto(file, { transparent: true });
+      await ajax("/giai-dau/ponds/" + this.pond.id + "/logo.json", { type: "POST", data: { photo_data: compressed.data } });
+      window.location.reload();
+    } catch (error) {
+      this.error = error?.jqXHR?.responseJSON?.errors?.join(". ") || error.message || "Không tải được logo.";
+    } finally { this.logoBusy = false; }
+  }
+  @action removePondLogo() {
+    if (!window.confirm("Gỡ logo hồ câu?")) { return; }
+    this.execute("/giai-dau/ponds/" + this.pond.id + "/logo.json", { remove: "true" });
+  }
+  @action reloadMedia() { window.location.reload(); }
   @action openEdit() {
     this.editing = true;
     this.error = "";
@@ -73,6 +112,8 @@ export default class TournamentBoard extends Component {
   @action cancelForm() {
     this.creating = false;
     this.editing = false;
+    this.creatingPond = false;
+    this.editingPond = false;
     this.error = "";
   }
 
@@ -101,10 +142,11 @@ export default class TournamentBoard extends Component {
       tournament.photo_required = tournament.photo_required || "false";
     }
     if (this.editing) {
-      this.execute(`/giai-dau/${this.item.id}.json`, { tournament }, "PUT");
+      const suffix = this.item.can_edit_full ? "" : "/info";
+      this.execute(`/giai-dau/${this.item.id}${suffix}.json`, { tournament }, "PUT");
     } else {
       this.execute("/giai-dau/create.json", { tournament }, "POST", (data) => {
-        window.location.assign(`/giai-dau?id=${data.id}`);
+        window.location.assign(data.public_path || `/giai-dau?id=${data.id}`);
       });
     }
   }
@@ -154,6 +196,7 @@ export default class TournamentBoard extends Component {
         {{#unless this.item}}
           {{#if @model.can_create}}
             {{#unless this.creating}}
+              <button type="button" class="btn" {{on "click" this.openCreatePond}}>+ Đăng ký hồ câu</button>
               <button type="button" class="btn btn-primary" {{on "click" this.openCreate}}>+ Tạo giải đấu</button>
             {{/unless}}
           {{/if}}
@@ -164,8 +207,12 @@ export default class TournamentBoard extends Component {
         <div class="sorae-error" role="alert">{{this.error}}</div>
       {{/if}}
 
-      {{#if this.creating}}
-        <TournamentForm @onSave={{this.save}} @onCancel={{this.cancelForm}} @busy={{this.busy}} />
+      {{#if this.creatingPond}}
+        <PondForm @onSave={{this.savePond}} @onCancel={{this.cancelForm}} @busy={{this.busy}} />
+      {{else if this.editingPond}}
+        <PondForm @pond={{this.pond}} @onSave={{this.savePond}} @onCancel={{this.cancelForm}} @busy={{this.busy}} />
+      {{else if this.creating}}
+        <TournamentForm @ponds={{this.myPonds}} @pond={{this.pond}} @onSave={{this.save}} @onCancel={{this.cancelForm}} @busy={{this.busy}} />
       {{else if this.editing}}
         <TournamentForm @item={{this.item}} @onSave={{this.save}} @onCancel={{this.cancelForm}} @busy={{this.busy}} />
       {{else if this.item.is_live}}
@@ -173,8 +220,14 @@ export default class TournamentBoard extends Component {
       {{else if this.item}}
         <div class="sorae-hero">
           <div class="sorae-status" data-status={{this.item.status}}>{{this.item.status_label}}</div>
-          <h1>{{this.item.title}}</h1>
-          <p class="sorae-location">{{this.item.pond_name}} · {{this.item.address}}</p>
+          <div class="sorae-brand-row">
+            {{#if this.item.pond_logo.url}}<img src={{this.item.pond_logo.url}} alt="Logo hồ câu" />{{/if}}
+            {{#if this.item.event_logo.url}}<img src={{this.item.event_logo.url}} alt="Logo giải câu" />{{/if}}
+            <div><h1>{{this.item.title}}</h1>
+              <p class="sorae-location">{{#if this.item.pond_link}}<a href={{this.item.pond_link}}>{{this.item.pond_name}}</a>{{else}}{{this.item.pond_name}}{{/if}} · {{this.item.address}}</p>
+              <ShareTournament @id={{this.item.id}} @path={{this.item.public_path}} @title={{this.item.title}} />
+            </div>
+          </div>
           <div class="sorae-hero-grid">
             <div><span>Thời gian bắt đầu</span><strong>{{this.item.starts_label}}</strong></div>
             <div><span>Kết thúc</span><strong>{{this.item.ends_label}}</strong></div>
@@ -255,6 +308,7 @@ export default class TournamentBoard extends Component {
           </article>
         {{/if}}
 
+        <TournamentMedia @data={{this.item}} @manage={{this.item.can_manage}} @onRefresh={{this.reloadMedia}} />
         {{#if this.item.drawn}}
           <article class="sorae-panel">
             <h2>Vị trí câu đã bốc thăm</h2>
@@ -282,16 +336,43 @@ export default class TournamentBoard extends Component {
           </article>
         {{/if}}
       {{else}}
-        <div class="sorae-list-header">
-          <h1>Giải đấu câu cá</h1>
-          <p>Tìm giải đấu, đăng ký tham gia và theo dõi kết quả.</p>
-        </div>
+        {{#if this.pond}}
+          <div class="sorae-pond-hero">
+            {{#if this.pond.logo_url}}<img src={{this.pond.logo_url}} alt="Logo hồ câu" />{{/if}}
+            <div><h1>{{this.pond.name}}</h1><p>{{this.pond.address}}</p>
+            {{#if this.pond.description}}<p class="sorae-pre">{{this.pond.description}}</p>{{/if}}
+            <p>{{this.pond.tournament_count}} giải đấu</p></div>
+          </div>
+          {{#if this.pond.can_manage}}
+            <div class="sorae-actions sorae-pond-tools">
+              <button class="btn" type="button" {{on "click" this.openEditPond}}>Sửa hồ câu</button>
+              <label>Thay logo hồ <input type="file" accept="image/*" disabled={{this.logoBusy}} {{on "change" this.changePondLogo}} /></label>
+              {{#if this.pond.logo_url}}<button class="btn" type="button" {{on "click" this.removePondLogo}}>Gỡ logo</button>{{/if}}
+            </div>
+          {{/if}}
+        {{else}}
+          <div class="sorae-list-header"><h1>Giải đấu câu cá</h1><p>Danh sách hồ câu trên Sorae.vn</p></div>
+          {{#if this.myPonds.length}}
+            <div class="sorae-pond-shortcuts"><strong>Hồ bạn quản lý</strong>
+              {{#each this.myPonds as |p|}}<a href={{p.link}}>{{p.name}}</a>{{/each}}
+            </div>
+          {{/if}}
+          <div class="sorae-pond-grid">
+            {{#each this.ponds as |p|}}
+              <a class="sorae-pond-card" href={{p.link}}>
+                {{#if p.logo_url}}<img src={{p.logo_url}} alt="Logo hồ câu" />{{/if}}
+                <div><h2>{{p.name}}</h2><p>{{p.address}}</p><p>{{p.tournament_count}} giải đấu</p>{{#if p.description}}<p class="sorae-pond-description">{{p.description}}</p>{{/if}}</div>
+              </a>
+            {{else}}<p>Chưa có hồ câu đăng ký.</p>{{/each}}
+          </div>
+        {{/if}}
+        <h2 class="sorae-list-title">{{this.listTitle}}</h2>
         <div class="sorae-list">
           {{#each this.items as |t|}}
             <article class="sorae-card">
               <div class="sorae-card-top"><span class="sorae-status" data-status={{t.status}}>{{t.status_label}}</span><span class="sorae-muted">{{t.fishing_type}}</span></div>
               <h2><a href={{t.link}}>{{t.title}}</a></h2>
-              <p class="sorae-location">{{t.pond_name}} · {{t.address}}</p>
+              <p class="sorae-location">{{#if t.pond_link}}<a href={{t.pond_link}}>{{t.pond_name}}</a>{{else}}{{t.pond_name}}{{/if}} · {{t.address}}</p>
               <p>{{t.starts_label}}</p>
               <div class="sorae-card-bottom"><strong class="sorae-fee-text">{{t.fee_label}}</strong><span>{{t.approved_count}} / {{t.capacity}} đã đặt</span></div>
               <progress value={{t.approved_count}} max={{t.capacity}} aria-label="Số cần thủ đã xác nhận"></progress>

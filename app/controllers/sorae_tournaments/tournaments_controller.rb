@@ -7,12 +7,12 @@ require "bigdecimal"
 module ::SoraeTournaments
   class TournamentsController < ::ApplicationController
     requires_plugin PLUGIN_NAME
-    requires_login except: [:index, :show]
-    before_action :load_tournament, except: [:index, :create]
-    before_action :require_manager, only: [:update, :decision, :result, :transition, :draw, :live_count, :weigh, :void_weighing, :seat_status]
+    requires_login except: [:index, :show, :pond_show, :pond_tournament]
+    before_action :load_tournament, except: [:index, :create, :pond_show, :create_pond, :update_pond, :pond_logo]
+    before_action :require_manager, only: [:update, :update_info, :add_media, :remove_media, :decision, :result, :transition, :draw, :live_count, :weigh, :void_weighing, :seat_status]
     before_action :require_registered_mode, only: [:register, :withdraw, :decision, :result, :draw]
     before_action :require_live_mode, only: [:live_count, :weigh, :void_weighing, :seat_status]
-    before_action :require_active_user, except: [:index, :show]
+    before_action :require_active_user, except: [:index, :show, :pond_show, :pond_tournament]
     rescue_from ActiveRecord::RecordInvalid, with: :validation_error
     rescue_from ArgumentError, with: :invalid_value
 
@@ -40,15 +40,17 @@ module ::SoraeTournaments
 
       # ApplicationController renders the normal Discourse Ember shell for HTML.
       page = [params[:page].to_i, 1].max.clamp(1, 10_000)
-      scope = Tournament.includes(:owner).order(created_at: :desc, id: :desc)
+      scope = Tournament.includes(:owner, :pond).order(created_at: :desc, id: :desc)
       items = scope.offset((page - 1) * 30).limit(31).to_a
       counts = Registration.where(tournament_id: items.map(&:id), status: "approved").group(:tournament_id).count
       render json: {
         items: items.first(30).map { |t| summary(t, counts.fetch(t.id, 0)) },
         can_create: can_create?,
+        ponds: Pond.includes(:logo_upload).order(:name, :id).offset((page - 1) * 30).limit(30).map { |p| pond_row(p) },
+        my_ponds: can_create? ? owned_ponds.map { |p| pond_row(p) } : [],
         logged_in: current_user.present?,
         page: page,
-        has_more: items.length > 30,
+        has_more: items.length > 30 || Pond.count > page * 30,
       }
     end
 
@@ -58,8 +60,70 @@ module ::SoraeTournaments
 
     def create
       raise Discourse::InvalidAccess unless can_create?
-      t = Tournament.create!(tournament_params.merge(owner_id: current_user.id, status: "open"))
-      render json: { id: t.id }, status: :created
+      pond = owned_ponds.find_by(id: params.dig(:tournament, :pond_id))
+      check!(pond.present?, "Hãy đăng ký hoặc chọn hồ câu thuộc tài khoản của bạn trước.")
+      t = Tournament.create!(tournament_params.merge(owner_id: pond.owner_id, status: "open",
+        pond: pond, pond_name: pond.name, address: pond.address))
+      render json: { id: t.id, public_path: tournament_path(t) }, status: :created
+    end
+
+    def create_pond
+      raise Discourse::InvalidAccess unless can_create?
+      attrs = params.require(:pond).permit(:name, :address, :description).to_h.symbolize_keys
+      check!(attrs[:name].present?, "Hãy nhập tên hồ.")
+      name = attrs[:name].to_s.strip
+      base = name.tr("đĐ", "dD").parameterize[0, 145].sub(/-+\z/, "").presence || "ho-cau"
+      base = "ho-cau-#{base}" unless base.start_with?("ho-cau-")
+      base = "ho-cau-#{current_user.id}" if base == "ho-cau"
+      check!(!Pond.where(owner_id: current_user.id).where("LOWER(name) = ?", name.downcase).exists?, "Bạn đã đăng ký hồ này.")
+      slug = base
+      number = 1
+      while Pond.exists?(slug: slug)
+        number += 1
+        slug = "#{base}-#{number}"
+      end
+      pond = Pond.create!(attrs.merge(name: name, owner_id: current_user.id, slug: slug))
+      render json: pond_row(pond), status: :created
+    rescue ActiveRecord::RecordNotUnique
+      raise RuleViolation, "Tên đường dẫn vừa được đăng ký. Vui lòng thử lại."
+    end
+
+    def update_pond
+      pond = manageable_pond!
+      pond.update!(params.require(:pond).permit(:name, :address, :description))
+      success
+    end
+
+    def pond_logo
+      pond = manageable_pond!
+      pond.with_lock do
+        if params[:remove] == "true"
+          pond.update!(logo_upload: nil)
+        else
+          upload = receive_photo(params[:photo_data])
+          check!(upload.present?, "Hãy chọn ảnh logo.")
+          pond.update!(logo_upload: upload)
+        end
+      end
+      success
+    end
+
+    def pond_show
+      return render("default/empty") unless request.format.json? || request.xhr?
+      pond = Pond.find_by(slug: params[:pond_slug])
+      raise Discourse::NotFound unless pond
+      page = [params[:page].to_i, 1].max.clamp(1, 10_000)
+      scope = pond.tournaments.includes(:owner, :pond).order(Arel.sql("CASE sorae_tournaments.status WHEN 'running' THEN 0 WHEN 'open' THEN 1 WHEN 'closed' THEN 2 ELSE 3 END"), created_at: :desc, id: :desc)
+      items = scope.offset((page - 1) * 30).limit(31).to_a
+      render json: { pond: pond_row(pond), items: items.first(30).map { |t| summary(t) }, page: page,
+        has_more: items.length > 30, can_create: can_create? && (current_user.admin? || pond.owner_id == current_user.id),
+        my_ponds: can_create? ? owned_ponds.map { |p| pond_row(p) } : [] }
+    end
+
+    def pond_tournament
+      raise Discourse::NotFound unless @tournament.pond&.slug == params[:pond_slug]
+      return render("default/empty") unless request.format.json? || request.xhr?
+      render json: detail(@tournament)
     end
 
     def update
@@ -69,12 +133,59 @@ module ::SoraeTournaments
         check!(!@tournament.registrations.exists?, "Đã có người đăng ký. Không được thay đổi điều lệ hoặc thông tin giải.")
         check!(!@tournament.weighings.exists?, "Giải đã có kết quả cân.")
         attrs = tournament_params
+        attrs.merge!(pond_name: @tournament.pond.name, address: @tournament.pond.address) if @tournament.pond
         if @tournament.mode != attrs[:mode]
           check!(@tournament.manual_count.zero? && !@tournament.seat_events.exists?, "Giải đã có suất đặt hoặc lịch sử nhận ô. Không thể đổi chế độ.")
         end
         highest_occupied = @tournament.seat_assignments.occupied.maximum(:seat) || 0
         check!(attrs[:capacity] >= highest_occupied, "Không thể giảm tổng số ô thấp hơn ô đang có người ngồi.")
         @tournament.update!(attrs)
+      end
+      success
+    end
+
+    # Display information may be corrected without touching the scoring configuration.
+    def update_info
+      @tournament.with_lock do
+        attrs = params.require(:tournament).permit(:title, :pond_name, :address, :fishing_type, :fee_text,
+          :rules, :prizes, :award_biggest, :award_smallest, :seat_warning_minutes).to_h.symbolize_keys
+        attrs[:fee_text] = attrs[:fee_text].to_s.strip.presence if attrs.key?(:fee_text)
+        attrs[:fee_vnd] = 0 if attrs.key?(:fee_text)
+        attrs[:seat_warning_minutes] = parse_number(attrs[:seat_warning_minutes]) if attrs.key?(:seat_warning_minutes)
+        attrs.except!(:pond_name, :address) if @tournament.pond
+        @tournament.update!(attrs)
+      end
+      success
+    end
+
+    def add_media
+      @tournament.with_lock do
+        kind = params[:kind]
+        check!(%w[event_logo pond_logo award_photo].include?(kind), "Loại hình ảnh không hợp lệ.")
+        caption = params[:caption].to_s.strip.presence
+        check!(caption.nil? || caption.length <= 200, "Chú thích tối đa 200 ký tự.")
+        if kind == "award_photo"
+          check!(@tournament.media_items.where(kind: kind).count < 12, "Mỗi giải tối đa 12 ảnh trao giải.")
+        end
+        upload = receive_photo(params[:photo_data])
+        check!(upload.present?, "Hãy chọn ảnh.")
+        if kind == "pond_logo" && @tournament.pond
+          pond = @tournament.pond
+          pond.with_lock { pond.update!(logo_upload: upload) }
+          @tournament.media_items.where(kind: kind).destroy_all
+        else
+          @tournament.media_items.where(kind: kind).destroy_all if kind != "award_photo"
+          @tournament.media_items.create!(kind: kind, upload: upload, caption: caption, created_by_id: current_user.id)
+        end
+      end
+      success
+    end
+
+    def remove_media
+      @tournament.with_lock do
+        item = @tournament.media_items.find_by(id: params[:media_id])
+        raise Discourse::NotFound unless item
+        item.destroy!
       end
       success
     end
@@ -155,37 +266,69 @@ module ::SoraeTournaments
         seat = parse_number(params[:seat])
         check!(seat.between?(1, @tournament.capacity), "Ô câu không tồn tại.")
         action = params[:seat_action]
-        check!(%w[check_in move check_out].include?(action), "Thao tác ô câu không hợp lệ.")
+        check!(%w[check_in check_out edit_session extend_session new_session].include?(action),
+          "Không được đổi ô trong ca. Hãy nối ca tại chỗ hoặc nhận ca mới sau khi ca cũ hết giờ.")
         now = Time.current
         actor = current_user.id
         row = @tournament.seat_assignments.find_or_initialize_by(seat: seat)
         target = nil
         label = row.angler_label
+        session_start = row.session_starts_at
+        session_end = row.session_ends_at
 
         case action
         when "check_in"
           check!(!row.occupied?, "Ô này đang có người ngồi.")
           label = params[:angler_label].to_s.strip.presence
           check!(label.nil? || label.length <= 50, "Tên hiển thị tối đa 50 ký tự.")
-          row.update!(occupied: true, angler_label: label, checked_in_at: now, checked_out_at: nil, updated_by_id: actor)
+          # Keep API compatibility with previous versions; old entries without an end time need manual completion.
+          session_start = params[:session_starts_at].present? ? parse_datetime(params[:session_starts_at]) : now
+          session_end = params[:session_ends_at].present? ? parse_datetime(params[:session_ends_at]) : nil
+          validate_session!(session_start, session_end) if session_end
+          row.update!(occupied: true, angler_label: label, checked_in_at: now, checked_out_at: nil, updated_by_id: actor,
+            session_starts_at: session_start, session_ends_at: session_end)
           occupied_count = @tournament.seat_assignments.occupied.count
-          if occupied_count > @tournament.manual_count
-            @tournament.update!(manual_count: occupied_count)
-          end
+          @tournament.update!(manual_count: occupied_count) if occupied_count > @tournament.manual_count
         when "check_out"
           check!(row.persisted? && row.occupied?, "Ô này chưa có người ngồi.")
-          row.update!(occupied: false, angler_label: nil, checked_out_at: now, updated_by_id: actor)
-        when "move"
-          check!(row.persisted? && row.occupied?, "Ô nguồn chưa có người ngồi.")
-          target = parse_number(params[:target_seat])
-          check!(target.between?(1, @tournament.capacity) && target != seat, "Ô đích không hợp lệ.")
-          destination = @tournament.seat_assignments.find_or_initialize_by(seat: target)
-          check!(!destination.occupied?, "Ô đích đang có người ngồi.")
-          # Results remain at the seat at which the fish was weighed. Only the occupancy moves.
-          destination.update!(occupied: true, angler_label: label, checked_in_at: now, checked_out_at: nil, updated_by_id: actor)
-          row.update!(occupied: false, angler_label: nil, checked_out_at: now, updated_by_id: actor)
+          row.update!(occupied: false, angler_label: nil, checked_out_at: now, updated_by_id: actor, session_starts_at: nil, session_ends_at: nil)
+        when "edit_session"
+          check!(row.persisted? && row.occupied?, "Ô chưa có người ngồi.")
+          session_start = parse_datetime(params[:session_starts_at])
+          session_end = parse_datetime(params[:session_ends_at])
+          validate_session!(session_start, session_end)
+          row.update!(session_starts_at: session_start, session_ends_at: session_end, updated_by_id: actor)
+        when "extend_session"
+          check!(row.persisted? && row.occupied? && session_start && session_end, "Hãy bổ sung giờ ca hiện tại trước.")
+          extended_end = parse_datetime(params[:session_ends_at])
+          check!(extended_end > session_end && extended_end > now, "Giờ kết thúc nối ca phải sau giờ kết thúc hiện tại và thời điểm hiện tại.")
+          # Nối ca must be consecutive at this same seat; no target seat accepted.
+          check!(params[:target_seat].blank?, "Nối ca không được đổi ô.")
+          session_end = extended_end
+          validate_session!(session_start, session_end)
+          row.update!(session_ends_at: session_end, updated_by_id: actor)
+        when "new_session"
+          check!(row.persisted? && row.occupied? && session_end && session_end <= now, "Chỉ nhận ca mới hoặc chuyển ô sau khi ca cũ hết giờ.")
+          old_end = session_end
+          target = params[:target_seat].present? ? parse_number(params[:target_seat]) : seat
+          check!(target.between?(1, @tournament.capacity), "Ô đích không hợp lệ.")
+          check!(target == seat || !@tournament.seat_assignments.occupied.exists?(seat: target), "Ô đích đang có người ngồi.")
+          session_start = parse_datetime(params[:session_starts_at])
+          session_end = parse_datetime(params[:session_ends_at])
+          validate_session!(session_start, session_end)
+          check!(session_start >= old_end, "Ca mới không được bắt đầu trước khi ca cũ kết thúc.")
+          check!(session_end > now, "Ca mới phải có giờ kết thúc sau hiện tại.")
+          if target == seat
+            row.update!(checked_in_at: now, checked_out_at: nil, updated_by_id: actor, session_starts_at: session_start, session_ends_at: session_end)
+          else
+            destination = @tournament.seat_assignments.find_or_initialize_by(seat: target)
+            destination.update!(occupied: true, angler_label: label, checked_in_at: now, checked_out_at: nil, updated_by_id: actor,
+              session_starts_at: session_start, session_ends_at: session_end)
+            row.update!(occupied: false, angler_label: nil, checked_out_at: now, updated_by_id: actor, session_starts_at: nil, session_ends_at: nil)
+          end
         end
-        @tournament.seat_events.create!(action: action, seat: seat, target_seat: target, angler_label: label, actor_id: actor)
+        @tournament.seat_events.create!(action: action, seat: seat, target_seat: target, angler_label: label, actor_id: actor,
+          session_starts_at: session_start, session_ends_at: session_end)
       end
       success
     end
@@ -379,12 +522,17 @@ module ::SoraeTournaments
       Time.iso8601("#{value}:00+07:00")
     end
 
+    def validate_session!(start_at, end_at)
+      check!(start_at && end_at && end_at > start_at, "Giờ hết ca phải sau giờ bắt đầu.")
+      check!(end_at - start_at <= 72.hours, "Một ca/nối ca tối đa 72 giờ.")
+    end
+
     def tournament_params
       p = params.require(:tournament).permit(
         :title, :pond_name, :address, :fishing_type, :starts_at, :ends_at,
         :fee_vnd, :fee_text, :capacity, :rules, :prizes, :mode,
         :award_biggest, :award_smallest, :award_mode, :qualifying_species,
-        :min_weight_kg, :one_award_per_seat, :photo_required,
+        :min_weight_kg, :one_award_per_seat, :photo_required, :seat_warning_minutes,
       )
       attrs = p.to_h.symbolize_keys
       attrs[:starts_at] = parse_datetime(p[:starts_at])
@@ -399,6 +547,7 @@ module ::SoraeTournaments
       attrs[:one_award_per_seat] = p.key?(:one_award_per_seat) ? p[:one_award_per_seat] == "true" : true
       attrs[:photo_required] = p[:photo_required] == "true"
       attrs[:capacity] = parse_number(p[:capacity])
+      attrs[:seat_warning_minutes] = parse_number(p[:seat_warning_minutes]) if p.key?(:seat_warning_minutes)
       attrs
     end
 
@@ -410,10 +559,34 @@ module ::SoraeTournaments
       value.in_time_zone("Asia/Ho_Chi_Minh").strftime("%d/%m/%Y · %H:%M")
     end
 
+    def owned_ponds
+      current_user.admin? ? Pond.order(:name, :id) : Pond.where(owner_id: current_user.id).order(:name, :id)
+    end
+
+    def manageable_pond!
+      raise Discourse::InvalidAccess unless can_create?
+      pond = owned_ponds.find_by(id: params[:pond_id])
+      raise Discourse::NotFound unless pond
+      pond
+    end
+
+    def pond_row(pond)
+      logo = pond.logo_upload
+      { id: pond.id, name: pond.name, slug: pond.slug, address: pond.address, description: pond.description,
+        link: "/giai-dau/#{pond.slug}", logo_url: logo && !logo.secure? ? Discourse.store.cdn_url(logo.url) : nil,
+        tournament_count: pond.tournaments.count,
+        can_manage: can_create? && (current_user.admin? || pond.owner_id == current_user.id) }
+    end
+
+    def tournament_path(t)
+      t.pond ? "/giai-dau/#{t.pond.slug}/#{t.id}" : "/giai-dau?id=#{t.id}"
+    end
+
     def summary(t, count = nil)
       count = t.live? ? t.manual_count : (count || t.approved.count)
       {
-        id: t.id, title: t.title, pond_name: t.pond_name, address: t.address,
+        id: t.id, title: t.title, pond_name: t.pond&.name || t.pond_name, address: t.pond&.address || t.address,
+        pond_id: t.pond_id, pond_link: t.pond && "/giai-dau/#{t.pond.slug}", public_path: tournament_path(t),
         fishing_type: t.fishing_type, owner: t.owner&.username || "Tài khoản đã xóa",
         starts_at: datetime_local(t.starts_at), ends_at: datetime_local(t.ends_at),
         starts_label: datetime_display(t.starts_at), ends_label: datetime_display(t.ends_at),
@@ -445,6 +618,19 @@ module ::SoraeTournaments
       end
     end
 
+    def media_detail(t)
+      images = t.media_items.includes(:upload).order(:id).filter_map do |item|
+        upload = item.upload
+        next unless upload && !upload.secure?
+        { id: item.id, kind: item.kind, caption: item.caption, url: Discourse.store.cdn_url(upload.url) }
+      end
+      { media: images, event_logo: images.find { |i| i[:kind] == "event_logo" },
+        pond_logo: t.pond&.logo_upload && !t.pond.logo_upload.secure? ?
+          { id: nil, kind: "pond_logo", url: Discourse.store.cdn_url(t.pond.logo_upload.url), shared: true } :
+          images.find { |i| i[:kind] == "pond_logo" },
+        award_photos: images.select { |i| i[:kind] == "award_photo" } }
+    end
+
     def detail(t)
       manage = manager?(t)
       return live_detail(t, manage) if t.live?
@@ -453,14 +639,15 @@ module ::SoraeTournaments
         rules: t.rules, prizes: t.prizes, can_manage: manage, logged_in: current_user.present?,
         own_registration: own && row(own), registration_open: t.registration_open?,
         drawn: t.drawn_at.present?,
-        can_edit: manage && t.status == "open" && !t.registrations.exists?,
+        can_edit: manage, can_edit_full: manage && t.status == "open" && !t.registrations.exists?,
+        seat_warning_minutes: t.seat_warning_minutes,
         participants: t.drawn_at ? t.approved.includes(:user).order(:seat).map { |r| row(r) } : [],
         results: t.status == "finished" ? ranked(t) : [],
       )
       if manage
         data[:registrations] = t.registrations.includes(:user).order(:id).map { |r| row(r, include_score: true) }
       end
-      data
+      data.merge(media_detail(t))
     end
 
     def weighing_row(r)
@@ -507,7 +694,9 @@ module ::SoraeTournaments
       end
       last_entry = valid.order(id: :desc).first
       summary(t).merge(
-        rules: t.rules, prizes: t.prizes, can_manage: manage, can_edit: manage && t.status == "open",
+        rules: t.rules, prizes: t.prizes, can_manage: manage, can_edit: manage,
+        can_edit_full: manage && t.status == "open" && !t.weighings.exists? && !t.registrations.exists?,
+        seat_warning_minutes: t.seat_warning_minutes,
         manual_count: t.manual_count, occupied_count: occupied.size, vacant_count: t.capacity - occupied.size, award_mode: t.award_mode,
         award_biggest: t.award_biggest, award_smallest: t.award_smallest,
         qualifying_species: t.qualifying_species, min_weight_kg: (t.min_weight_grams / 1000.0).to_s,
@@ -526,6 +715,10 @@ module ::SoraeTournaments
           {
             number: n, count: seat_counts.fetch(n, 0),
             occupied: person.present?, angler_label: person&.angler_label,
+            session_starts_at: manage && person&.session_starts_at ? datetime_local(person.session_starts_at) : nil,
+            session_ends_at: manage && person&.session_ends_at ? datetime_local(person.session_ends_at) : nil,
+            session_ends_iso: manage && person&.session_ends_at ? person.session_ends_at.iso8601 : nil,
+            session_starts_iso: manage && person&.session_starts_at ? person.session_starts_at.iso8601 : nil,
             weight_grams: best_by_seat[n]&.weight_grams,
             top_rank: top_ranks[n],
             min_weight_grams: smallest&.seat == n ? smallest.weight_grams : nil,
@@ -534,9 +727,11 @@ module ::SoraeTournaments
         end,
         history: history.includes(:photo_upload).order(weighed_at: :desc, id: :desc).limit(50).map { |r| weighing_row(r) },
         seat_events: manage ? t.seat_events.order(created_at: :desc, id: :desc).limit(20).map { |e|
-          { action: e.action, seat: e.seat, target_seat: e.target_seat, angler_label: e.angler_label, time_label: datetime_display(e.created_at) }
+          { action: e.action, seat: e.seat, target_seat: e.target_seat, angler_label: e.angler_label, time_label: datetime_display(e.created_at),
+            session_start_label: e.session_starts_at && datetime_display(e.session_starts_at),
+            session_end_label: e.session_ends_at && datetime_display(e.session_ends_at) }
         } : [],
-      )
+      ).merge(media_detail(t))
     end
 
     def success
