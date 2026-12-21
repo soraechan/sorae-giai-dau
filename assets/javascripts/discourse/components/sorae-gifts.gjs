@@ -10,6 +10,13 @@ export default class Gifts extends Component {
   @tracked editing = false;
   @tracked busy = false;
   @tracked error = "";
+  get gifts() {
+    return (this.args.data?.gifts || []).map((gift) => ({
+      ...gift,
+      limitedStock: gift.stock !== null && gift.stock !== undefined,
+    }));
+  }
+
   get days() { return (this.args.data.recurrence_days || []).join(","); }
   @action saveDays(event) { event.preventDefault(); return this.send("recurrence", {days: new FormData(event.currentTarget).get("days"), auto: new FormData(event.currentTarget).get("auto") || "false"}); }
   @action async nextOccurrence() {
@@ -88,7 +95,7 @@ export default class Gifts extends Component {
         </form>
       {{/if}}
       <div class="sl-gift-grid">
-        {{#each @data.gifts as |gift|}}
+        {{#each this.gifts as |gift|}}
           <article class="sl-gift-card">
             <div class="sl-section-head"><h3>{{gift.title}}</h3><span>{{gift.status}}</span></div>
             <p><strong>{{gift.reward}}</strong></p>
@@ -98,7 +105,7 @@ export default class Gifts extends Component {
             {{/if}}
             <p class="sl-muted">{{gift.starts_label}} – {{gift.ends_label}}</p>
             <p>Đã ghi nhận: <strong>{{gift.allocated}}</strong> · Đã trao: <strong>{{gift.delivered}}</strong></p>
-            {{#if gift.stock includeZero=true}}<p>Còn <strong>{{gift.remaining}} / {{gift.stock}}</strong> phần</p>{{else}}<p>Không giới hạn số phần</p>{{/if}}
+            {{#if gift.limitedStock}}<p>Còn <strong>{{gift.remaining}} / {{gift.stock}}</strong> phần</p>{{else}}<p>Không giới hạn số phần</p>{{/if}}
             {{#if @manage}}
               <form class="sl-inline-form" {{on "submit" (fn this.stock gift.id)}}>
                 <label>Tổng số quà<input name="stock" type="number" min={{gift.delivered}} max="10000" value={{gift.stock}} /></label>
