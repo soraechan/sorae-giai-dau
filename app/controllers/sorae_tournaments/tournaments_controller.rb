@@ -9,9 +9,9 @@ module ::SoraeTournaments
     requires_plugin PLUGIN_NAME
     requires_login except: [:index, :show]
     before_action :load_tournament, except: [:index, :create]
-    before_action :require_manager, only: [:update, :decision, :result, :transition, :draw, :live_count, :weigh, :void_weighing]
+    before_action :require_manager, only: [:update, :decision, :result, :transition, :draw, :live_count, :weigh, :void_weighing, :seat_status]
     before_action :require_registered_mode, only: [:register, :withdraw, :decision, :result, :draw]
-    before_action :require_live_mode, only: [:live_count, :weigh, :void_weighing]
+    before_action :require_live_mode, only: [:live_count, :weigh, :void_weighing, :seat_status]
     before_action :require_active_user, except: [:index, :show]
     rescue_from ActiveRecord::RecordInvalid, with: :validation_error
     rescue_from ArgumentError, with: :invalid_value
@@ -70,8 +70,10 @@ module ::SoraeTournaments
         check!(!@tournament.weighings.exists?, "Giải đã có kết quả cân.")
         attrs = tournament_params
         if @tournament.mode != attrs[:mode]
-          check!(@tournament.manual_count.zero?, "Giải đã có suất đặt. Không thể đổi chế độ.")
+          check!(@tournament.manual_count.zero? && !@tournament.seat_events.exists?, "Giải đã có suất đặt hoặc lịch sử nhận ô. Không thể đổi chế độ.")
         end
+        highest_occupied = @tournament.seat_assignments.occupied.maximum(:seat) || 0
+        check!(attrs[:capacity] >= highest_occupied, "Không thể giảm tổng số ô thấp hơn ô đang có người ngồi.")
         @tournament.update!(attrs)
       end
       success
@@ -139,7 +141,51 @@ module ::SoraeTournaments
         check!(%w[open running].include?(@tournament.status), "Giải đã kết thúc hoặc đã hủy.")
         count = parse_number(params[:manual_count])
         check!(count <= @tournament.capacity, "Số ô đã đặt không được vượt quá tổng số ô.")
+        check!(count >= @tournament.seat_assignments.occupied.count, "Số ô đã đặt không được thấp hơn số ô đang có người ngồi. Hãy trả ô trước.")
         @tournament.update!(manual_count: count)
+      end
+      success
+    end
+
+    # Occupancy is independent of catch history and the manually entered booking count.
+    # Serialize all state transitions with the same tournament row lock as bookings/weighing.
+    def seat_status
+      @tournament.with_lock do
+        check!(%w[open running].include?(@tournament.status), "Giải đã kết thúc hoặc đã hủy.")
+        seat = parse_number(params[:seat])
+        check!(seat.between?(1, @tournament.capacity), "Ô câu không tồn tại.")
+        action = params[:seat_action]
+        check!(%w[check_in move check_out].include?(action), "Thao tác ô câu không hợp lệ.")
+        now = Time.current
+        actor = current_user.id
+        row = @tournament.seat_assignments.find_or_initialize_by(seat: seat)
+        target = nil
+        label = row.angler_label
+
+        case action
+        when "check_in"
+          check!(!row.occupied?, "Ô này đang có người ngồi.")
+          label = params[:angler_label].to_s.strip.presence
+          check!(label.nil? || label.length <= 50, "Tên hiển thị tối đa 50 ký tự.")
+          row.update!(occupied: true, angler_label: label, checked_in_at: now, checked_out_at: nil, updated_by_id: actor)
+          occupied_count = @tournament.seat_assignments.occupied.count
+          if occupied_count > @tournament.manual_count
+            @tournament.update!(manual_count: occupied_count)
+          end
+        when "check_out"
+          check!(row.persisted? && row.occupied?, "Ô này chưa có người ngồi.")
+          row.update!(occupied: false, angler_label: nil, checked_out_at: now, updated_by_id: actor)
+        when "move"
+          check!(row.persisted? && row.occupied?, "Ô nguồn chưa có người ngồi.")
+          target = parse_number(params[:target_seat])
+          check!(target.between?(1, @tournament.capacity) && target != seat, "Ô đích không hợp lệ.")
+          destination = @tournament.seat_assignments.find_or_initialize_by(seat: target)
+          check!(!destination.occupied?, "Ô đích đang có người ngồi.")
+          # Results remain at the seat at which the fish was weighed. Only the occupancy moves.
+          destination.update!(occupied: true, angler_label: label, checked_in_at: now, checked_out_at: nil, updated_by_id: actor)
+          row.update!(occupied: false, angler_label: nil, checked_out_at: now, updated_by_id: actor)
+        end
+        @tournament.seat_events.create!(action: action, seat: seat, target_seat: target, angler_label: label, actor_id: actor)
       end
       success
     end
@@ -152,8 +198,10 @@ module ::SoraeTournaments
         grams = parse_kg(params[:weight_kg])
         check!(seat.between?(1, @tournament.capacity), "Ô câu không tồn tại.")
         check!(grams.between?(1, 1_000_000), "Trọng lượng phải từ 0,001 đến 1.000 kg.")
-        species = params[:species].to_s.strip
-        check!(species.present? && species.length <= 80, "Hãy nhập loại cá (tối đa 80 ký tự).")
+        species = params[:species].to_s.strip.presence || "Chưa ghi loại cá"
+        check!(species.length <= 80, "Loại cá tối đa 80 ký tự.")
+        weigh_note = params[:weigh_note].to_s.strip.presence
+        check!(weigh_note.nil? || weigh_note.length <= 250, "Ghi chú tối đa 250 ký tự.")
         weighed_at = params[:weighed_at].present? ? parse_datetime(params[:weighed_at]) : Time.current
         check!(weighed_at <= Time.current + 60, "Giờ cân không thể ở tương lai.")
         check!(weighed_at >= @tournament.starts_at && weighed_at <= @tournament.ends_at, "Giờ cân phải trong thời gian tính giải.")
@@ -162,7 +210,7 @@ module ::SoraeTournaments
         check!(!@tournament.photo_required || photo.present?, "Giải này yêu cầu ảnh xác nhận khi cân cá.")
         @tournament.weighings.create!(
           seat: seat, weight_grams: grams, species: species, weighed_at: weighed_at,
-          qualified: note.nil?, qualification_note: note, photo_upload: photo,
+          qualified: note.nil?, qualification_note: note, photo_upload: photo, weigh_note: weigh_note,
           verified_by_id: current_user.id,
         )
       end
@@ -421,7 +469,7 @@ module ::SoraeTournaments
         id: r.id, seat: r.seat, weight_grams: r.weight_grams, species: r.species,
         weighed_at: r.weighed_at.iso8601,
         time_label: datetime_display(r.weighed_at),
-        qualified: r.qualified, qualification_note: r.qualification_note,
+        qualified: r.qualified, qualification_note: r.qualification_note, weigh_note: r.weigh_note,
         photo_url: photo && !photo.secure? ? Discourse.store.cdn_url(photo.url) : nil,
         voided: r.voided_at.present?, void_reason: r.void_reason,
       }
@@ -444,6 +492,12 @@ module ::SoraeTournaments
       smallest = t.award_mode == "biggest" ? nil : smallest_scope.order(weight_grams: :asc, weighed_at: :asc, id: :asc).includes(:photo_upload).first
       seat_counts = valid.group(:seat).count
       best_by_seat = best.index_by(&:seat)
+      occupied = t.seat_assignments.occupied.index_by(&:seat)
+      # Show only the latest valid evidence image for a seat; the full journal retains each image.
+      photo_by_seat = valid.where.not(photo_upload_id: nil)
+        .select("DISTINCT ON (seat) sorae_tournament_weighings.*")
+        .order(:seat, weighed_at: :desc, id: :desc).includes(:photo_upload).to_a.index_by(&:seat)
+      top_ranks = t.award_mode == "smallest" ? {} : best.first(3).each_with_index.to_h { |r, i| [r.seat, i + 1] }
       history = t.weighings
       history = history.valid_records unless manage
       if params[:seat].present?
@@ -454,7 +508,7 @@ module ::SoraeTournaments
       last_entry = valid.order(id: :desc).first
       summary(t).merge(
         rules: t.rules, prizes: t.prizes, can_manage: manage, can_edit: manage && t.status == "open",
-        manual_count: t.manual_count, award_mode: t.award_mode,
+        manual_count: t.manual_count, occupied_count: occupied.size, vacant_count: t.capacity - occupied.size, award_mode: t.award_mode,
         award_biggest: t.award_biggest, award_smallest: t.award_smallest,
         qualifying_species: t.qualifying_species, min_weight_kg: (t.min_weight_grams / 1000.0).to_s,
         one_award_per_seat: t.one_award_per_seat, photo_required: t.photo_required,
@@ -467,9 +521,21 @@ module ::SoraeTournaments
         smallest: smallest && weighing_row(smallest),
         ranking: best.each_with_index.map { |r, i| weighing_row(r).merge(rank: i + 1) },
         seats: (1..t.capacity).map do |n|
-          { number: n, count: seat_counts.fetch(n, 0), weight_grams: best_by_seat[n]&.weight_grams }
+          person = occupied[n]
+          photo = photo_by_seat[n]&.photo_upload
+          {
+            number: n, count: seat_counts.fetch(n, 0),
+            occupied: person.present?, angler_label: person&.angler_label,
+            weight_grams: best_by_seat[n]&.weight_grams,
+            top_rank: top_ranks[n],
+            min_weight_grams: smallest&.seat == n ? smallest.weight_grams : nil,
+            photo_url: photo && !photo.secure? ? Discourse.store.cdn_url(photo.url) : nil,
+          }
         end,
         history: history.includes(:photo_upload).order(weighed_at: :desc, id: :desc).limit(50).map { |r| weighing_row(r) },
+        seat_events: manage ? t.seat_events.order(created_at: :desc, id: :desc).limit(20).map { |e|
+          { action: e.action, seat: e.seat, target_seat: e.target_seat, angler_label: e.angler_label, time_label: datetime_display(e.created_at) }
+        } : [],
       )
     end
 

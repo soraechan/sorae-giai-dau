@@ -256,4 +256,68 @@ RSpec.describe SoraeTournaments::TournamentsController, type: :request do
     weigh_live(id, "1", "3")
     expect(response.status).to eq(403)
   end
+
+  it "tracks independent occupied seats and preserves catches after moving or returning a seat" do
+    id = create_live
+    post "/giai-dau/#{id}/live-count.json", params: { manual_count: "30" }
+    expect(response.status).to eq(200)
+    post "/giai-dau/#{id}/seat-status.json", params: { seat: "1", seat_action: "check_in", angler_label: "Anh Nam" }
+    expect(response.status).to eq(200)
+    post "/giai-dau/#{id}/seat-status.json", params: { seat: "2", seat_action: "check_in" }
+    expect(response.status).to eq(200)
+    post "/giai-dau/#{id}/seat-status.json", params: { seat: "1", target_seat: "2", seat_action: "move" }
+    expect(response.status).to eq(422)
+    post "/giai-dau/#{id}/live-count.json", params: { manual_count: "1" }
+    expect(response.status).to eq(422)
+    start_live(id)
+    weigh_live(id, "1", "7.09", "Cá chép", weigh_note: "Cân tại ô")
+    expect(response.status).to eq(200)
+
+    post "/giai-dau/#{id}/seat-status.json", params: { seat: "1", target_seat: "3", seat_action: "move" }
+    expect(response.status).to eq(200)
+    get "/giai-dau/#{id}.json"
+    data = response.parsed_body
+    expect(data.values_at("manual_count", "occupied_count", "vacant_count")).to eq([30, 2, 48])
+    expect(data["seats"][0].values_at("occupied", "count", "top_rank", "weight_grams")).to eq([false, 1, 1, 7090])
+    expect(data["seats"][2].values_at("occupied", "angler_label", "count")).to eq([true, "Anh Nam", 0])
+    expect(data["history"][0]["weigh_note"]).to eq("Cân tại ô")
+    expect(data["seat_events"].first["action"]).to eq("move")
+
+    post "/giai-dau/#{id}/seat-status.json", params: { seat: "3", seat_action: "check_out" }
+    expect(response.status).to eq(200)
+    get "/giai-dau/#{id}.json"
+    expect(response.parsed_body.values_at("manual_count", "occupied_count")).to eq([30, 1])
+    sign_in(spectator)
+    get "/giai-dau/#{id}.json"
+    expect(response.parsed_body["seat_events"]).to eq([])
+    post "/giai-dau/#{id}/seat-status.json", params: { seat: "4", seat_action: "check_in" }
+    expect(response.status).to eq(403)
+  end
+
+  it "can show both top and smallest awards on the same seat without overwriting either" do
+    id = create_live(one_award_per_seat: "false")
+    start_live(id)
+    [[1, "7.09"], [1, "2.36"], [2, "4.52"], [3, "3.30"]].each do |seat, weight|
+      weigh_live(id, seat.to_s, weight)
+      expect(response.status).to eq(200)
+    end
+    get "/giai-dau/#{id}.json"
+    data = response.parsed_body
+    expect(data["seats"].first(3).map { |s| s["top_rank"] }).to eq([1, 2, 3])
+    expect(data["seats"][0].values_at("weight_grams", "min_weight_grams", "occupied")).to eq([7090, 2360, false])
+    expect(data["smallest"]["seat"]).to eq(1)
+  end
+
+  it "raises the booking count when needed and locks occupancy after the event ends" do
+    id = create_live
+    post "/giai-dau/#{id}/seat-status.json", params: { seat: "2", seat_action: "check_in" }
+    expect(response.status).to eq(200)
+    get "/giai-dau/#{id}.json"
+    expect(response.parsed_body.values_at("manual_count", "occupied_count")).to eq([1, 1])
+    start_live(id)
+    post "/giai-dau/#{id}/transition.json", params: { target: "finished" }
+    expect(response.status).to eq(200)
+    post "/giai-dau/#{id}/seat-status.json", params: { seat: "2", seat_action: "check_out" }
+    expect(response.status).to eq(422)
+  end
 end

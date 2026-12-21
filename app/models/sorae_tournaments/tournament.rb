@@ -10,6 +10,9 @@ module ::SoraeTournaments
 
     has_many :weighings, class_name: "SoraeTournaments::Weighing", foreign_key: :tournament_id, dependent: :destroy
 
+    has_many :seat_assignments, class_name: "SoraeTournaments::Seat", foreign_key: :tournament_id, dependent: :destroy
+    has_many :seat_events, class_name: "SoraeTournaments::SeatEvent", foreign_key: :tournament_id, dependent: :destroy
+
     validates :mode, inclusion: { in: %w[registered live] }
     validates :award_mode, inclusion: { in: %w[both biggest smallest] }
     validates :manual_count, numericality: { only_integer: true, greater_than_or_equal_to: 0 }

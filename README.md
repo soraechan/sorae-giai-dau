@@ -1,10 +1,10 @@
-# Giải đấu câu cá Sorae 0.1.2 (beta)
+# Giải đấu câu cá Sorae 0.1.3 (beta)
 
 **Tên plugin:** Giải đấu câu cá Sorae. **Tên mã nguồn:** `sorae-giai-dau`.
 
 Plugin Discourse dành cho Sorae.vn: tạo giải câu cá, đăng ký, duyệt danh sách, bốc thăm, nhập kết quả, công bố bảng xếp hạng. Giao diện tiếng Việt và sử dụng tài khoản Discourse.
 
-**Bản thử nghiệm cho Discourse v2026.12.0-latest+879. Bản 0.1.1 đã xuất hiện trên trang quản trị và giao diện quản lý của Sorae; bản nâng cấp 0.1.2 chưa được chạy thử.** Mã nguồn không sửa core. Chưa build/chạy được trên đúng phiên bản Discourse thực tế do môi trường tạo plugin không có Ruby, Rails, PostgreSQL và mã nguồn Discourse. Vì vậy cần cài trên diễn đàn thử nghiệm trước; không bảo đảm tương thích tuyệt đối trước khi thử build và kiểm thử.
+**Bản thử nghiệm cho Discourse v2026.12.0-latest+879. Bản 0.1.1 đã xuất hiện trên trang quản trị và giao diện quản lý của Sorae; ảnh chụp từ Sorae.vn cho thấy giao diện LIVE của 0.1.2 đang hoạt động. Bản 0.1.3 chưa được chạy thử.** Mã nguồn không sửa core. Chưa build/chạy được trên đúng phiên bản Discourse thực tế do môi trường tạo plugin không có Ruby, Rails, PostgreSQL và mã nguồn Discourse. Vì vậy cần cài trên diễn đàn thử nghiệm trước; không bảo đảm tương thích tuyệt đối trước khi thử build và kiểm thử.
 
 ## 1. Chuẩn bị
 
@@ -141,7 +141,9 @@ Nếu admin còn vào được, tắt `sorae_giai_dau_bat` và tải lại trang
 
 Bản 0.1.1 đổi tên plugin và đường dẫn thành tiếng Việt. Không cài đồng thời cả hai bản. Sao lưu trước khi nâng cấp; tắt plugin cũ, thay dòng git clone cũ bằng repository mới trong app.yml, rebuild trên staging, rồi bật cấu hình mới `sorae_giai_dau_bat` và chọn nhóm trong `sorae_giai_dau_nhom_chu_ho`. Bảng dữ liệu và migration được giữ nguyên để tránh đổi tên dữ liệu hiện có. Các liên kết cũ cần cập nhật sang `/giai-dau`. Quy trình chuyển từ plugin cũ chưa được chạy thử trên Discourse thực tế.
 
-## 11. Bản 0.1.2 – LIVE theo số ô, TV và giá ca câu
+## 11. Lịch sử bản 0.1.2 – LIVE theo số ô, TV và giá ca câu
+
+Các mô tả trong phần 11 phản ánh bản 0.1.2; xem phần 12 để biết chức năng thay đổi trong 0.1.3.
 
 **Không tạo plugin/repository mới.** Bản này sử dụng cùng tên sorae-giai-dau, cùng URL /giai-dau, cùng cài đặt và bảng dữ liệu. Sao lưu trước khi nâng cấp; trên repository GitHub đang cài, tải đè toàn bộ nội dung thư mục sorae-giai-dau của ZIP mới lên đúng gốc (không xóa các migration cũ). Commit vào branch mặc định đang cung cấp cho VPS. Sau đó thử rebuild trên staging; không sửa lại dòng clone trong app.yml nếu URL repo không đổi.
 
@@ -173,3 +175,30 @@ Migration 20261221000002_add_sorae_live_tournaments.rb thêm cột vào bảng c
 - [ ] Sau kết thúc không thể cân mới hoặc hủy cân.
 
 Tại thời điểm phát hành 0.1.2, chưa có môi trường Discourse thực để chạy migration, biên dịch Ember hoặc thử UploadCreator. RSpec kèm theo chưa chạy. Đây vẫn là mã nguồn Beta cần kiểm tra thực tế trên staging.
+
+
+## 12. Bản 0.1.3 – Quản lý ô đang câu, Top 3 và báo cá bằng ảnh
+
+### Nâng cấp
+- Giữ nguyên repository GitHub, tên plugin và đường dẫn /giai-dau. Không thay đổi app.yml nếu URL repository không đổi.
+- Sao lưu dữ liệu, uploads và mã nguồn hiện tại. Đưa toàn bộ nội dung trong thư mục sorae-giai-dau của ZIP lên gốc repository GitHub hiện tại, commit trên nhánh mà VPS đang sử dụng.
+- Giữ cả ba migration. Migration 20261221000003_add_sorae_seat_occupancy.rb tạo hai bảng quản lý ô và thêm cột ghi chú cân cá. Không xóa giải, đăng ký hay kết quả cũ.
+- Thử trên staging trước. Trong /var/discourse chạy ./launcher rebuild app. Sau đó kiểm tra trang quản trị, plugin phiên bản 0.1.3 và trang /giai-dau.
+
+### Vận hành
+1. Tạo hoặc mở giải LIVE, đặt tổng số ô và tổng số suất đã đặt như trước. Tổng suất đã đặt và số ô thực sự có người ngồi được hiển thị độc lập.
+2. Bấm ô trống/chưa nhận để nhận ô, có thể nhập tên gọi hiển thị công khai hoặc để trống. Không cần tài khoản của cần thủ. Các giải từ bản cũ vẫn giữ số đặt và thành tích cũ nhưng trạng thái nhận ô ban đầu chưa xác định, cần chủ hồ nhận các ô thực sự có người.
+3. Bấm ô đã nhận để đổi sang một ô đang trống, trả ô, hoặc báo cá. Đổi và trả ô KHÔNG chuyển hay xóa kết quả đã cân. Check-in tự nâng tổng suất đặt nếu số người ngồi vượt số đã đặt. Trả ô không tự giảm tổng suất đặt (có thể vẫn đặt ca sau); chỉnh tổng suất thủ công khi cần. Không cho phép tổng đã đặt thấp hơn số đang ngồi.
+4. Khi giải đang diễn ra, bấm nút nổi Báo cá / Cân cá. Ưu tiên chọn ô đang có người ngồi; vẫn được cân ở ô chưa check-in để không bỏ sót lịch sử. Nhập kg, loại cá, giờ cân tùy chọn, ghi chú, rồi chọn chụp ảnh hoặc ảnh thư viện điện thoại. Nếu giải giới hạn loại cá, loại chưa ghi sẽ không tính giải.
+5. Ảnh gốc tối đa 20 MB; trình duyệt giải mã rồi nén JPEG, cạnh lớn nhất 1600 px, dung lượng không quá 900 KiB (không giữ metadata EXIF). Một số trình duyệt không đọc được HEIC; có thể chọn ảnh JPEG thay thế. Ảnh được gửi tới backend Discourse, dùng UploadCreator và cấu hình kho ảnh có sẵn của Discourse, bao gồm Cloudflare R2 nếu được cấu hình cho ảnh công khai. Không dùng API key riêng, không tải trực tiếp từ trình duyệt tới R2. Dấu ảnh ở ô mở ảnh gần nhất còn hiệu lực của ô; không nhất thiết là ảnh của kỷ lục lớn nhất/nhỏ nhất. Nhật ký chứa ảnh của từng lượt. Chỉ công bố ảnh và tên gọi khi có sự đồng ý phù hợp.
+6. Viền xanh và chấm xanh thể hiện có người ngồi; nền xanh ngọc thể hiện đã có lượt cân không bị hủy. Top 1–3 lấy cá đủ điều kiện lớn nhất theo mỗi ô, Min là giải cá nhỏ nhất theo điều lệ đã đặt. Một ô có thể có hai huy hiệu nếu điều lệ cho phép hoặc thuộc Top 2–3 và thắng Min. Không tạo thêm phần thưởng Top 2/3 tự động.
+7. Lưu xong nhà hồ thấy cập nhật ngay khi đồng bộ thành công. Người xem và TV tự làm mới khoảng mỗi 10 giây. Người xem không cần đăng nhập nếu diễn đàn công khai. Chỉ chủ giải có quyền tạo giải và admin được sửa (chưa có phân quyền trọng tài riêng).
+8. Giữ nhật ký nhận/đổi/trả ô trong cơ sở dữ liệu; 20 thao tác gần nhất hiện cho người quản lý. Khi giải kết thúc/hủy, ngừng thay đổi trạng thái ô và lưu kết quả.
+
+### Kiểm tra trước khi triển khai
+- Các giải, lượt cân và ảnh cũ vẫn truy cập được; nhập số ô, nhận ô và trả ô thử.
+- Đổi sang ô đã có người phải bị từ chối; chuyển sang ô trống chỉ chuyển tên/hiện diện, không chuyển kết quả.
+- Tạo lượt cân đủ/không đủ điều kiện, Top 1–3, Min và trường hợp có hai huy hiệu trên cùng ô; hủy cân cập nhật lại thành tích.
+- Chụp ảnh điện thoại, thử JPEG/PNG/WebP, kiểm tra xem ảnh công khai trên TV và xác minh một lượt upload thực tế ở bucket R2. Nếu cho phép người dùng không đăng nhập xem, thử tab ẩn danh.
+- Thử tài khoản không phải chủ giải gửi thao tác, phải bị từ chối; thử TV, chế độ tối/sáng, màn hình điện thoại và chuông báo.
+- Mã được đóng gói ở trạng thái beta; chưa chạy Rails/RSpec, biên dịch Ember, migration PostgreSQL hoặc thử trực tiếp với R2/TV và điện thoại thực tế. Cần kiểm thử staging trước khi cập nhật trang đang hoạt động.

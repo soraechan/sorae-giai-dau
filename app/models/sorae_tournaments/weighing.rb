@@ -11,6 +11,7 @@ module ::SoraeTournaments
     validates :weight_grams, numericality: { only_integer: true, greater_than: 0, less_than_or_equal_to: 1_000_000 }
     validates :species, presence: true, length: { maximum: 80 }
     validates :weighed_at, :verified_by_id, presence: true
+    validates :weigh_note, length: { maximum: 250 }
     validates :void_reason, length: { maximum: 200 }
 
     scope :valid_records, -> { where(voided_at: nil) }

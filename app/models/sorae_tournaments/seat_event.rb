@@ -1,0 +1,13 @@
+# frozen_string_literal: true
+
+module ::SoraeTournaments
+  class SeatEvent < ::ActiveRecord::Base
+    self.table_name = "sorae_tournament_seat_events"
+    belongs_to :tournament, class_name: "SoraeTournaments::Tournament"
+    validates :action, inclusion: { in: %w[check_in move check_out] }
+    validates :actor_id, presence: true
+    validates :seat, numericality: { only_integer: true, greater_than: 0, less_than_or_equal_to: 500 }
+    validates :target_seat, numericality: { only_integer: true, greater_than: 0, less_than_or_equal_to: 500 }, allow_nil: true
+    validates :angler_label, length: { maximum: 50 }
+  end
+end
