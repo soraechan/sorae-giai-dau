@@ -5,11 +5,12 @@ export default class SoraeTournamentsRoute extends DiscourseRoute {
   queryParams = {
     id: { refreshModel: true },
     page: { refreshModel: true },
+    tv: { refreshModel: true },
   };
 
-  model({ id, page }) {
+  model({ id, page, tv }) {
     if (id && /^\d+$/.test(id)) {
-      return ajax(`/giai-dau/${id}.json`).then((item) => ({ item }));
+      return ajax(`/giai-dau/${id}.json`).then((item) => ({ item, tv: tv === true || tv === "true" || tv === "1" }));
     }
     return ajax("/giai-dau/list.json", { data: { page } });
   }

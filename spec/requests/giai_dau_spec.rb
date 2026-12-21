@@ -155,3 +155,105 @@ RSpec.describe SoraeTournaments::TournamentsController, type: :request do
     expect(r.reload.status).to eq("pending")
   end
 end
+
+RSpec.describe SoraeTournaments::TournamentsController, type: :request do
+  fab!(:admin)
+  fab!(:spectator, :user)
+
+  let(:live_attrs) do
+    {
+      mode: "live", title: "Săn cá LIVE", pond_name: "Hồ thử", address: "Hà Nội",
+      fishing_type: "Câu đài", capacity: "50", fee_text: "1 ca 5 giờ / 400k\n2 ca 10 giờ / 600k",
+      starts_at: 1.hour.ago.in_time_zone("Asia/Ho_Chi_Minh").strftime("%Y-%m-%dT%H:%M"),
+      ends_at: 1.hour.from_now.in_time_zone("Asia/Ho_Chi_Minh").strftime("%Y-%m-%dT%H:%M"),
+      rules: "Chỉ cá chép từ 1,5 kg.", award_mode: "both",
+      qualifying_species: "Cá chép", min_weight_kg: "1.5", one_award_per_seat: "true",
+    }
+  end
+
+  before { SiteSetting.sorae_giai_dau_bat = true }
+
+  def create_live(overrides = {})
+    sign_in(admin)
+    post "/giai-dau/create.json", params: { tournament: live_attrs.merge(overrides) }
+    expect(response.status).to eq(201)
+    response.parsed_body["id"]
+  end
+
+  def start_live(id)
+    post "/giai-dau/#{id}/transition.json", params: { target: "running" }
+    expect(response.status).to eq(200)
+  end
+
+  def weigh_live(id, seat, weight, fish = "Cá chép", more = {})
+    post "/giai-dau/#{id}/weighings.json", params: { seat: seat, weight_kg: weight, species: fish }.merge(more)
+  end
+
+  it "supports manual counts and public viewing without registration" do
+    id = create_live
+    post "/giai-dau/#{id}/live-count.json", params: { manual_count: "30" }
+    expect(response.status).to eq(200)
+    post "/giai-dau/#{id}/live-count.json", params: { manual_count: "51" }
+    expect(response.status).to eq(422)
+    sign_in(spectator)
+    get "/giai-dau/#{id}.json"
+    expect(response.parsed_body.values_at("manual_count", "available_count", "capacity")).to eq([30, 20, 50])
+    expect(response.parsed_body["fee_text"]).to include("2 ca 10 giờ / 600k")
+    post "/giai-dau/#{id}/register.json"
+    expect(response.status).to eq(422)
+    post "/giai-dau/#{id}/live-count.json", params: { manual_count: "12" }
+    expect(response.status).to eq(403)
+  end
+
+  it "ranks the heaviest and smallest eligible fish and supports multiple weighings per seat" do
+    id = create_live
+    start_live(id)
+    [[34, "7.09"], [41, "2.36"], [34, "1.60"], [20, "1.20"]].each do |seat, weight|
+      weigh_live(id, seat.to_s, weight)
+      expect(response.status).to eq(200)
+    end
+    weigh_live(id, "12", "8", "Cá trắm")
+    expect(response.status).to eq(200)
+    get "/giai-dau/#{id}.json"
+    data = response.parsed_body
+    expect(data["biggest"].values_at("seat", "weight_grams")).to eq([34, 7090])
+    expect(data["smallest"].values_at("seat", "weight_grams")).to eq([41, 2360])
+    expect(data.values_at("weigh_count", "eligible_count", "caught_seat_count")).to eq([5, 3, 4])
+    expect(data["ranking"].map { |r| r["seat"] }).to eq([34, 41])
+    get "/giai-dau/#{id}.json", params: { seat: 34 }
+    expect(response.parsed_body["history"].size).to eq(2)
+  end
+
+  it "excludes voided catches and locks the event on completion" do
+    id = create_live
+    start_live(id)
+    weigh_live(id, "1", "2.5")
+    expect(response.status).to eq(200)
+    r = SoraeTournaments::Weighing.find_by!(tournament_id: id)
+    post "/giai-dau/#{id}/weighings/#{r.id}/void.json", params: { reason: "Nhập nhầm số ô" }
+    expect(response.status).to eq(200)
+    get "/giai-dau/#{id}.json"
+    expect(response.parsed_body["weigh_count"]).to eq(0)
+    post "/giai-dau/#{id}/transition.json", params: { target: "finished" }
+    expect(response.status).to eq(200)
+    weigh_live(id, "1", "2.5")
+    expect(response.status).to eq(422)
+    sign_in(spectator)
+    get "/giai-dau/#{id}.json"
+    expect(response.parsed_body["history"]).to eq([])
+  end
+
+  it "rejects invalid seats and requires photo evidence when enabled" do
+    id = create_live(photo_required: "true")
+    start_live(id)
+    weigh_live(id, "51", "3")
+    expect(response.status).to eq(422)
+    weigh_live(id, "1", "3")
+    expect(response.status).to eq(422)
+    weigh_live(id, "1", "3", "Cá chép", photo_data: "data:image/svg+xml;base64,AAA")
+    expect(response.status).to eq(422)
+    sign_in(spectator)
+    weigh_live(id, "1", "3")
+    expect(response.status).to eq(403)
+  end
+end

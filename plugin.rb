@@ -1,8 +1,8 @@
 # frozen_string_literal: true
 
 # name: sorae-giai-dau
-# about: Giải đấu câu cá Sorae – đăng ký, bốc thăm và công bố kết quả
-# version: 0.1.1
+# about: Giải đấu câu cá Sorae – đăng ký, cân cá trực tiếp và trình chiếu LIVE
+# version: 0.1.2
 # authors: Sorae.vn
 
 enabled_site_setting :sorae_giai_dau_bat

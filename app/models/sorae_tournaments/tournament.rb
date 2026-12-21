@@ -8,6 +8,21 @@ module ::SoraeTournaments
     belongs_to :owner, class_name: "::User", optional: true
     has_many :registrations, class_name: "SoraeTournaments::Registration", foreign_key: :tournament_id, dependent: :destroy
 
+    has_many :weighings, class_name: "SoraeTournaments::Weighing", foreign_key: :tournament_id, dependent: :destroy
+
+    validates :mode, inclusion: { in: %w[registered live] }
+    validates :award_mode, inclusion: { in: %w[both biggest smallest] }
+    validates :manual_count, numericality: { only_integer: true, greater_than_or_equal_to: 0 }
+    validates :min_weight_grams, numericality: { only_integer: true, greater_than_or_equal_to: 0, less_than_or_equal_to: 1_000_000 }
+    validates :fee_text, length: { maximum: 2000 }
+    validates :award_biggest, :award_smallest, length: { maximum: 250 }
+    validates :qualifying_species, length: { maximum: 80 }
+    validate :manual_count_within_capacity
+
+    def live?
+      mode == "live"
+    end
+
     validates :owner_id, :starts_at, :ends_at, presence: true
     validates :title, :pond_name, presence: true, length: { maximum: 140 }
     validates :address, presence: true, length: { maximum: 250 }
@@ -24,10 +39,16 @@ module ::SoraeTournaments
     end
 
     def registration_open?
-      status == "open" && starts_at.future?
+      !live? && status == "open" && starts_at.future?
     end
 
     private
+
+    def manual_count_within_capacity
+      if manual_count && capacity && manual_count > capacity
+        errors.add(:manual_count, "không được vượt số ô câu")
+      end
+    end
 
     def dates_in_order
       if starts_at && ends_at && ends_at <= starts_at

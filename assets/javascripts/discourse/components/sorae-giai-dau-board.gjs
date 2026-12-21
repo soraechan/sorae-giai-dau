@@ -5,6 +5,7 @@ import { on } from "@ember/modifier";
 import { fn } from "@ember/helper";
 import { ajax } from "discourse/lib/ajax";
 import TournamentForm from "./sorae-giai-dau-form";
+import LiveBoard from "./sorae-live-board";
 
 const VND = new Intl.NumberFormat("vi-VN", { style: "currency", currency: "VND" });
 
@@ -22,7 +23,8 @@ export default class TournamentBoard extends Component {
     const own = t.own_registration;
     return {
       ...t,
-      fee_label: t.fee_vnd ? VND.format(t.fee_vnd) : "Miễn phí",
+      fee_label: t.fee_text || (t.fee_vnd ? VND.format(t.fee_vnd) : "Miễn phí"),
+      is_live: t.mode === "live",
       can_register: t.logged_in && t.registration_open && (!own || own.status === "withdrawn"),
       can_withdraw: t.status === "open" && own && ["pending", "approved"].includes(own.status),
       is_open: t.status === "open",
@@ -44,7 +46,7 @@ export default class TournamentBoard extends Component {
     return (this.args.model.items || []).map((t) => ({
       ...t,
       link: `/giai-dau?id=${t.id}`,
-      fee_label: t.fee_vnd ? VND.format(t.fee_vnd) : "Miễn phí",
+      fee_label: t.fee_text || (t.fee_vnd ? VND.format(t.fee_vnd) : "Miễn phí"),
       fill: Math.round((t.approved_count / t.capacity) * 100),
     }));
   }
@@ -94,6 +96,10 @@ export default class TournamentBoard extends Component {
   @action save(event) {
     event.preventDefault();
     const tournament = Object.fromEntries(new FormData(event.currentTarget));
+    if (tournament.mode === "live") {
+      tournament.one_award_per_seat = tournament.one_award_per_seat || "false";
+      tournament.photo_required = tournament.photo_required || "false";
+    }
     if (this.editing) {
       this.execute(`/giai-dau/${this.item.id}.json`, { tournament }, "PUT");
     } else {
@@ -162,6 +168,8 @@ export default class TournamentBoard extends Component {
         <TournamentForm @onSave={{this.save}} @onCancel={{this.cancelForm}} @busy={{this.busy}} />
       {{else if this.editing}}
         <TournamentForm @item={{this.item}} @onSave={{this.save}} @onCancel={{this.cancelForm}} @busy={{this.busy}} />
+      {{else if this.item.is_live}}
+        <LiveBoard @item={{this.item}} @tv={{@model.tv}} @onEdit={{this.openEdit}} />
       {{else if this.item}}
         <div class="sorae-hero">
           <div class="sorae-status" data-status={{this.item.status}}>{{this.item.status_label}}</div>
@@ -171,7 +179,7 @@ export default class TournamentBoard extends Component {
             <div><span>Thời gian bắt đầu</span><strong>{{this.item.starts_label}}</strong></div>
             <div><span>Kết thúc</span><strong>{{this.item.ends_label}}</strong></div>
             <div><span>Hình thức</span><strong>{{this.item.fishing_type}}</strong></div>
-            <div><span>Lệ phí</span><strong>{{this.item.fee_label}}</strong></div>
+            <div><span>Lệ phí</span><strong class="sorae-fee-text">{{this.item.fee_label}}</strong></div>
             <div><span>Đã xác nhận</span><strong>{{this.item.approved_count}} / {{this.item.capacity}} cần thủ</strong></div>
             <div><span>Chủ giải</span><strong>@{{this.item.owner}}</strong></div>
           </div>
@@ -285,7 +293,7 @@ export default class TournamentBoard extends Component {
               <h2><a href={{t.link}}>{{t.title}}</a></h2>
               <p class="sorae-location">{{t.pond_name}} · {{t.address}}</p>
               <p>{{t.starts_label}}</p>
-              <div class="sorae-card-bottom"><strong>{{t.fee_label}}</strong><span>{{t.approved_count}} / {{t.capacity}} cần thủ</span></div>
+              <div class="sorae-card-bottom"><strong class="sorae-fee-text">{{t.fee_label}}</strong><span>{{t.approved_count}} / {{t.capacity}} đã đặt</span></div>
               <progress value={{t.approved_count}} max={{t.capacity}} aria-label="Số cần thủ đã xác nhận"></progress>
               <a class="sorae-card-link" href={{t.link}}>Xem giải đấu →</a>
             </article>

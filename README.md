@@ -1,10 +1,10 @@
-# Giải đấu câu cá Sorae 0.1.1 (beta)
+# Giải đấu câu cá Sorae 0.1.2 (beta)
 
 **Tên plugin:** Giải đấu câu cá Sorae. **Tên mã nguồn:** `sorae-giai-dau`.
 
 Plugin Discourse dành cho Sorae.vn: tạo giải câu cá, đăng ký, duyệt danh sách, bốc thăm, nhập kết quả, công bố bảng xếp hạng. Giao diện tiếng Việt và sử dụng tài khoản Discourse.
 
-**Bản thử nghiệm cho Discourse v2026.12.0-latest+877 (thông tin từ ảnh quản trị ngày 21/12/2026).** Mã nguồn không sửa core. Chưa build/chạy được trên đúng phiên bản Discourse thực tế do môi trường tạo plugin không có Ruby, Rails, PostgreSQL và mã nguồn Discourse. Vì vậy cần cài trên diễn đàn thử nghiệm trước; không bảo đảm tương thích tuyệt đối trước khi thử build và kiểm thử.
+**Bản thử nghiệm cho Discourse v2026.12.0-latest+879. Bản 0.1.1 đã xuất hiện trên trang quản trị và giao diện quản lý của Sorae; bản nâng cấp 0.1.2 chưa được chạy thử.** Mã nguồn không sửa core. Chưa build/chạy được trên đúng phiên bản Discourse thực tế do môi trường tạo plugin không có Ruby, Rails, PostgreSQL và mã nguồn Discourse. Vì vậy cần cài trên diễn đàn thử nghiệm trước; không bảo đảm tương thích tuyệt đối trước khi thử build và kiểm thử.
 
 ## 1. Chuẩn bị
 
@@ -84,7 +84,9 @@ Plugin Discourse dành cho Sorae.vn: tạo giải câu cá, đăng ký, duyệt 
 7. **Công bố kết quả**: chỉ được công bố khi tất cả người được duyệt có kết quả. Xếp trọng lượng giảm dần, rồi số cá giảm dần; đồng hạng nếu cả hai bằng nhau. Các hạng kiểu 1, 1, 3. Sau công bố khóa kết quả.
 8. **Hủy giải**: chỉ trước khi bắt đầu thi đấu. Việc hoàn lệ phí xử lý thủ công ngoài plugin.
 
-## 5. Phạm vi và giới hạn beta
+## 5. Phạm vi và giới hạn chế độ đăng ký tài khoản (bản 0.1.1)
+
+Chế độ LIVE mới có các chức năng riêng nêu ở mục 11.
 
 - Hỗ trợ giải cá nhân, 1–500 người; không hỗ trợ giải đội, nhiều hiệp, cách tính điểm theo khu, loại cá, phân hạng mùa giải hay hệ số.
 - Không có thanh toán QR/API, hóa đơn, xác nhận chuyển khoản tự động, hoàn tiền, email, thông báo Discourse tự động, liên kết topic diễn đàn, ảnh bìa tải lên, bản đồ hồ, hồ sơ hồ câu riêng hoặc bảng xếp hạng toàn hệ thống.
@@ -138,3 +140,36 @@ Nếu admin còn vào được, tắt `sorae_giai_dau_bat` và tải lại trang
 ## 10. Nếu đã cài bản Beta 0.1.0
 
 Bản 0.1.1 đổi tên plugin và đường dẫn thành tiếng Việt. Không cài đồng thời cả hai bản. Sao lưu trước khi nâng cấp; tắt plugin cũ, thay dòng git clone cũ bằng repository mới trong app.yml, rebuild trên staging, rồi bật cấu hình mới `sorae_giai_dau_bat` và chọn nhóm trong `sorae_giai_dau_nhom_chu_ho`. Bảng dữ liệu và migration được giữ nguyên để tránh đổi tên dữ liệu hiện có. Các liên kết cũ cần cập nhật sang `/giai-dau`. Quy trình chuyển từ plugin cũ chưa được chạy thử trên Discourse thực tế.
+
+## 11. Bản 0.1.2 – LIVE theo số ô, TV và giá ca câu
+
+**Không tạo plugin/repository mới.** Bản này sử dụng cùng tên sorae-giai-dau, cùng URL /giai-dau, cùng cài đặt và bảng dữ liệu. Sao lưu trước khi nâng cấp; trên repository GitHub đang cài, tải đè toàn bộ nội dung thư mục sorae-giai-dau của ZIP mới lên đúng gốc (không xóa các migration cũ). Commit vào branch mặc định đang cung cấp cho VPS. Sau đó thử rebuild trên staging; không sửa lại dòng clone trong app.yml nếu URL repo không đổi.
+
+Migration 20261221000002_add_sorae_live_tournaments.rb thêm cột vào bảng cũ và tạo bảng sorae_tournament_weighings, không xóa giải hoặc đăng ký cũ. Giải cũ mặc định ở chế độ đăng ký. Giải chưa có đăng ký ở trạng thái mở có thể chỉnh sang LIVE; giải đã có đăng ký vẫn giữ chế độ cũ. Không rollback migration bằng cách xóa cột/bảng. Nếu cần quay về code cũ tạm thời, dùng bản backup repository/config; dữ liệu mới cần giữ nguyên.
+
+### Sử dụng chế độ LIVE
+
+1. Tạo giải, chọn LIVE – Chủ hồ điều hành theo số ô. Nhập tổng số ô (ví dụ 50), thời gian tính giải, giá ca câu dạng văn bản nhiều dòng, điều kiện loại cá/trọng lượng tối thiểu, các phần thưởng cá to/cá nhỏ. Có tùy chọn mỗi ô chỉ nhận một giải (ưu tiên cá to) và yêu cầu ảnh.
+2. Từ trang chi tiết, khu **Điều hành của chủ hồ**, nhập số ô đã đặt (ví dụ 30); hiển thị còn 20. Đây là tổng số chủ hồ tự cập nhật, không xác định chính xác ô nào đã đặt. Người tham gia không cần tài khoản và không đăng ký trên Sorae.
+3. Nhấn Bắt đầu LIVE. Không cần chốt danh sách hay bốc thăm. Một lượt cân tương ứng một con cá. Nhập số ô, kg (tối đa 3 chữ số thập phân), loại cá, giờ cân (mặc định hiện tại) và tùy chọn ảnh xác nhận JPEG/PNG/WebP ≤3 MB. Giờ cân phải trong thời gian tính giải, không ở tương lai. Ảnh thật do chủ hồ chụp/kiểm tra, không phải xác minh tự động.
+4. Khi lưu, hệ thống ghi nhật ký, cập nhật thống kê và bảng xếp hạng. Một ô có thể có nhiều lượt cân; xếp hạng mỗi ô lấy con tốt nhất (lớn nhất, hoặc nhỏ nhất nếu chỉ thi cá nhỏ). Giải cá to lấy lượt cân nặng nhất đủ điều kiện; cá nhỏ lấy lượt nhẹ nhất đủ điều kiện. Bằng cân ưu tiên lượt cân sớm hơn, rồi ID ghi nhận. Nếu mỗi ô chỉ nhận một giải, bỏ ô thắng cá to khỏi lựa chọn cá nhỏ. Đây là giới hạn theo ô, không phải xác minh danh tính cần thủ.
+5. Điều kiện tối thiểu và loại cá được cố định khi bắt đầu. Các lượt không đạt điều kiện vẫn được lưu trong nhật ký và thống kê cá đã cân, không tính giải. Cần nhập loại cá khớp tên đã cấu hình (không phân biệt hoa thường).
+6. Nếu nhập sai, chủ hồ bấm Hủy lượt cân và nhập lý do; nhật ký quản lý vẫn giữ lượt đã hủy, không tính vào thống kê. Không chỉnh sửa cân sau kết thúc. Nếu hết thời gian dự kiến, chủ hồ chốt kết quả bằng nút Kết thúc & công bố; trong lúc chưa chốt vẫn có thể ghi lại lượt cân hợp lệ đã diễn ra trong thời gian tính giải.
+7. Cần thủ vào trang giải xem tổng quan; nếu diễn đàn cho phép khách xem thì không cần đăng nhập để xem. Chọn Trình chiếu TV để mở màn hình riêng, dùng Toàn màn hình hoặc chế độ fullscreen của trình duyệt. Tự cập nhật khoảng 10 giây (polling), giờ đếm ngược hiển thị ở VN. TV hiển thị tối đa 10 hạng, 6 lượt cân gần nhất và sơ đồ toàn bộ ô; với nhiều ô cần cuộn. Sơ đồ là danh sách đánh số, không phải vị trí vật lý của hồ. Chủ hồ có thể chọn ô xem nhật ký 50 lượt gần nhất. Chuông báo cá phải bật bằng thao tác người xem, phụ thuộc trình duyệt.
+8. Ảnh được tải qua trình xử lý UploadCreator của Discourse, kèm UploadReference giữ liên kết; ảnh công khai trên LIVE. Chưa hỗ trợ chế độ upload bảo mật/private, ảnh trên 3MB, HEIC, video, nhiều ảnh một lượt, nhận diện/kiểm chứng ảnh tự động. Hãy xin phép người có mặt trong ảnh trước khi công bố. Plugin không thu tên, số điện thoại hay thông tin liên lạc của người ngồi ô LIVE.
+
+### Kiểm tra thêm cho 0.1.2 trên staging
+
+- [ ] Cập nhật đúng repository; migration chạy, các giải và đăng ký cũ còn nguyên.
+- [ ] Tạo giải LIVE 50 ô, cập nhật 30 đã đặt, hiển thị còn 20.
+- [ ] Người xem không có quyền cập nhật số ô/cân cá/kết thúc.
+- [ ] Nhập giá ca câu nhiều dòng và hiển thị ở trang danh sách/chi tiết.
+- [ ] Bắt đầu LIVE không cần có tài khoản cần thủ, cân nhiều con ở cùng ô, xét điều kiện loại/trọng lượng đúng.
+- [ ] Ảnh JPEG/PNG/WebP nhỏ hiển thị, ảnh sai định dạng/quá kích thước bị từ chối; ảnh bắt buộc nếu bật tùy chọn. Kiểm tra ảnh vẫn còn sau background cleanup.
+- [ ] Giải cá to/cá nhỏ đúng khi bật mỗi ô một giải và khi đồng trọng lượng.
+- [ ] Sửa sai bằng hủy có lý do, tính lại kết quả.
+- [ ] Mở TV riêng và quan sát thay đổi từ một trình duyệt khác sau khoảng 10 giây, kiểm tra chuông khi bật âm thanh.
+- [ ] Test giao diện mobile, TV 16:9 và trình duyệt TV thực tế.
+- [ ] Sau kết thúc không thể cân mới hoặc hủy cân.
+
+Tại thời điểm phát hành 0.1.2, chưa có môi trường Discourse thực để chạy migration, biên dịch Ember hoặc thử UploadCreator. RSpec kèm theo chưa chạy. Đây vẫn là mã nguồn Beta cần kiểm tra thực tế trên staging.
