@@ -1,10 +1,10 @@
-# Giải đấu câu cá Sorae 0.1.3 (beta)
+# Giải đấu câu cá Sorae 0.1.4 (beta)
 
 **Tên plugin:** Giải đấu câu cá Sorae. **Tên mã nguồn:** `sorae-giai-dau`.
 
 Plugin Discourse dành cho Sorae.vn: tạo giải câu cá, đăng ký, duyệt danh sách, bốc thăm, nhập kết quả, công bố bảng xếp hạng. Giao diện tiếng Việt và sử dụng tài khoản Discourse.
 
-**Bản thử nghiệm cho Discourse v2026.12.0-latest+879. Bản 0.1.1 đã xuất hiện trên trang quản trị và giao diện quản lý của Sorae; ảnh chụp từ Sorae.vn cho thấy giao diện LIVE của 0.1.2 đang hoạt động. Bản 0.1.3 chưa được chạy thử.** Mã nguồn không sửa core. Chưa build/chạy được trên đúng phiên bản Discourse thực tế do môi trường tạo plugin không có Ruby, Rails, PostgreSQL và mã nguồn Discourse. Vì vậy cần cài trên diễn đàn thử nghiệm trước; không bảo đảm tương thích tuyệt đối trước khi thử build và kiểm thử.
+**Bản thử nghiệm cho Discourse v2026.12.0-latest+879. Bản 0.1.1 đã xuất hiện trên trang quản trị và giao diện quản lý của Sorae; ảnh chụp từ Sorae.vn cho thấy giao diện LIVE của 0.1.2 đang hoạt động. Bản 0.1.4 chưa được chạy thử trong môi trường Discourse thật.** Mã nguồn không sửa core. Chưa build/chạy được trên đúng phiên bản Discourse thực tế do môi trường tạo plugin không có Ruby, Rails, PostgreSQL và mã nguồn Discourse. Vì vậy cần cài trên diễn đàn thử nghiệm trước; không bảo đảm tương thích tuyệt đối trước khi thử build và kiểm thử.
 
 ## 1. Chuẩn bị
 
@@ -177,7 +177,7 @@ Migration 20261221000002_add_sorae_live_tournaments.rb thêm cột vào bảng c
 Tại thời điểm phát hành 0.1.2, chưa có môi trường Discourse thực để chạy migration, biên dịch Ember hoặc thử UploadCreator. RSpec kèm theo chưa chạy. Đây vẫn là mã nguồn Beta cần kiểm tra thực tế trên staging.
 
 
-## 12. Bản 0.1.3 – Quản lý ô đang câu, Top 3 và báo cá bằng ảnh
+## 12. Lịch sử bản 0.1.3 – Quản lý ô đang câu, Top 3 và báo cá bằng ảnh
 
 ### Nâng cấp
 - Giữ nguyên repository GitHub, tên plugin và đường dẫn /giai-dau. Không thay đổi app.yml nếu URL repository không đổi.
@@ -202,3 +202,30 @@ Tại thời điểm phát hành 0.1.2, chưa có môi trường Discourse thự
 - Chụp ảnh điện thoại, thử JPEG/PNG/WebP, kiểm tra xem ảnh công khai trên TV và xác minh một lượt upload thực tế ở bucket R2. Nếu cho phép người dùng không đăng nhập xem, thử tab ẩn danh.
 - Thử tài khoản không phải chủ giải gửi thao tác, phải bị từ chối; thử TV, chế độ tối/sáng, màn hình điện thoại và chuông báo.
 - Mã được đóng gói ở trạng thái beta; chưa chạy Rails/RSpec, biên dịch Ember, migration PostgreSQL hoặc thử trực tiếp với R2/TV và điện thoại thực tế. Cần kiểm thử staging trước khi cập nhật trang đang hoạt động.
+
+
+## 13. Bản 0.1.4 – Hồ câu, URL theo hồ, ca câu và album trao giải
+
+### Cài đặt nâng cấp
+- Dùng đúng repository sorae-giai-dau hiện tại, tải đè toàn bộ nội dung folder plugin; giữ nguyên ba migration đã chạy và bổ sung hai migration 00004/00005. Không cài plugin thứ hai.
+- Sao lưu cơ sở dữ liệu, cấu hình và uploads (bao gồm R2). Thử trên staging có dữ liệu tương tự trước khi chạy ./launcher rebuild app trên máy chủ chính.
+- Migration 00004 bổ sung giờ ca, mốc cảnh báo và ảnh; 00005 tạo bảng hồ câu, tự nhóm các giải cũ theo chủ tài khoản + tên hồ, tạo slug riêng (trùng tên khác chủ được thêm hậu tố), giữ nguyên ID giải và đường dẫn cũ /giai-dau?id=123. Không xóa bảng hay dữ liệu giải cũ; hai migration mới không hỗ trợ rollback tự động. Giải cũ không xác định được chủ sẽ giữ liên kết cũ.
+- Sau nâng cấp, kiểm tra cả /giai-dau, /giai-dau/ho-cau-chi-kien và /giai-dau/ho-cau-chi-kien/123 (123 là ví dụ ID). URL thật được tạo tự động. Tên đường dẫn ổn định khi đổi tên hiển thị, không có chức năng tự sửa slug.
+- Tên hồ và địa chỉ trên giải có hồ sơ liên kết lấy từ hồ sơ hiện tại; tên, địa chỉ lịch sử trước nâng cấp vẫn tồn tại trong bản ghi giải. Không chuyển giải giữa hai hồ bằng bản này.
+
+### Quản lý hồ câu
+- Tài khoản vẫn theo phân quyền cũ: quản trị viên hoặc thành viên nhóm được chỉ định trong sorae_giai_dau_nhom_chu_ho được tạo hồ. Chủ hồ cần tạo hồ trước khi tạo giải; chỉ chọn hồ mình quản lý (admin có quyền quản lý tất cả).
+- Tại /giai-dau, nhấn Đăng ký hồ câu, nhập tên, địa chỉ, mô tả tối đa 1.000 ký tự. Trang danh bạ hiển thị logo, tên, địa chỉ, mô tả, số giải. Nhấn tên để vào trang hồ; ưu tiên giải đang thi đấu, đang nhận đặt, rồi giải đã kết thúc. Có phân trang 30 giải/hồ.
+- Trong trang hồ, sửa tên, địa chỉ, giới thiệu hoặc tải logo, tạo giải. Logo hồ dùng chung cho toàn bộ giải của hồ. Tên/địa chỉ hồ được hiển thị theo hồ sơ, không thay từng giải. Logo riêng của giải có thể thêm sau khi công bố giải.
+- Chia sẻ giải dùng URL theo hồ: mở menu chia sẻ thiết bị nếu hỗ trợ, nếu không sẽ sao chép link hoặc hiển thị hộp sao chép. Link query cũ vẫn sử dụng được.
+
+### Giờ ca và cảnh báo
+- Nhấn ô trống, đặt tên tùy chọn, giờ vào và hết ca theo giờ Việt Nam (có ngày tháng); chọn nhanh 5/6/10/12 giờ hoặc tự điền. Ca tối đa 72 giờ. Các ô đã nhận từ 0.1.3 chưa có giờ ca, hãy dùng Sửa giờ ca.
+- Chủ hồ thấy số phút còn lại, cảnh báo trước 30 phút mặc định (chỉnh 1–180 phút trong Chỉnh sửa giải), nhắc gấp trước 10 phút hoặc trong ngưỡng đặt nếu ngắn hơn, trạng thái đã hết ca. Bấm hàng cảnh báo để mở ô. Chuông hết ca riêng chuông báo cá, cần bấm bật; chỉ hoạt động khi trang quản lý mở, trình duyệt không tạm dừng và có kết nối. Không gửi SMS/Zalo/notification nền.
+- Nối ca: cùng ô, giữ giờ bắt đầu, chỉ cập nhật giờ kết thúc sau giờ cũ và thời điểm hiện tại; có nút +5/6/10/12 giờ tính từ giờ kết thúc cũ. Không tự trả ô khi hết giờ. Sửa giờ ca để đính chính; nhận ca mới có thể đổi sang ô trống khi ca cũ đã hết giờ, giờ bắt đầu mới không sớm hơn kết thúc cũ. Từ chối thao tác đổi ô tự do. Không có định danh riêng bắt buộc nên nhà hồ chịu trách nhiệm không dùng trả/nhận ô để lách luật.
+- Thành tích vẫn tính theo ô lúc cân và thời gian tính giải, không chuyển theo người ngồi hoặc thay đổi khi nối ca. Nhà hồ phải xác nhận cá được cân ngay, không nhốt rọng; plugin không tự xác minh hành vi thực tế. Nhật ký giờ ca chỉ dành cho chủ hồ/admin, người xem không thấy thời gian cá nhân.
+
+### Logo, ảnh và đính chính
+- Chọn Quản lý logo và ảnh trao giải trong chi tiết giải. Mỗi giải có một logo riêng, một logo hồ dùng chung và tối đa 12 ảnh trao giải có chú thích. Ảnh công khai; chỉ đăng ảnh khi được đồng ý. Chọn từ máy/chụp điện thoại; logo PNG giữ trong suốt, tối đa 1.024 px và 900 KiB, ảnh trao giải JPEG tối đa 1.600 px và 900 KiB. Lưu qua UploadCreator vào kho Discourse đã cấu hình (R2 của Sorae), không cần thêm khóa.
+- Chỉnh sửa thông tin hiển thị sau khi giải kết thúc: tên giải, hình thức, lệ phí/giá ca, văn bản điều lệ, mô tả giải thưởng; ảnh và logo vẫn sửa được. Thể thức xếp hạng, thời gian tính giải, tổng số ô, lượt cân và điểm đã chốt không được sửa hồi tố. Chỉnh điều lệ dạng chữ không tính lại điểm; không dùng để thay đổi điều kiện thực tế của giải đã công bố.
+- Bản beta: kiểm tra JavaScript đã bỏ decorator/template, cân đối block template, YAML, ánh xạ route/controller, ba migration trước giữ nguyên. RSpec đã thêm hồ sơ, quyền quản lý, nối ca, cấm đổi ô giữa ca, sửa thông tin sau kết thúc; chưa chạy được RSpec/Rails, build Ember, migration PostgreSQL, upload R2 thực tế hoặc thử nghiệm trên điện thoại/TV. Trước cập nhật production, xem kỹ các tình huống đó tại staging.
