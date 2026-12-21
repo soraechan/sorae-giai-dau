@@ -6,6 +6,8 @@ SoraeTournaments::Engine.routes.draw do
   post "/create" => "tournaments#create", defaults: { format: :json }
   get "/:id" => "tournaments#show", defaults: { format: :json }, constraints: { id: /\d+/ }
   put "/:id" => "tournaments#update", defaults: { format: :json }
+  delete "/:id" => "tournaments#destroy", defaults: { format: :json }, constraints: { id: /\d+/ }
+  post "/:id/restore" => "tournaments#restore", defaults: { format: :json }, constraints: { id: /\d+/ }
   put "/:id/info" => "tournaments#update_info", defaults: { format: :json }
   post "/:id/media" => "tournaments#add_media", defaults: { format: :json }
   delete "/:id/media/:media_id" => "tournaments#remove_media", defaults: { format: :json }
@@ -18,6 +20,7 @@ SoraeTournaments::Engine.routes.draw do
   post "/:id/seat-status" => "tournaments#seat_status", defaults: { format: :json }
   post "/:id/live-count" => "tournaments#live_count", defaults: { format: :json }
   post "/:id/weighings" => "tournaments#weigh", defaults: { format: :json }
+  put "/:id/weighings/:weighing_id" => "tournaments#correct_weighing", defaults: { format: :json }
   post "/:id/weighings/:weighing_id/void" => "tournaments#void_weighing", defaults: { format: :json }
   post "/:id/draw" => "tournaments#draw", defaults: { format: :json }
   get "/:pond_slug/:id" => "tournaments#pond_tournament", constraints: { pond_slug: /ho-cau-[a-z0-9-]+/, id: /\d+/ }

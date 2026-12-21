@@ -181,6 +181,93 @@ RSpec.describe SoraeTournaments::TournamentsController, type: :request do
     expect(response.parsed_body).to have_key("items")
   end
 
+  it "allows only owners and admins to trash and restore events, hides every detail link and retains related records" do
+    id = create_tournament
+    path = response.parsed_body["public_path"]
+    r = register_as(angler, id)
+    pond = SoraeTournaments::Pond.create!(owner_id: owner.id, name: "Hồ Chí Kiên", slug: "ho-cau-chi-kien", address: "Hà Nội")
+    event = SoraeTournaments::Tournament.find(id)
+    event.update!(pond_id: pond.id)
+    sign_in(other_owner)
+    get "/giai-dau/#{id}.json"
+    expect(response.parsed_body["can_delete"]).to eq(false)
+    delete "/giai-dau/#{id}.json", params: { confirm: "true" }
+    expect(response.status).to eq(403)
+    sign_in(angler)
+    get "/giai-dau/list.json", params: { trash: "true" }
+    expect(response.status).to eq(403)
+    sign_in(admin)
+    get "/giai-dau/#{id}.json"
+    expect(response.parsed_body["can_delete"]).to eq(true)
+    delete "/giai-dau/#{id}.json"
+    expect(response.status).to eq(422)
+    delete "/giai-dau/#{id}.json", params: { confirm: "true" }
+    expect(response.status).to eq(200)
+    expect(event.reload.deleted_at).to be_present
+    expect(event.deleted_by_id).to eq(admin.id)
+    expect(r.reload.tournament_id).to eq(id)
+    get "/giai-dau/list.json"
+    expect(response.parsed_body["items"].map { |row| row["id"] }).not_to include(id)
+    get "#{path}.json"
+    expect(response.status).to eq(404)
+    get "/giai-dau/#{id}.json"
+    expect(response.status).to eq(404)
+    get "/giai-dau/ho-cau-chi-kien/#{id}.json"
+    expect(response.status).to eq(404)
+    put "/giai-dau/#{id}/info.json", params: { tournament: { title: "Đổi tên" } }
+    expect(response.status).to eq(404)
+    get "/giai-dau/list.json", params: { trash: "true" }
+    expect(response.status).to eq(200)
+    expect(response.parsed_body["items"].map { |row| row["id"] }).to include(id)
+    expect(response.parsed_body["trash"]).to eq(true)
+    sign_in(other_owner)
+    get "/giai-dau/list.json", params: { trash: "true" }
+    expect(response.status).to eq(200)
+    expect(response.parsed_body["items"].map { |row| row["id"] }).not_to include(id)
+    post "/giai-dau/#{id}/restore.json"
+    expect(response.status).to eq(403)
+    sign_in(owner)
+    get "/giai-dau/list.json", params: { trash: "true" }
+    expect(response.parsed_body["items"].map { |row| row["id"] }).to include(id)
+    post "/giai-dau/#{id}/restore.json"
+    expect(response.status).to eq(200)
+    expect(event.reload.deleted_at).to be_nil
+    get "#{path}.json"
+    expect(response.status).to eq(200)
+    expect(response.parsed_body["public_path"]).to eq(path)
+    expect(r.reload.tournament_id).to eq(id)
+    sign_in(owner)
+    get "/giai-dau/#{id}.json"
+    expect(response.parsed_body["can_edit"]).to eq(true)
+    expect(response.parsed_body["can_delete"]).to eq(true)
+    delete "/giai-dau/#{id}.json", params: { confirm: "true" }
+    expect(response.status).to eq(200)
+    expect(event.reload.deleted_by_id).to eq(owner.id)
+    sign_in(admin)
+    post "/giai-dau/#{id}/restore.json"
+    expect(response.status).to eq(200)
+  end
+
+  it "lets a registered-event owner edit running information without changing the registration or score" do
+    id = create_tournament
+    r = register_as(angler, id)
+    sign_in(owner)
+    decide(id, r, "approved")
+    transition(id, "closed")
+    post "/giai-dau/#{id}/draw.json"
+    transition(id, "running")
+    post "/giai-dau/#{id}/registrations/#{r.id}/result.json", params: { weight_grams: "3200", fish_count: "3" }
+    expect(response.status).to eq(200)
+    put "/giai-dau/#{id}/info.json", params: { tournament: { title: "Giải đã cập nhật", capacity: "4", ends_at: attrs[:ends_at] } }
+    expect(response.status).to eq(200)
+    expect(r.reload.weight_grams).to eq(3200)
+    get "/giai-dau/#{id}.json"
+    expect(response.parsed_body.values_at("title", "capacity", "can_edit_full", "can_edit_schedule", "status")).to eq(["Giải đã cập nhật", 4, false, true, "running"])
+    sign_in(other_owner)
+    put "/giai-dau/#{id}/info.json", params: { tournament: { title: "Không có quyền" } }
+    expect(response.status).to eq(403)
+  end
+
   it "allows a member to withdraw and reapply while open" do
     id = create_tournament
     r = register_as(angler, id)
@@ -240,6 +327,110 @@ RSpec.describe SoraeTournaments::TournamentsController, type: :request do
     expect(response.status).to eq(422)
     post "/giai-dau/#{id}/live-count.json", params: { manual_count: "12" }
     expect(response.status).to eq(403)
+  end
+
+  it "updates a running LIVE schedule and capacity without excluding weighed fish or recorded seats" do
+    id = create_live
+    start_live(id)
+    post "/giai-dau/#{id}/seat-status.json", params: { seat: "20", seat_action: "check_in" }
+    expect(response.status).to eq(200)
+    weigh_live(id, "30", "3.5")
+    expect(response.status).to eq(200)
+    get "/giai-dau/#{id}.json"
+    path = response.parsed_body["public_path"]
+    expect(response.parsed_body.values_at("can_edit", "can_edit_full", "can_edit_schedule")).to eq([true, false, true])
+    new_end = 3.hours.from_now.in_time_zone("Asia/Ho_Chi_Minh").strftime("%Y-%m-%dT%H:%M")
+    put "/giai-dau/#{id}/info.json", params: { tournament: { title: "LIVE cập nhật", ends_at: new_end, capacity: "60" } }
+    expect(response.status).to eq(200)
+    get "#{path}.json"
+    expect(response.parsed_body.values_at("title", "ends_at", "capacity", "weigh_count")).to eq(["LIVE cập nhật", new_end, 60, 1])
+    expect(response.parsed_body["biggest"]["weight_grams"]).to eq(3500)
+    put "/giai-dau/#{id}/info.json", params: { tournament: { capacity: "29" } }
+    expect(response.status).to eq(422)
+    too_late = 30.minutes.from_now.in_time_zone("Asia/Ho_Chi_Minh").strftime("%Y-%m-%dT%H:%M")
+    put "/giai-dau/#{id}/info.json", params: { tournament: { starts_at: too_late } }
+    expect(response.status).to eq(200)
+    get "#{path}.json"
+    expect(response.parsed_body.values_at("eligible_count", "weigh_count")).to eq([0, 1])
+    put "/giai-dau/#{id}/info.json", params: { tournament: { starts_at: live_attrs[:starts_at] } }
+    expect(response.status).to eq(200)
+    too_early = 30.minutes.ago.in_time_zone("Asia/Ho_Chi_Minh").strftime("%Y-%m-%dT%H:%M")
+    put "/giai-dau/#{id}/info.json", params: { tournament: { ends_at: too_early } }
+    expect(response.status).to eq(200)
+    get "#{path}.json"
+    expect(response.parsed_body.values_at("eligible_count", "weigh_count")).to eq([0, 1])
+    put "/giai-dau/#{id}/info.json", params: { tournament: { ends_at: new_end } }
+    expect(response.status).to eq(200)
+    delete "/giai-dau/#{id}.json", params: { confirm: "true" }
+    expect(response.status).to eq(200)
+    expect(SoraeTournaments::Weighing.where(tournament_id: id).count).to eq(1)
+    get "#{path}.json"
+    expect(response.status).to eq(404)
+    post "/giai-dau/#{id}/restore.json"
+    expect(response.status).to eq(200)
+    get "#{path}.json"
+    expect(response.parsed_body.values_at("status", "weigh_count", "capacity")).to eq(["running", 1, 60])
+  end
+
+  it "supports correction, schedule edits and reopening a finished event with change history" do
+    id = create_live
+    start_live(id)
+    weigh_live(id, "2", "3.5")
+    expect(response.status).to eq(200)
+    r = SoraeTournaments::Weighing.find_by!(tournament_id: id)
+    post "/giai-dau/#{id}/transition.json", params: { target: "finished" }
+    expect(response.status).to eq(200)
+    new_end = 2.hours.from_now.in_time_zone("Asia/Ho_Chi_Minh").strftime("%Y-%m-%dT%H:%M")
+    put "/giai-dau/#{id}/info.json", params: { tournament: { ends_at: new_end, capacity: "51" } }
+    expect(response.status).to eq(200)
+    payload = { seat: "3", weight_kg: "4.25", species: "Cá chép",
+      weighed_at: r.weighed_at.in_time_zone("Asia/Ho_Chi_Minh").strftime("%Y-%m-%dT%H:%M"), reason: "Cân đã nhập nhầm" }
+    put "/giai-dau/#{id}/weighings/#{r.id}.json", params: payload
+    expect(response.status).to eq(200)
+    expect(r.reload.weight_grams).to eq(4250)
+    get "/giai-dau/#{id}.json"
+    expect(response.parsed_body["biggest"]["seat"]).to eq(3)
+    expect(response.parsed_body["change_logs"].any? { |log| log["reason"] == "Cân đã nhập nhầm" }).to eq(true)
+    sign_in(spectator)
+    put "/giai-dau/#{id}/weighings/#{r.id}.json", params: payload
+    expect(response.status).to eq(403)
+    get "/giai-dau/#{id}.json"
+    expect(response.parsed_body["change_logs"]).to eq([])
+    sign_in(admin)
+    post "/giai-dau/#{id}/transition.json", params: { target: "reopened", reason: "Thi đấu thêm ca" }
+    expect(response.status).to eq(200)
+    weigh_live(id, "4", "5")
+    expect(response.status).to eq(200)
+  end
+
+  it "stores safe formatted rules, preserves plain legacy rules, and rejects foreign or invalid images" do
+    blocks = [{ type: "text", text: "Điều lệ mới", size: "headline", color: "red", bold: true, align: "center" }]
+    id = create_live(rules: "Điều lệ mới", rules_editor_json: blocks.to_json)
+    get "/giai-dau/#{id}.json"
+    expect(response.parsed_body["rules_blocks"].first.values_at("text", "size", "color", "bold")).to eq(["Điều lệ mới", "headline", "red", true])
+    malformed = blocks + [{ type: "image", media_id: -1 }]
+    put "/giai-dau/#{id}/info.json", params: { tournament: { rules: "Điều lệ mới", rules_editor_json: malformed.to_json } }
+    expect(response.status).to eq(422)
+    get "/giai-dau/#{id}.json"
+    expect(response.parsed_body["rules_blocks"].length).to eq(1)
+    put "/giai-dau/#{id}/info.json", params: { tournament: { rules: "Văn bản cũ" } }
+    expect(response.status).to eq(200)
+    get "/giai-dau/#{id}.json"
+    expect(response.parsed_body["rules"]).to eq("Văn bản cũ")
+    expect(response.parsed_body["rules_blocks"]).to be_nil
+  end
+
+  it "validates prize-photo keys and restricts uploading to the event manager" do
+    id = create_live
+    post "/giai-dau/#{id}/media.json", params: { kind: "prize_photo", award_key: "nonexistent" }
+    expect(response.status).to eq(422)
+    post "/giai-dau/#{id}/media.json", params: { kind: "prize_photo", award_key: "biggest" }
+    expect(response.status).to eq(422)
+    sign_in(spectator)
+    post "/giai-dau/#{id}/media.json", params: { kind: "prize_photo", award_key: "biggest" }
+    expect(response.status).to eq(403)
+    get "/giai-dau/#{id}.json"
+    expect(response.parsed_body["awards"].all? { |award| award["prize_photo"].nil? }).to eq(true)
   end
 
   it "ranks the heaviest and smallest eligible fish and supports multiple weighings per seat" do
@@ -385,7 +576,9 @@ RSpec.describe SoraeTournaments::TournamentsController, type: :request do
     expect(response.status).to eq(200)
     post "/giai-dau/#{id}/transition.json", params: { target: "finished" }
     expect(response.status).to eq(200)
-    put "/giai-dau/#{id}/info.json", params: { tournament: { title: "Tên giải đã sửa", capacity: "1", seat_warning_minutes: "20" } }
+    put "/giai-dau/#{id}/info.json", params: { tournament: { capacity: "1" } }
+    expect(response.status).to eq(422)
+    put "/giai-dau/#{id}/info.json", params: { tournament: { title: "Tên giải đã sửa", seat_warning_minutes: "20" } }
     expect(response.status).to eq(200)
     get "/giai-dau/#{id}.json"
     expect(response.parsed_body.values_at("title", "capacity", "seat_warning_minutes", "status")).to eq(["Tên giải đã sửa", 50, 20, "finished"])

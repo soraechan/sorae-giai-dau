@@ -8,6 +8,8 @@ import TournamentForm from "./sorae-giai-dau-form";
 import LiveBoard from "./sorae-live-board";
 import TournamentMedia from "./sorae-tournament-media";
 import ShareTournament from "./sorae-share-tournament";
+import RulesContent from "./sorae-rules-content";
+import ChangeLog from "./sorae-change-log";
 
 const VND = new Intl.NumberFormat("vi-VN", { style: "currency", currency: "VND" });
 
@@ -16,9 +18,11 @@ export default class TournamentBoard extends Component {
   @tracked editing = false;
   @tracked busy = false;
   @tracked error = "";
+  @tracked editSnapshot = null;
 
   get item() {
-    const t = this.args.model.item;
+    const original = this.args.model.item;
+    const t = original && this.editSnapshot?.id === original.id ? this.editSnapshot : original;
     if (!t) {
       return null;
     }
@@ -38,7 +42,8 @@ export default class TournamentBoard extends Component {
       registrations: (t.registrations || []).map((r) => ({
         ...r,
         can_decide: t.status === "open" && r.status === "pending",
-        can_score: t.status === "running" && r.status === "approved",
+        can_score: ["running","finished"].includes(t.status) && r.status === "approved",
+        needs_reason: t.status === "finished" || r.weight_grams != null,
         has_final_score: t.status === "finished" && r.status === "approved",
       })),
     };
@@ -55,11 +60,11 @@ export default class TournamentBoard extends Component {
 
   get previousPage() {
     const page = this.args.model.page;
-    return page > 1 ? `/giai-dau?page=${page - 1}` : null;
+    return page > 1 ? `/giai-dau?page=${page - 1}${this.args.model.trash ? "&trash=true" : ""}` : null;
   }
 
   get nextPage() {
-    return this.args.model.has_more ? `/giai-dau?page=${this.args.model.page + 1}` : null;
+    return this.args.model.has_more ? `/giai-dau?page=${this.args.model.page + 1}${this.args.model.trash ? "&trash=true" : ""}` : null;
   }
 
   @action openCreate() {
@@ -69,8 +74,34 @@ export default class TournamentBoard extends Component {
 
   @action reloadMedia() { window.location.reload(); }
   @action openEdit() {
-    this.editing = true;
-    this.error = "";
+    if (this.busy || !this.item?.id) { return; }
+    // The LIVE child polls independently. Always fetch the current status and
+    // allowed edits before opening the parent form, even after a just-started LIVE.
+    const id = this.item.id;
+    return this.execute(`/giai-dau/${id}.json`, {}, "GET", (data) => {
+      if (!data.can_edit) {
+        this.error = "Bạn không còn quyền chỉnh sửa giải này.";
+        return;
+      }
+      this.editSnapshot = data;
+      this.editing = true;
+    });
+  }
+
+  @action deleteTournament(id, title) {
+    if (this.busy || !window.confirm(`Xóa giải “${title}” khỏi Sorae.vn? Giải và kết quả sẽ không còn hiển thị công khai. Bạn hoặc quản trị viên có thể khôi phục từ thùng rác.`)) { return; }
+    return this.execute(`/giai-dau/${id}.json`, { confirm: "true" }, "DELETE", () => {
+      if (this.item) {
+        window.location.assign("/giai-dau");
+      } else {
+        window.location.reload();
+      }
+    });
+  }
+
+  @action restoreTournament(id, title) {
+    if (this.busy || !window.confirm(`Khôi phục giải “${title}” và hiển thị lại công khai?`)) { return; }
+    return this.execute(`/giai-dau/${id}/restore.json`, {});
   }
 
   @action cancelForm() {
@@ -131,11 +162,14 @@ export default class TournamentBoard extends Component {
     const messages = {
       closed: "Chốt danh sách? Các đăng ký còn chờ duyệt sẽ bị từ chối. Không thể mở lại trong bản này.",
       running: "Bắt đầu thi đấu?",
-      finished: "Công bố bảng xếp hạng? Kết quả sẽ không còn chỉnh sửa được.",
+      finished: "Công bố bảng xếp hạng? Có thể đính chính sau khi kết thúc.",
+      reopened: "Mở lại giải đã kết thúc và chuyển về trạng thái đang thi đấu?",
       cancelled: "Hủy giải đấu? Thao tác này không thể hoàn tác.",
     };
     if (window.confirm(messages[target])) {
-      this.execute(`/giai-dau/${this.item.id}/transition.json`, { target });
+      const reason = target === "reopened" ? window.prompt("Lý do mở lại giải (3–200 ký tự):") : null;
+      if (target === "reopened" && (reason === null || reason.trim().length < 3)) { return; }
+      this.execute(`/giai-dau/${this.item.id}/transition.json`, { target, reason });
     }
   }
 
@@ -155,13 +189,26 @@ export default class TournamentBoard extends Component {
     <section class="sorae-giai-dau">
       <div class="sorae-top">
         <a href="/giai-dau" class="sorae-kicker">Giải đấu câu cá</a>
-        {{#unless this.item}}
-          {{#if @model.can_create}}
+        <div class="sorae-actions">
+          {{#if this.item}}
+            {{#unless @model.tv}}
+              {{#unless this.editing}}
+                {{#if this.item.can_delete}}
+                  <button type="button" class="btn btn-danger" disabled={{this.busy}} {{on "click" (fn this.deleteTournament this.item.id this.item.title)}}>Xóa giải đấu</button>
+                {{/if}}
+              {{/unless}}
+            {{/unless}}
+          {{else}}
             {{#unless this.creating}}
-              <button type="button" class="btn btn-primary" {{on "click" this.openCreate}}>+ Tạo giải đấu</button>
+              {{#if @model.can_manage_trash}}
+                {{#if @model.trash}}<a class="btn" href="/giai-dau">Danh sách giải</a>{{else}}<a class="btn" href="/giai-dau?trash=true">Thùng rác</a>{{/if}}
+              {{/if}}
+              {{#if @model.can_create}}
+                <button type="button" class="btn btn-primary" {{on "click" this.openCreate}}>+ Tạo giải đấu</button>
+              {{/if}}
             {{/unless}}
           {{/if}}
-        {{/unless}}
+        </div>
       </div>
 
       {{#if this.error}}
@@ -211,7 +258,7 @@ export default class TournamentBoard extends Component {
           </div>
         </div>
         <div class="sorae-detail-grid">
-          <article class="sorae-panel"><h2>Điều lệ thi đấu</h2><p class="sorae-pre">{{this.item.rules}}</p></article>
+          <article class="sorae-panel"><h2>Điều lệ thi đấu</h2><RulesContent @plain={{this.item.rules}} @blocks={{this.item.rules_blocks}} /></article>
           <article class="sorae-panel"><h2>Giải thưởng</h2><p class="sorae-pre">{{if this.item.prizes this.item.prizes "Chủ giải chưa công bố."}}</p></article>
         </div>
 
@@ -224,6 +271,7 @@ export default class TournamentBoard extends Component {
               {{#if this.item.can_draw}}<button class="btn btn-primary" type="button" disabled={{this.busy}} {{on "click" this.draw}}>Bốc thăm vị trí</button>{{/if}}
               {{#if this.item.can_start}}<button class="btn btn-primary" type="button" disabled={{this.busy}} {{on "click" (fn this.transition "running")}}>Bắt đầu thi đấu</button>{{/if}}
               {{#if this.item.is_running}}<button class="btn btn-primary" type="button" disabled={{this.busy}} {{on "click" (fn this.transition "finished")}}>Công bố kết quả</button>{{/if}}
+              {{#if this.item.is_finished}}<button class="btn" type="button" disabled={{this.busy}} {{on "click" (fn this.transition "reopened")}}>Mở lại giải</button>{{/if}}
               {{#if this.item.can_cancel}}<button class="btn btn-danger" type="button" disabled={{this.busy}} {{on "click" (fn this.transition "cancelled")}}>Hủy giải</button>{{/if}}
             </div>
             {{#if this.item.is_open}}
@@ -249,6 +297,7 @@ export default class TournamentBoard extends Component {
                           <form class="sorae-score-form" {{on "submit" (fn this.score r.id)}}>
                             <label>Gram<input name="weight_grams" type="number" required min="0" max="1000000" step="1" value={{r.weight_grams}} /></label>
                             <label>Số cá<input name="fish_count" type="number" required min="0" max="100000" step="1" value={{r.fish_count}} /></label>
+                            {{#if r.needs_reason}}<label>Lý do chỉnh sửa<input name="reason" required minlength="3" maxlength="200" /></label>{{/if}}
                             <button class="btn btn-primary" type="submit" disabled={{this.busy}}>Lưu</button>
                           </form>
                         {{else}}
@@ -265,6 +314,7 @@ export default class TournamentBoard extends Component {
           </article>
         {{/if}}
 
+        {{#if this.item.can_manage}}<ChangeLog @entries={{this.item.change_logs}} />{{/if}}
         <TournamentMedia @data={{this.item}} @manage={{this.item.can_manage}} @onRefresh={{this.reloadMedia}} />
         {{#if this.item.drawn}}
           <article class="sorae-panel">
@@ -293,20 +343,36 @@ export default class TournamentBoard extends Component {
           </article>
         {{/if}}
       {{else}}
-        <div class="sorae-list-header"><h1>Giải đấu câu cá</h1><p>Tìm giải đấu, đăng ký tham gia và theo dõi kết quả.</p></div>
+        <div class="sorae-list-header">
+          {{#if @model.trash}}
+            <h1>Giải đấu đã xóa</h1><p>Chủ hồ xem giải đã xóa của mình; quản trị viên xem được tất cả. Khôi phục để hiển thị lại giải và toàn bộ dữ liệu.</p>
+          {{else}}
+            <h1>Giải đấu câu cá</h1><p>Tìm giải đấu, đăng ký tham gia và theo dõi kết quả.</p>
+          {{/if}}
+        </div>
         <div class="sorae-list">
           {{#each this.items as |t|}}
             <article class="sorae-card">
               <div class="sorae-card-top"><span class="sorae-status" data-status={{t.status}}>{{t.status_label}}</span><span class="sorae-muted">{{t.fishing_type}}</span></div>
-              <h2><a href={{t.link}}>{{t.title}}</a></h2>
+              <h2>{{#if @model.trash}}{{t.title}}{{else}}<a href={{t.link}}>{{t.title}}</a>{{/if}}</h2>
               <p class="sorae-location">{{t.pond_name}} · {{t.address}}</p>
               <p>{{t.starts_label}}</p>
               <div class="sorae-card-bottom"><strong class="sorae-fee-text">{{t.fee_label}}</strong><span>{{t.approved_count}} / {{t.capacity}} đã đặt</span></div>
               <progress value={{t.approved_count}} max={{t.capacity}} aria-label="Số cần thủ đã xác nhận"></progress>
-              <a class="sorae-card-link" href={{t.link}}>Xem giải đấu →</a>
+              {{#if @model.trash}}
+                <p class="sorae-muted">Đã xóa: {{t.deleted_label}}</p>
+                <button type="button" class="btn" disabled={{this.busy}} {{on "click" (fn this.restoreTournament t.id t.title)}}>Khôi phục</button>
+              {{else}}
+                <div class="sorae-actions sorae-card-bottom">
+                  <a class="sorae-card-link" href={{t.link}}>Xem giải đấu →</a>
+                  {{#if t.can_delete}}<button type="button" class="btn btn-danger" disabled={{this.busy}} {{on "click" (fn this.deleteTournament t.id t.title)}}>Xóa giải</button>{{/if}}
+                </div>
+              {{/if}}
             </article>
           {{else}}
-            <div class="sorae-empty"><h2>Chưa có giải đấu</h2><p>Giải đấu sẽ xuất hiện tại đây sau khi chủ hồ công bố.</p></div>
+            <div class="sorae-empty">
+              {{#if @model.trash}}<h2>Thùng rác trống</h2>{{else}}<h2>Chưa có giải đấu</h2><p>Giải đấu sẽ xuất hiện tại đây sau khi chủ hồ công bố.</p>{{/if}}
+            </div>
           {{/each}}
         </div>
         <nav class="sorae-pagination" aria-label="Phân trang">

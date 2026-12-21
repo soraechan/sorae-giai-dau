@@ -393,3 +393,65 @@
   .sl-manual-badge { background:#dcc9ff; color:#4b2a68; }
   .sl-seat-legend .sl-dot-most { background:#a8d7ff; }
 }
+
+// 0.1.8: safe structured editor, per-prize images, and change history.
+.sorae-giai-dau, .sorae-live {
+  .sorae-rules-content { display: grid; gap: .85rem; min-width: 0; }
+  .sorae-rule-text { white-space: pre-wrap; overflow-wrap: anywhere; line-height: 1.6; margin: 0; min-width: 0; }
+  .sorae-rule-text.rule-size-small { font-size: .85rem; }
+  .sorae-rule-text.rule-size-normal { font-size: 1rem; }
+  .sorae-rule-text.rule-size-large { font-size: 1.3rem; }
+  .sorae-rule-text.rule-size-headline { font-size: 1.6rem; line-height: 1.35; }
+  .sorae-rule-text.rule-bold { font-weight: 700; }
+  .sorae-rule-text.rule-italic { font-style: italic; }
+  .sorae-rule-text.rule-underline { text-decoration: underline; }
+  .sorae-rule-text.rule-align-left { text-align: left; }
+  .sorae-rule-text.rule-align-center { text-align: center; }
+  .sorae-rule-text.rule-align-right { text-align: right; }
+  .sorae-rule-text.rule-color-teal { color: #168d80; }
+  .sorae-rule-text.rule-color-red { color: var(--danger, #d94d51); }
+  .sorae-rule-text.rule-color-blue { color: var(--tertiary, #2580ba); }
+  .sorae-rule-text.rule-color-amber { color: #b26c11; }
+  .sorae-rule-text.rule-color-green { color: var(--success, #318c54); }
+  .sorae-rule-image { margin: 0; text-align: center; min-width: 0; }
+  .sorae-rule-image img { display: block; max-width: 100%; max-height: 520px; width: auto; height: auto; margin: 0 auto; object-fit: contain; border-radius: 8px; }
+  .sorae-rule-image figcaption { font-size: .85rem; margin: .3rem 0; overflow-wrap: anywhere; }
+  .sorae-rules-editor { min-width: 0; margin: 1rem 0; padding: 1rem; border: 1px solid var(--primary-low); border-radius: 10px; }
+  .sorae-rule-edit-block { padding: .8rem; border: 1px solid var(--primary-low); border-radius: 8px; margin-bottom: .75rem; min-width: 0; }
+  .sorae-rule-toolbar { display: flex; gap: .4rem; align-items: center; flex-wrap: wrap; margin-bottom: .65rem; }
+  .sorae-rule-toolbar strong { margin-right: auto; }
+  .sorae-rule-format { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 140px), 1fr)); align-items: start; gap: .6rem; }
+  .sorae-rule-format > label, .sorae-rule-edit-block > label { display: flex; flex-direction: column; align-items: stretch; gap: .3rem; min-width: 0; width: 100%; }
+  .sorae-rule-format select, .sorae-rule-edit-block textarea { box-sizing: border-box; width: 100%; min-width: 0; max-width: 100%; }
+  .sorae-rule-toggles { display: flex; align-items: center; flex-wrap: wrap; gap: .6rem; grid-column: 1 / -1; }
+  .sorae-rule-toggles label { display: inline-flex; align-items: center; gap: .25rem; white-space: nowrap; }
+  .sorae-rule-toggles input[type="checkbox"] { width: auto; margin: 0; }
+  .sorae-rule-preview-image { display: block; max-width: 100%; max-height: 240px; object-fit: contain; margin: .4rem auto; }
+  .sorae-rule-upload { max-width: 100%; }
+  .sorae-rule-upload input { width: 100%; max-width: 280px; }
+  .sorae-rules-editor details { margin-top: 1rem; border-top: 1px solid var(--primary-low); padding-top: .8rem; }
+  .sorae-rules-editor details summary, .sorae-change-log summary { cursor: pointer; font-weight: 700; }
+  .sorae-change-log { margin: .75rem 0; min-width: 0; overflow-wrap: anywhere; }
+  .sorae-change-log article { border-top: 1px solid var(--primary-low); padding: .7rem 0; }
+  .sorae-change-log small { display: block; opacity: .8; margin: .25rem 0; }
+  .sorae-change-log ul { padding-left: 1.2rem; margin: .4rem 0; font-size: .9rem; }
+  .sorae-change-log li { margin: .25rem 0; white-space: pre-wrap; }
+  .sorae-prize-photo { display: block; width: 100%; margin: .5rem 0; }
+  .sorae-prize-photo img { width: 100%; height: clamp(130px, 18vw, 230px); object-fit: contain; background: rgba(0,0,0,.12); border-radius: 8px; display: block; }
+  .sorae-prize-photo-controls { display: flex; align-items: center; flex-wrap: wrap; gap: .5rem; min-width: 0; }
+  .sorae-prize-photo-controls label { display: flex; flex-direction: column; gap: .3rem; font-size: .8rem; font-weight: 600; width: 100%; min-width: 0; }
+  .sorae-prize-photo-controls input { width: 100%; min-width: 0; max-width: 100%; font-size: .8rem; }
+  .sorae-correction-form { display: grid; gap: .75rem; margin: .8rem 0; padding: .9rem; border: 1px solid var(--sl-border); border-radius: 8px; }
+  .sorae-correction-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%,210px),1fr)); gap: .6rem; }
+  .sorae-correction-form label { display: flex; flex-direction: column; align-items: stretch; gap: .3rem; min-width: 0; width: 100%; }
+  .sorae-correction-form input { width: 100%; min-width: 0; max-width: 100%; box-sizing: border-box; color: var(--sl-text); background: #102330; border: 1px solid var(--sl-border); border-radius: 6px; padding: .6rem; color-scheme: dark; }
+}
+.sorae-live {
+  .sorae-rule-text.rule-color-teal { color: #52e0c5; }
+  .sorae-rule-text.rule-color-red { color: #ffa2a4; }
+  .sorae-rule-text.rule-color-blue { color: #8cc7ff; }
+  .sorae-rule-text.rule-color-amber { color: #ffd188; }
+  .sorae-rule-text.rule-color-green { color: #a3e6a6; }
+  .sorae-change-log article { border-color: var(--sl-border); }
+}
+.sorae-live-tv .sorae-prize-photo img { height: clamp(100px, 16vh, 200px); }

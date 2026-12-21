@@ -4,7 +4,7 @@ const MAX_PHOTO_EDGE = 1600;
 
 // Decode on the device and re-encode JPEG, discarding EXIF metadata.
 // This is uploaded through Discourse's existing storage (R2 when configured).
-export async function compressPhoto(file, { transparent = false } = {}) {
+export async function compressPhoto(file, { transparent = false, maxBytes = MAX_COMPRESSED_PHOTO } = {}) {
   if (!file || !file.size) { throw new Error("Chưa chọn ảnh."); }
   if (file.size > MAX_SOURCE_PHOTO) { throw new Error("Ảnh gốc tối đa 20 MB."); }
   if (file.type && !file.type.startsWith("image/")) { throw new Error("Chỉ chấp nhận tệp ảnh."); }
@@ -42,13 +42,13 @@ export async function compressPhoto(file, { transparent = false } = {}) {
       if (transparent) {
         data = canvas.toDataURL("image/png");
         const bytes = Math.ceil(data.split(",")[1].length * 3 / 4);
-        if (data.startsWith("data:image/png;base64,") && bytes <= MAX_COMPRESSED_PHOTO) {
+        if (data.startsWith("data:image/png;base64,") && bytes <= maxBytes) {
           return { data, bytes, width: canvas.width, height: canvas.height };
         }
       } else for (const quality of [0.87, 0.78, 0.68, 0.58]) {
         data = canvas.toDataURL("image/jpeg", quality);
         const bytes = Math.ceil(data.split(",")[1].length * 3 / 4);
-        if (data.startsWith("data:image/jpeg;base64,") && bytes <= MAX_COMPRESSED_PHOTO) {
+        if (data.startsWith("data:image/jpeg;base64,") && bytes <= maxBytes) {
           return { data, bytes, width: canvas.width, height: canvas.height };
         }
       }

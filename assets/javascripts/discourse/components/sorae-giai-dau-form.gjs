@@ -3,9 +3,13 @@ import { tracked } from "@glimmer/tracking";
 import { action } from "@ember/object";
 import { on } from "@ember/modifier";
 import AwardEditor from "./sorae-award-editor";
+import RulesEditor from "./sorae-rules-editor";
 
 export default class TournamentForm extends Component {
   @tracked mode = "live";
+  @tracked ruleBusy = false;
+  get savingDisabled() { return this.ruleBusy || this.args.busy; }
+  @action setRuleBusy(value) { this.ruleBusy = value; }
 
   constructor(...args) {
     super(...args);
@@ -17,6 +21,7 @@ export default class TournamentForm extends Component {
   }
 
   get limited() { return Boolean(this.args.item && !this.args.item.can_edit_full); }
+  get canEditSchedule() { return !this.args.item || this.args.item.can_edit_schedule || this.args.item.can_edit_full; }
 
   get isLive() { return this.mode === "live"; }
   get isRegistered() { return !this.isLive; }
@@ -33,11 +38,16 @@ export default class TournamentForm extends Component {
     <form class="sorae-form" {{on "submit" @onSave}}>
       <h2>{{if @item "Chỉnh sửa giải đấu" "Tạo giải đấu mới"}}</h2>
       {{#if this.limited}}
-        <p class="sorae-note">Bạn có thể sửa tên, thông tin hiển thị, giải thưởng và điều lệ dạng văn bản. Thời gian tính điểm, số ô, thể thức và kết quả đã ghi vẫn khóa.</p>
+        <p class="sorae-note">Bạn có thể sửa tên, thông tin hiển thị, giải thưởng và điều lệ có định dạng và ảnh. Thể thức đã khóa không thay đổi.</p>
+        {{#if this.canEditSchedule}}
+          <p class="sorae-note">Có thể điều chỉnh giờ thi đấu và tổng số ô kể cả sau khi kết thúc. Lượt cân ngoài khoảng thời gian mới không tính giải nhưng vẫn lưu nhật ký. Không giảm số ô dưới vị trí đã có dữ liệu.</p>
+        {{else}}
+          <p class="sorae-note">Giờ thi đấu và tổng số ô không khả dụng với quyền hiện tại.</p>
+        {{/if}}
       {{else}}
       <label>Chế độ tổ chức
         <select name="mode" {{on "change" this.chooseMode}}>
-          <option value="live" selected={{this.isLive}}>LIVE – Chủ hồ điều hành theo số ô</option>
+          <option value="live" selected={{this.isLive}}>Giải câu trực tiếp – Chủ hồ điều hành theo số ô</option>
           <option value="registered" selected={{this.isRegistered}}>Giải đăng ký tài khoản – bốc thăm, tổng trọng lượng</option>
         </select>
       </label>
@@ -52,7 +62,7 @@ export default class TournamentForm extends Component {
         <label>Hình thức câu
           <input name="fishing_type" value={{this.item.fishing_type}} required maxlength="80" placeholder="Câu đài, câu lure, ..." />
         </label>
-        {{#unless this.limited}}
+        {{#if this.canEditSchedule}}
         <label>{{if this.isLive "Tổng số ô câu" "Số cần thủ tối đa"}}
           <input type="number" name="capacity" min="1" max="500" step="1" value={{this.item.capacity}} required />
         </label>
@@ -62,7 +72,7 @@ export default class TournamentForm extends Component {
         <label>Kết thúc (giờ Việt Nam)
           <input type="datetime-local" name="ends_at" value={{this.item.ends_at}} required />
         </label>
-        {{/unless}}
+        {{/if}}
       </div>
       <label>Lệ phí / Giá ca câu (tùy chọn)
         <textarea name="fee_text" rows="3" maxlength="2000" placeholder="1 ca 5 giờ / 400k&#10;2 ca 10 giờ / 600k">{{this.fee}}</textarea>
@@ -90,15 +100,13 @@ export default class TournamentForm extends Component {
       {{else}}
         <p class="sorae-note">Xếp hạng theo tổng trọng lượng cá (gram), sau đó theo số cá; bằng cả hai chỉ số thì đồng hạng.</p>
       {{/if}}
-      <label>Điều lệ thi đấu
-        <textarea name="rules" rows="6" maxlength="10000" required>{{this.item.rules}}</textarea>
-      </label>
+      <RulesEditor @plain={{this.item.rules}} @blocks={{this.item.rules_blocks}} @onBusy={{this.setRuleBusy}} />
       <label>Thông tin giải thưởng khác
         <textarea name="prizes" rows="4" maxlength="5000">{{this.item.prizes}}</textarea>
       </label>
-      <p class="sorae-note">Lệ phí chỉ là thông tin; plugin chưa xử lý thanh toán. Thể thức tính điểm được khóa khi bắt đầu. Có thể sửa thông tin hiển thị và thêm ảnh sau khi kết thúc.</p>
+      <p class="sorae-note">Lệ phí chỉ là thông tin; plugin chưa xử lý thanh toán. Thể thức tính điểm được khóa khi bắt đầu. Có thể sửa thông tin hiển thị khi đang thi đấu và sau khi kết thúc. Đường dẫn đã chia sẻ không đổi.</p>
       <div class="sorae-actions">
-        <button type="submit" class="btn btn-primary" disabled={{@busy}}>{{if @item "Lưu thay đổi" "Công bố giải đấu"}}</button>
+        <button type="submit" class="btn btn-primary" disabled={{this.savingDisabled}}>{{if @item "Lưu thay đổi" "Công bố giải đấu"}}</button>
         <button type="button" class="btn" {{on "click" @onCancel}} disabled={{@busy}}>Quay lại</button>
       </div>
     </form>

@@ -3,15 +3,16 @@
 require "base64"
 require "tempfile"
 require "bigdecimal"
+require "json"
 
 module ::SoraeTournaments
   class TournamentsController < ::ApplicationController
     requires_plugin PLUGIN_NAME
     requires_login except: [:index, :show, :slug_show, :pond_tournament]
-    before_action :load_tournament, except: [:index, :create, :slug_show]
-    before_action :require_manager, only: [:update, :update_info, :add_media, :remove_media, :decision, :result, :transition, :draw, :live_count, :weigh, :void_weighing, :seat_status, :manual_award]
+    before_action :load_tournament, except: [:index, :create, :slug_show, :restore]
+    before_action :require_manager, only: [:destroy, :update, :update_info, :add_media, :remove_media, :decision, :result, :transition, :draw, :live_count, :weigh, :void_weighing, :correct_weighing, :seat_status, :manual_award]
     before_action :require_registered_mode, only: [:register, :withdraw, :decision, :result, :draw]
-    before_action :require_live_mode, only: [:live_count, :weigh, :void_weighing, :seat_status, :manual_award]
+    before_action :require_live_mode, only: [:live_count, :weigh, :void_weighing, :correct_weighing, :seat_status, :manual_award]
     before_action :require_active_user, except: [:index, :show, :slug_show, :pond_tournament]
     rescue_from ActiveRecord::RecordInvalid, with: :validation_error
     rescue_from ArgumentError, with: :invalid_value
@@ -40,12 +41,23 @@ module ::SoraeTournaments
 
       # ApplicationController renders the normal Discourse Ember shell for HTML.
       page = [params[:page].to_i, 1].max.clamp(1, 10_000)
-      scope = Tournament.includes(:owner).order(created_at: :desc, id: :desc)
+      trash = params[:trash] == "true"
+      require_active_user if trash
+      raise Discourse::InvalidAccess if trash && !can_create?
+      scope = (trash ? Tournament.trashed.order(deleted_at: :desc, id: :desc) :
+        Tournament.visible.order(created_at: :desc, id: :desc)).includes(:owner)
+      scope = scope.where(owner_id: current_user.id) if trash && !site_admin?
       items = scope.offset((page - 1) * 30).limit(31).to_a
       counts = Registration.where(tournament_id: items.map(&:id), status: "approved").group(:tournament_id).count
+      rows = items.first(30).map do |t|
+        row = summary(t, counts.fetch(t.id, 0))
+        trash ? row.merge(deleted_label: datetime_display(t.deleted_at)) : row
+      end
       render json: {
-        items: items.first(30).map { |t| summary(t, counts.fetch(t.id, 0)) },
-        can_create: can_create?,
+        items: rows,
+        can_create: !trash && can_create?,
+        can_manage_trash: can_create?,
+        trash: trash,
         logged_in: current_user.present?,
         page: page,
         has_more: items.length > 30,
@@ -58,7 +70,11 @@ module ::SoraeTournaments
 
     def create
       raise Discourse::InvalidAccess unless can_create?
-      t = Tournament.create!(tournament_params.merge(owner_id: current_user.id, status: "open"))
+      t = nil
+      Tournament.transaction do
+        t = Tournament.create!(tournament_params.merge(owner_id: current_user.id, status: "open"))
+        apply_rules_editor!(t)
+      end
       render json: { id: t.id, public_path: tournament_path(t) }, status: :created
     rescue ActiveRecord::RecordNotUnique
       raise RuleViolation, "Đường dẫn giải vừa được sử dụng. Vui lòng thử lại."
@@ -68,6 +84,7 @@ module ::SoraeTournaments
     def slug_show
       t = Tournament.find_by(public_slug: params[:tournament_slug])
       if t
+        raise Discourse::NotFound if t.deleted_at.present?
         return render("default/empty") unless request.format.json? || request.xhr?
         return render json: detail(t)
       end
@@ -84,9 +101,33 @@ module ::SoraeTournaments
       render json: detail(@tournament)
     end
 
+    # Owner or admin reversible deletion: preserve results, media references, and the
+    # reserved public slug. All public routes and manager mutations exclude trash.
+    def destroy
+      with_visible_tournament_lock do
+        check!(params[:confirm] == "true", "Hãy xác nhận xóa giải đấu.")
+        @tournament.update!(deleted_at: Time.current, deleted_by_id: current_user.id)
+        log_change!(@tournament, "Xóa giải vào thùng rác", {}, { deleted_at: @tournament.deleted_at.iso8601 })
+      end
+      success
+    end
+
+    def restore
+      t = Tournament.trashed.find_by(id: params[:id])
+      raise Discourse::NotFound unless t
+      raise Discourse::InvalidAccess unless manager?(t)
+      t.with_lock do
+        raise Discourse::NotFound if t.deleted_at.nil?
+        deleted = t.deleted_at.iso8601
+        t.update!(deleted_at: nil, deleted_by_id: nil)
+        log_change!(t, "Khôi phục giải", { deleted_at: deleted }, { deleted_at: nil })
+      end
+      success
+    end
+
     def update
-      @tournament.with_lock do
-        check!(@tournament.status == "open", "Chỉ sửa giải khi đang mở đăng ký.")
+      with_visible_tournament_lock do
+        check!(@tournament.status == "open", "Thể thức đã khóa. Hãy mở lại mục Chỉnh sửa thông tin giải.")
         # Registered events keep their previous immutability rules.
         check!(!@tournament.registrations.exists?, "Đã có người đăng ký. Không được thay đổi điều lệ hoặc thông tin giải.")
         check!(!@tournament.weighings.exists?, "Giải đã có kết quả cân.")
@@ -94,54 +135,77 @@ module ::SoraeTournaments
         if @tournament.mode != attrs[:mode]
           check!(@tournament.manual_count.zero? && !@tournament.seat_events.exists?, "Giải đã có suất đặt hoặc lịch sử nhận ô. Không thể đổi chế độ.")
         end
-        highest_occupied = @tournament.seat_assignments.occupied.maximum(:seat) || 0
-        check!(attrs[:capacity] >= highest_occupied, "Không thể giảm tổng số ô thấp hơn ô đang có người ngồi.")
+        validate_schedule_changes!(attrs)
+        previous = snapshot_event(@tournament)
         @tournament.update!(attrs)
+        apply_rules_editor!(@tournament)
+        cleanup_prize_photos!(@tournament)
+        log_event_edit!(@tournament, previous)
       end
       success
     end
 
-    # Display information may be corrected without touching the scoring configuration.
+    # Display information remains editable in every status. Active events can
+    # also adjust schedule/capacity; existing weigh-ins retain their weight and
+    # are requalified if their timestamps fall outside the revised interval.
     def update_info
-      @tournament.with_lock do
+      with_visible_tournament_lock do
         attrs = params.require(:tournament).permit(:title, :pond_name, :address, :fishing_type, :fee_text,
-          :rules, :prizes, :award_biggest, :award_smallest, :seat_warning_minutes, :award_categories_json).to_h.symbolize_keys
+          :rules, :prizes, :award_biggest, :award_smallest, :seat_warning_minutes, :award_categories_json,
+          :starts_at, :ends_at, :capacity, :rules_editor_json).to_h.symbolize_keys
+        attrs.delete(:rules_editor_json)
+        attrs[:starts_at] = parse_datetime(attrs[:starts_at]) if attrs.key?(:starts_at)
+        attrs[:ends_at] = parse_datetime(attrs[:ends_at]) if attrs.key?(:ends_at)
+        attrs[:capacity] = parse_number(attrs[:capacity]) if attrs.key?(:capacity)
+        validate_schedule_changes!(attrs)
         attrs[:fee_text] = attrs[:fee_text].to_s.strip.presence if attrs.key?(:fee_text)
         attrs[:fee_vnd] = 0 if attrs.key?(:fee_text)
         attrs[:seat_warning_minutes] = parse_number(attrs[:seat_warning_minutes]) if attrs.key?(:seat_warning_minutes)
         if attrs.key?(:award_categories_json)
-          check!(@tournament.live?, "Hạng mục này chỉ dành cho giải LIVE.")
+          check!(@tournament.live?, "Hạng mục này chỉ dành cho giải trực tiếp.")
           proposed = parse_award_config(attrs.delete(:award_categories_json))
           current = AwardConfiguration.effective(@tournament)
           check!(current.map { |c| c.except("prize") } == proposed.map { |c| c.except("prize") },
             "Sau khi khóa thể thức, chỉ được sửa nội dung phần thưởng, không đổi hạng mục hoặc tiêu chí.")
           attrs.merge!(award_config_attrs(proposed))
         end
+        previous = snapshot_event(@tournament)
         @tournament.update!(attrs)
+        apply_rules_editor!(@tournament)
+        log_event_edit!(@tournament, previous)
       end
       success
     end
 
     def add_media
-      @tournament.with_lock do
+      with_visible_tournament_lock do
         kind = params[:kind]
-        check!(%w[event_logo pond_logo award_photo].include?(kind), "Loại hình ảnh không hợp lệ.")
+        check!(%w[event_logo pond_logo award_photo prize_photo].include?(kind), "Loại hình ảnh không hợp lệ.")
         caption = params[:caption].to_s.strip.presence
         check!(caption.nil? || caption.length <= 200, "Chú thích tối đa 200 ký tự.")
         if kind == "award_photo"
           check!(@tournament.media_items.where(kind: kind).count < 12, "Mỗi giải tối đa 12 ảnh trao giải.")
         end
+        award_key = nil
+        if kind == "prize_photo"
+          award_key = params[:award_key]
+          check!(@tournament.live? && AwardConfiguration.effective(@tournament).any? { |c| c["key"] == award_key }, "Không tìm thấy hạng mục trao giải.")
+        end
         upload = receive_photo(params[:photo_data])
         check!(upload.present?, "Hãy chọn ảnh.")
-        @tournament.media_items.where(kind: kind).destroy_all if kind != "award_photo"
-        @tournament.media_items.create!(kind: kind, upload: upload, caption: caption, created_by_id: current_user.id)
+        if kind == "prize_photo"
+          @tournament.media_items.where(kind: kind, award_key: award_key).destroy_all
+        elsif kind != "award_photo"
+          @tournament.media_items.where(kind: kind).destroy_all
+        end
+        @tournament.media_items.create!(kind: kind, award_key: award_key, upload: upload, caption: caption, created_by_id: current_user.id)
         @tournament.update!(suppress_legacy_pond_logo: true) if kind == "pond_logo"
       end
       success
     end
 
     def remove_media
-      @tournament.with_lock do
+      with_visible_tournament_lock do
         if params[:media_id] == "legacy-pond-logo"
           raise Discourse::NotFound unless @tournament.pond&.logo_upload && !@tournament.suppress_legacy_pond_logo
           @tournament.update!(suppress_legacy_pond_logo: true)
@@ -149,6 +213,7 @@ module ::SoraeTournaments
         else
           item = @tournament.media_items.find_by(id: params[:media_id])
           raise Discourse::NotFound unless item
+          check!(item.kind != "rule_photo", "Hãy gỡ ảnh trong trình soạn điều lệ.")
           @tournament.update!(suppress_legacy_pond_logo: true) if item.kind == "pond_logo"
           item.destroy!
         end
@@ -157,7 +222,7 @@ module ::SoraeTournaments
     end
 
     def register
-      @tournament.with_lock do
+      with_visible_tournament_lock do
         check!(@tournament.registration_open?, "Giải đã ngừng nhận đăng ký.")
         r = @tournament.registrations.find_or_initialize_by(user_id: current_user.id)
         check!(r.new_record? || r.status == "withdrawn", "Bạn đã đăng ký hoặc đã được xử lý.")
@@ -168,7 +233,7 @@ module ::SoraeTournaments
     end
 
     def withdraw
-      @tournament.with_lock do
+      with_visible_tournament_lock do
         check!(@tournament.status == "open", "Đã chốt danh sách. Vui lòng liên hệ chủ giải.")
         r = @tournament.registrations.find_by(user_id: current_user.id)
         check!(r && %w[pending approved].include?(r.status), "Không có đăng ký để hủy.")
@@ -178,7 +243,7 @@ module ::SoraeTournaments
     end
 
     def decision
-      @tournament.with_lock do
+      with_visible_tournament_lock do
         check!(@tournament.status == "open", "Chỉ duyệt khi chưa chốt danh sách.")
         r = registration
         choice = params[:decision]
@@ -193,7 +258,7 @@ module ::SoraeTournaments
     end
 
     def draw
-      @tournament.with_lock do
+      with_visible_tournament_lock do
         check!(@tournament.status == "closed" && !@tournament.drawn_at, "Chỉ bốc thăm một lần sau khi chốt danh sách.")
         participants = @tournament.approved.to_a.shuffle(random: Random.new(Random.new_seed))
         check!(participants.any?, "Chưa có cần thủ được xác nhận.")
@@ -204,17 +269,20 @@ module ::SoraeTournaments
     end
 
     def result
-      @tournament.with_lock do
-        check!(@tournament.status == "running", "Chỉ nhập điểm khi đang thi đấu.")
+      with_visible_tournament_lock do
+        check!(%w[running finished].include?(@tournament.status), "Chỉ nhập điểm khi đang thi đấu hoặc đã kết thúc.")
         r = registration
         check!(r.status == "approved", "Cần thủ chưa được xác nhận.")
+        before = r.attributes.slice("weight_grams", "fish_count")
+        reason = r.weight_grams.present? || @tournament.status == "finished" ? correction_reason! : nil
         r.update!(weight_grams: parse_number(params[:weight_grams]), fish_count: parse_number(params[:fish_count]))
+        log_change!(@tournament, "Cập nhật kết quả ô #{r.seat}", before, r.attributes.slice("weight_grams", "fish_count"), reason)
       end
       success
     end
 
     def live_count
-      @tournament.with_lock do
+      with_visible_tournament_lock do
         check!(%w[open running].include?(@tournament.status), "Giải đã kết thúc hoặc đã hủy.")
         count = parse_number(params[:manual_count])
         check!(count <= @tournament.capacity, "Số ô đã đặt không được vượt quá tổng số ô.")
@@ -227,7 +295,7 @@ module ::SoraeTournaments
     # Occupancy is independent of catch history and the manually entered booking count.
     # Serialize all state transitions with the same tournament row lock as bookings/weighing.
     def seat_status
-      @tournament.with_lock do
+      with_visible_tournament_lock do
         check!(%w[open running].include?(@tournament.status), "Giải đã kết thúc hoặc đã hủy.")
         seat = parse_number(params[:seat])
         check!(seat.between?(1, @tournament.capacity), "Ô câu không tồn tại.")
@@ -300,7 +368,7 @@ module ::SoraeTournaments
     end
 
     def weigh
-      @tournament.with_lock do
+      with_visible_tournament_lock do
         check!(@tournament.status == "running", "Chỉ cân cá khi giải đang diễn ra.")
         check!(@tournament.weighings.count < 3000, "Giải đã đạt giới hạn 3.000 lượt cân.")
         seat = parse_number(params[:seat])
@@ -314,7 +382,7 @@ module ::SoraeTournaments
         weighed_at = params[:weighed_at].present? ? parse_datetime(params[:weighed_at]) : Time.current
         check!(weighed_at <= Time.current + 60, "Giờ cân không thể ở tương lai.")
         check!(weighed_at >= @tournament.starts_at && weighed_at <= @tournament.ends_at, "Giờ cân phải trong thời gian tính giải.")
-        note = qualification_note(@tournament, species, grams)
+        note = qualification_note(@tournament, species, grams, weighed_at)
         photo = receive_photo(params[:photo_data])
         check!(!@tournament.photo_required || photo.present?, "Giải này yêu cầu ảnh xác nhận khi cân cá.")
         @tournament.weighings.create!(
@@ -327,21 +395,56 @@ module ::SoraeTournaments
     end
 
     def void_weighing
-      @tournament.with_lock do
-        check!(@tournament.status == "running", "Chỉ đính chính khi giải đang diễn ra.")
+      with_visible_tournament_lock do
+        check!(%w[running finished].include?(@tournament.status), "Chỉ đính chính khi giải đang thi đấu hoặc đã kết thúc.")
         r = @tournament.weighings.find_by(id: params[:weighing_id])
         raise Discourse::NotFound unless r
         check!(r.voided_at.nil?, "Lượt cân đã bị hủy.")
         reason = params[:reason].to_s.strip
         check!(reason.length.between?(3, 200), "Nhập lý do hủy (3–200 ký tự).")
+        before = snapshot_weighing(r)
         r.update!(voided_at: Time.current, voided_by_id: current_user.id, void_reason: reason)
+        log_change!(@tournament, "Hủy lượt cân ##{r.id}", before, snapshot_weighing(r), reason)
+        reconcile_manual_awards!(@tournament)
+      end
+      success
+    end
+
+    def correct_weighing
+      with_visible_tournament_lock do
+        t = @tournament
+        check!(%w[running finished].include?(t.status), "Chỉ đính chính trong hoặc sau giải.")
+        r = t.weighings.find_by(id: params[:weighing_id])
+        raise Discourse::NotFound unless r
+        check!(r.voided_at.nil?, "Không sửa lượt cân đã hủy.")
+        reason = correction_reason!
+        before = snapshot_weighing(r)
+        seat = parse_number(params[:seat])
+        grams = parse_kg(params[:weight_kg])
+        check!(seat.between?(1, t.capacity), "Ô câu không tồn tại.")
+        check!(grams.between?(1, 1_000_000), "Trọng lượng không hợp lệ.")
+        species = params[:species].to_s.strip.presence || "Chưa ghi loại cá"
+        timestamp = params[:weighed_at] == datetime_local(r.weighed_at) ? r.weighed_at : parse_datetime(params[:weighed_at])
+        check!(timestamp <= Time.current + 60, "Giờ cân không thể ở tương lai.")
+        qualification = qualification_note(t, species, grams, timestamp)
+        r.update!(seat: seat, weight_grams: grams, species: species, weighed_at: timestamp,
+          weigh_note: params[:weigh_note].to_s.strip.presence, qualified: qualification.nil?, qualification_note: qualification)
+        log_change!(t, "Đính chính lượt cân ##{r.id}", before, snapshot_weighing(r), reason)
+        reconcile_manual_awards!(t)
       end
       success
     end
 
     def transition
-      @tournament.with_lock do
-        if @tournament.live?
+      with_visible_tournament_lock do
+        if params[:target] == "reopened"
+          t = @tournament
+          check!(t.status == "finished", "Chỉ mở lại giải đã kết thúc.")
+          reason = correction_reason!
+          before = { status: t.status, published_at: t.published_at&.iso8601, manual_award_results: t.manual_award_results }
+          t.update!(status: "running", published_at: nil, manual_award_results: {})
+          log_change!(t, "Mở lại giải thi đấu", before, { status: t.status, published_at: nil, manual_award_results: {} }, reason)
+        elsif @tournament.live?
           transition_live!(params[:target])
         else
         case params[:target]
@@ -371,7 +474,7 @@ module ::SoraeTournaments
     # Manual awards can be confirmed separately after scoring has been finalized.
     # The recipient seat is mandatory so the per-seat award limit can be enforced.
     def manual_award
-      @tournament.with_lock do
+      with_visible_tournament_lock do
         t = @tournament
         check!(t.status == "finished", "Hãy kết thúc và chốt bảng xếp hạng trước khi xác nhận giải thủ công.")
         categories = AwardConfiguration.effective(t)
@@ -394,7 +497,9 @@ module ::SoraeTournaments
           results[category["key"]] = { "seat" => seat, "recipient" => recipient, "note" => note,
             "confirmed_at" => Time.current.iso8601, "confirmed_by_id" => current_user.id }
         end
+        before = t.manual_award_results.deep_dup
         t.update!(manual_award_results: results)
+        log_change!(t, "Cập nhật giải thủ công", before, results)
       end
       success
     rescue ArgumentError => e
@@ -415,7 +520,7 @@ module ::SoraeTournaments
         check!(@tournament.status == "open", "Chỉ hủy giải chưa bắt đầu.")
         @tournament.update!(status: "cancelled")
       else
-        raise RuleViolation, "Trạng thái không hợp lệ cho giải LIVE."
+        raise RuleViolation, "Trạng thái không hợp lệ cho giải trực tiếp."
       end
     end
 
@@ -424,7 +529,7 @@ module ::SoraeTournaments
     end
 
     def require_live_mode
-      check!(@tournament.live?, "Chức năng này chỉ dành cho giải LIVE.")
+      check!(@tournament.live?, "Chức năng này chỉ dành cho giải trực tiếp.")
     end
 
     def parse_kg(value)
@@ -436,7 +541,8 @@ module ::SoraeTournaments
       grams
     end
 
-    def qualification_note(t, species, grams)
+    def qualification_note(t, species, grams, weighed_at = nil)
+      return "Ngoài thời gian tính giải" if weighed_at && (weighed_at < t.starts_at || weighed_at > t.ends_at)
       if t.qualifying_species.present? && species.strip.downcase != t.qualifying_species.strip.downcase
         return "Không thuộc loại cá tính giải"
       end
@@ -468,7 +574,7 @@ module ::SoraeTournaments
         file.rewind
         upload = ::UploadCreator.new(file, "sorae-can-ca.#{ext}", type: "composer", for_private_message: false).create_for(current_user.id)
         check!(upload.persisted? && upload.errors.empty? && upload.width.to_i > 0 && upload.height.to_i > 0, "Không tải được ảnh. Kiểm tra giới hạn tải ảnh của diễn đàn.")
-        check!(!upload.secure?, "Ảnh này ở chế độ upload bảo mật; ảnh LIVE hiện chỉ hỗ trợ ảnh công khai.")
+        check!(!upload.secure?, "Ảnh này ở chế độ upload bảo mật; ảnh giải trực tiếp hiện chỉ hỗ trợ ảnh công khai.")
         upload
       end
     rescue ArgumentError
@@ -491,12 +597,201 @@ module ::SoraeTournaments
       current_user.present? && (current_user.admin? || (t.owner_id == current_user.id && can_create?))
     end
 
+    def site_admin?
+      current_user.present? && current_user.admin?
+    end
+
+    def with_visible_tournament_lock
+      @tournament.with_lock do
+        raise Discourse::NotFound if @tournament.deleted_at.present?
+        yield
+      end
+    end
+
+    # Never drop a numbered seat with recorded occupancy, a weigh-in, or a registered
+    # participant. Schedule edits retain catches and recalculate time eligibility.
+    def validate_schedule_changes!(attrs)
+      t = @tournament
+      schedule_changed = [:starts_at, :ends_at, :capacity].any? { |key| attrs.key?(key) && attrs[key] != t.public_send(key) }
+      return unless schedule_changed
+      if attrs.key?(:capacity) && attrs[:capacity] != t.capacity
+        minimum = [
+          t.manual_count, t.approved.count, t.registrations.maximum(:seat),
+          t.seat_assignments.maximum(:seat), t.seat_events.maximum(:seat),
+          t.seat_events.maximum(:target_seat), t.weighings.maximum(:seat),
+          *t.manual_award_results.values.map { |r| r["seat"] },
+        ].compact.max || 0
+        check!(attrs[:capacity] >= minimum, "Không thể giảm số ô xuống dưới #{minimum} vì đã có dữ liệu đặt chỗ, nhận ô hoặc kết quả.")
+      end
+      if attrs.key?(:starts_at) || attrs.key?(:ends_at)
+        starts_at = attrs.fetch(:starts_at, t.starts_at)
+        ends_at = attrs.fetch(:ends_at, t.ends_at)
+        check!(ends_at > starts_at, "Giờ kết thúc phải sau giờ bắt đầu.")
+
+      end
+    end
+
+    def correction_reason!
+      reason = params[:reason].to_s.strip
+      check!(reason.length.between?(3, 200), "Nhập lý do đính chính (3–200 ký tự).")
+      reason
+    end
+
+    def snapshot_event(t)
+      t.attributes.slice("title", "pond_name", "address", "fishing_type", "fee_text", "fee_vnd", "capacity",
+        "rules", "rules_blocks", "prizes", "award_categories", "award_biggest", "award_smallest",
+        "seat_warning_minutes", "mode", "qualifying_species", "min_weight_grams", "one_award_per_seat", "photo_required")
+        .merge("starts_at" => t.starts_at.iso8601, "ends_at" => t.ends_at.iso8601)
+    end
+
+    def snapshot_weighing(r)
+      r.attributes.slice("seat", "weight_grams", "species", "weigh_note", "qualified", "qualification_note", "void_reason")
+        .merge("weighed_at" => r.weighed_at.iso8601, "voided_at" => r.voided_at&.iso8601)
+    end
+
+    def log_change!(t, action, before, after, reason = nil)
+      before = before.stringify_keys
+      after = after.stringify_keys
+      changed = (before.keys | after.keys).select { |key| before[key] != after[key] }
+      return if changed.empty?
+      t.change_logs.create!(action: action, actor_id: current_user.id, reason: reason,
+        before_data: before.slice(*changed), after_data: after.slice(*changed))
+    end
+
+    def log_event_edit!(t, before)
+      after = snapshot_event(t)
+      log_change!(t, "Chỉnh sửa thông tin giải", before, after)
+      return unless t.live? && %w[starts_at ends_at].any? { |key| before[key] != after[key] }
+      changed = 0
+      t.weighings.find_each do |r|
+        note = qualification_note(t, r.species, r.weight_grams, r.weighed_at)
+        next if r.qualified == note.nil? && r.qualification_note == note
+        r.update!(qualified: note.nil?, qualification_note: note)
+        changed += 1
+      end
+      log_change!(t, "Tính lại điều kiện theo thời gian", { affected: 0 }, { affected: changed }) if changed > 0
+      reconcile_manual_awards!(t)
+    end
+
+    def reconcile_manual_awards!(t)
+      return if !t.live? || !t.one_award_per_seat || t.manual_award_results.blank?
+      auto = automatic_awards(t, AwardConfiguration.effective(t))
+      used = [auto[:biggest]&.seat, auto[:smallest]&.seat, auto[:most]&.dig(:seat)].compact
+      before = t.manual_award_results.deep_dup
+      remaining = before.reject { |_key, result| used.include?(result["seat"]) }
+      return if remaining == before
+      t.update!(manual_award_results: remaining)
+      log_change!(t, "Gỡ giải thủ công bị trùng ô", before, remaining, "Bảng xếp hạng tự động đã thay đổi; cần xác nhận lại.")
+    end
+
+    AUDIT_LABELS = {
+      "title" => "Tên giải", "pond_name" => "Tên hồ", "address" => "Địa chỉ",
+      "starts_at" => "Bắt đầu", "ends_at" => "Kết thúc", "capacity" => "Tổng số ô",
+      "seat" => "Ô câu", "weight_grams" => "Trọng lượng (g)", "fish_count" => "Số cá",
+      "species" => "Loại cá", "weighed_at" => "Giờ cân", "weigh_note" => "Ghi chú",
+      "qualified" => "Đủ điều kiện", "qualification_note" => "Lý do không tính",
+      "voided_at" => "Giờ hủy lượt cân", "void_reason" => "Lý do hủy",
+      "rules" => "Điều lệ", "rules_blocks" => "Định dạng và ảnh điều lệ",
+      "fee_text" => "Giá ca câu", "prizes" => "Giải thưởng", "award_categories" => "Hạng mục",
+      "published_at" => "Giờ công bố", "status" => "Trạng thái", "affected" => "Số lượt thay đổi",
+      "manual_award_results" => "Kết quả giải thủ công", "deleted_at" => "Giờ xóa",
+    }.freeze
+
+    def audit_value(value)
+      case value
+      when nil then "—"
+      when true then "Có"
+      when false then "Không"
+      when Hash, Array then value.to_json.truncate(300)
+      else value.to_s.truncate(400)
+      end
+    end
+
+    def change_log_detail(t)
+      t.change_logs.includes(:actor).order(id: :desc).limit(50).map do |log|
+        changes = (log.before_data.keys | log.after_data.keys).map do |key|
+          { label: AUDIT_LABELS.fetch(key, key), before: audit_value(log.before_data[key]), after: audit_value(log.after_data[key]) }
+        end
+        { id: log.id, action: log.action, reason: log.reason, actor: log.actor&.username || "Tài khoản đã xóa",
+          time: datetime_display(log.created_at), changes: changes }
+      end
+    end
+
+    def cleanup_prize_photos!(t)
+      keys = t.live? ? AwardConfiguration.effective(t).map { |c| c["key"] } : []
+      scope = t.media_items.where(kind: "prize_photo")
+      keys.empty? ? scope.destroy_all : scope.where.not(award_key: keys).destroy_all
+    end
+
+    # Structured, allowlisted rich rules: never store user HTML/JS or remote URLs.
+    # Images use their own tournament-scoped upload references; the data URL is
+    # transient and is never part of the persistent JSON.
+    def apply_rules_editor!(t)
+      raw = params.dig(:tournament, :rules_editor_json)
+      if raw.nil?
+        if t.rules_blocks.present? && t.saved_change_to_rules?
+          t.update!(rules_blocks: nil)
+          t.media_items.where(kind: "rule_photo").destroy_all
+        end
+        return
+      end
+      check!(raw.is_a?(String) && raw.bytesize <= 2_100_000, "Nội dung hoặc ảnh điều lệ quá lớn.")
+      blocks = JSON.parse(raw)
+      check!(blocks.is_a?(Array) && blocks.length.between?(1, 40), "Điều lệ tối đa 40 đoạn.")
+      check!(blocks.all? { |b| b.is_a?(Hash) && %w[text image].include?(b["type"]) }, "Định dạng điều lệ không hợp lệ.")
+      check!(blocks.count { |b| b["type"] == "image" } <= 4, "Điều lệ tối đa 4 ảnh.")
+      used = []
+      normalized = blocks.map do |block|
+        if block["type"] == "text"
+          content = block["text"]
+          check!(content.is_a?(String) && content.length <= 10_000, "Nội dung điều lệ không hợp lệ.")
+          size = %w[small normal large headline].include?(block["size"]) ? block["size"] : "normal"
+          color = %w[default teal red blue amber green].include?(block["color"]) ? block["color"] : "default"
+          align = %w[left center right].include?(block["align"]) ? block["align"] : "left"
+          { "type" => "text", "text" => content, "size" => size, "color" => color, "align" => align,
+            "bold" => block["bold"] == true, "italic" => block["italic"] == true, "underline" => block["underline"] == true }
+        else
+          caption = AwardConfiguration.field(block["caption"], 200)
+          if block["data"].present?
+            check!(block["data"].is_a?(String) && block["data"].bytesize <= 450_000, "Ảnh điều lệ quá lớn.")
+            upload = receive_photo(block["data"])
+            check!(upload.present?, "Ảnh điều lệ không hợp lệ.")
+            media = t.media_items.create!(kind: "rule_photo", upload: upload, created_by_id: current_user.id)
+          else
+            check!(block["media_id"].is_a?(Integer) && block["media_id"] > 0, "Mã ảnh điều lệ không hợp lệ.")
+            media = t.media_items.where(kind: "rule_photo").find_by(id: block["media_id"])
+            check!(media.present?, "Ảnh điều lệ không thuộc giải này.")
+          end
+          check!(!used.include?(media.id), "Không dùng trùng ảnh trong điều lệ.")
+          used << media.id
+          { "type" => "image", "media_id" => media.id, "caption" => caption }
+        end
+      end
+      plain = normalized.filter_map { |block| block["text"] if block["type"] == "text" }.join("\n\n")
+      check!(plain.present? && plain.length <= 10_000, "Nhập điều lệ bằng chữ (tối đa 10.000 ký tự).")
+      t.update!(rules: plain, rules_blocks: normalized)
+      t.media_items.where(kind: "rule_photo").where.not(id: used).destroy_all
+    rescue JSON::ParserError
+      raise RuleViolation, "Dữ liệu điều lệ không hợp lệ."
+    end
+
+    def rules_detail(t)
+      return nil if t.rules_blocks.blank?
+      media = t.media_items.where(kind: "rule_photo").includes(:upload).index_by(&:id)
+      t.rules_blocks.filter_map do |block|
+        next block if block["type"] == "text"
+        item = media[block["media_id"]]
+        next unless item&.upload && !item.upload.secure?
+        block.merge("url" => Discourse.store.cdn_url(item.upload.url))
+      end
+    end
+
     def require_manager
       raise Discourse::InvalidAccess unless manager?(@tournament)
     end
 
     def load_tournament
-      @tournament = Tournament.find_by(id: params[:id])
+      @tournament = Tournament.visible.find_by(id: params[:id])
       raise Discourse::NotFound unless @tournament
     end
 
@@ -531,9 +826,10 @@ module ::SoraeTournaments
         :title, :pond_name, :address, :fishing_type, :starts_at, :ends_at,
         :fee_vnd, :fee_text, :capacity, :rules, :prizes, :mode,
         :award_biggest, :award_smallest, :award_mode, :qualifying_species,
-        :min_weight_kg, :one_award_per_seat, :photo_required, :seat_warning_minutes, :award_categories_json,
+        :min_weight_kg, :one_award_per_seat, :photo_required, :seat_warning_minutes, :award_categories_json, :rules_editor_json,
       )
       attrs = p.to_h.symbolize_keys
+      attrs.delete(:rules_editor_json)
       attrs[:starts_at] = parse_datetime(p[:starts_at])
       attrs[:ends_at] = parse_datetime(p[:ends_at])
       # Older clients/specs may still send the integer fee. Text overrides display only.
@@ -548,7 +844,7 @@ module ::SoraeTournaments
       attrs[:capacity] = parse_number(p[:capacity])
       attrs[:seat_warning_minutes] = parse_number(p[:seat_warning_minutes]) if p.key?(:seat_warning_minutes)
       if p.key?(:award_categories_json)
-        check!(attrs[:mode] == "live", "Hạng mục này chỉ dành cho giải LIVE.")
+        check!(attrs[:mode] == "live", "Hạng mục này chỉ dành cho giải trực tiếp.")
         attrs.merge!(award_config_attrs(parse_award_config(p[:award_categories_json])))
       elsif @tournament && @tournament.award_categories.present?
         # An older client cannot inadvertently replace a new-format scoring configuration.
@@ -616,7 +912,7 @@ module ::SoraeTournaments
       count = t.live? ? t.manual_count : (count || t.approved.count)
       {
         id: t.id, title: t.title, pond_name: t.pond_name, address: t.address,
-        public_path: tournament_path(t),
+        public_path: tournament_path(t), can_delete: manager?(t),
         fishing_type: t.fishing_type, owner: t.owner&.username || "Tài khoản đã xóa",
         starts_at: datetime_local(t.starts_at), ends_at: datetime_local(t.ends_at),
         starts_label: datetime_display(t.starts_at), ends_label: datetime_display(t.ends_at),
@@ -649,7 +945,7 @@ module ::SoraeTournaments
     end
 
     def media_detail(t)
-      images = t.media_items.includes(:upload).order(:id).filter_map do |item|
+      images = t.media_items.where(kind: %w[event_logo pond_logo award_photo]).includes(:upload).order(:id).filter_map do |item|
         upload = item.upload
         next unless upload && !upload.secure?
         { id: item.id, kind: item.kind, caption: item.caption, url: Discourse.store.cdn_url(upload.url) }
@@ -668,10 +964,11 @@ module ::SoraeTournaments
       return live_detail(t, manage) if t.live?
       own = current_user && t.registrations.find_by(user_id: current_user.id)
       data = summary(t).merge(
-        rules: t.rules, prizes: t.prizes, can_manage: manage, logged_in: current_user.present?,
+        rules: t.rules, rules_blocks: rules_detail(t), change_logs: manage ? change_log_detail(t) : [], prizes: t.prizes, can_manage: manage, logged_in: current_user.present?,
         own_registration: own && row(own), registration_open: t.registration_open?,
         drawn: t.drawn_at.present?,
         can_edit: manage, can_edit_full: manage && t.status == "open" && !t.registrations.exists?,
+        can_edit_schedule: manage && t.schedule_editable?,
         seat_warning_minutes: t.seat_warning_minutes,
         participants: t.drawn_at ? t.approved.includes(:user).order(:seat).map { |r| row(r) } : [],
         results: t.status == "finished" ? ranked(t) : [],
@@ -685,7 +982,7 @@ module ::SoraeTournaments
     def weighing_row(r)
       photo = r.photo_upload
       {
-        id: r.id, seat: r.seat, weight_grams: r.weight_grams, species: r.species,
+        id: r.id, seat: r.seat, weight_grams: r.weight_grams, species: r.species, weighed_local: datetime_local(r.weighed_at),
         weighed_at: r.weighed_at.iso8601,
         time_label: datetime_display(r.weighed_at),
         qualified: r.qualified, qualification_note: r.qualification_note, weigh_note: r.weigh_note,
@@ -712,6 +1009,7 @@ module ::SoraeTournaments
       count_ranking = automatic[:count_ranking]
       count_by_seat = count_ranking.index_by { |r| r[:seat] }
       manual_results = t.manual_award_results || {}
+      prize_images = t.media_items.where(kind: "prize_photo").includes(:upload).index_by(&:award_key)
       awards = categories.map do |category|
         result = case category["kind"]
         when "biggest" then biggest && weighing_row(biggest)
@@ -721,7 +1019,9 @@ module ::SoraeTournaments
           value = manual_results[category["key"]]
           value && value.except("confirmed_by_id")
         end
-        category.merge("manual" => AwardConfiguration.manual?(category), "result" => result)
+        media = prize_images[category["key"]]
+        prize_photo = media && media.upload && !media.upload.secure? ? { id: media.id, url: Discourse.store.cdn_url(media.upload.url) } : nil
+        category.merge("manual" => AwardConfiguration.manual?(category), "result" => result, "prize_photo" => prize_photo)
       end
       seat_counts = valid.group(:seat).count
       best_by_seat = best.index_by(&:seat)
@@ -740,8 +1040,9 @@ module ::SoraeTournaments
       end
       last_entry = valid.order(id: :desc).first
       summary(t).merge(
-        rules: t.rules, prizes: t.prizes, can_manage: manage, can_edit: manage,
+        rules: t.rules, rules_blocks: rules_detail(t), change_logs: manage ? change_log_detail(t) : [], prizes: t.prizes, can_manage: manage, can_edit: manage,
         can_edit_full: manage && t.status == "open" && !t.weighings.exists? && !t.registrations.exists?,
+        can_edit_schedule: manage && t.schedule_editable?,
         seat_warning_minutes: t.seat_warning_minutes,
         manual_count: t.manual_count, occupied_count: occupied.size, vacant_count: t.capacity - occupied.size, award_mode: t.award_mode,
         award_biggest: t.award_biggest, award_smallest: t.award_smallest,

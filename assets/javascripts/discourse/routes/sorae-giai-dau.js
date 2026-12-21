@@ -6,12 +6,13 @@ export default class SoraeTournamentsRoute extends DiscourseRoute {
     id: { refreshModel: true },
     page: { refreshModel: true },
     tv: { refreshModel: true },
+    trash: { refreshModel: true },
   };
 
-  model({ id, page, tv }) {
+  model({ id, page, tv, trash }) {
     if (id && /^\d+$/.test(id)) {
       return ajax(`/giai-dau/${id}.json`).then((item) => ({ item, tv: tv === true || tv === "true" || tv === "1" }));
     }
-    return ajax("/giai-dau/list.json", { data: { page } });
+    return ajax("/giai-dau/list.json", { data: { page, trash: trash === true || trash === "true" ? "true" : "false" } });
   }
 }
