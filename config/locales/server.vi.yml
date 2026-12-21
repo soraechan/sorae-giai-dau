@@ -1,0 +1,4 @@
+vi:
+  site_settings:
+    sorae_giai_dau_bat: "Bật hệ thống giải đấu câu cá Sorae."
+    sorae_giai_dau_nhom_chu_ho: "Tên chính xác của nhóm Discourse được phép tạo giải. Quản trị viên luôn có quyền."

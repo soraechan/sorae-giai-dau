@@ -1,0 +1,303 @@
+import Component from "@glimmer/component";
+import { tracked } from "@glimmer/tracking";
+import { action } from "@ember/object";
+import { on } from "@ember/modifier";
+import { fn } from "@ember/helper";
+import { ajax } from "discourse/lib/ajax";
+import TournamentForm from "./sorae-giai-dau-form";
+
+const VND = new Intl.NumberFormat("vi-VN", { style: "currency", currency: "VND" });
+
+export default class TournamentBoard extends Component {
+  @tracked creating = false;
+  @tracked editing = false;
+  @tracked busy = false;
+  @tracked error = "";
+
+  get item() {
+    const t = this.args.model.item;
+    if (!t) {
+      return null;
+    }
+    const own = t.own_registration;
+    return {
+      ...t,
+      fee_label: t.fee_vnd ? VND.format(t.fee_vnd) : "Miễn phí",
+      can_register: t.logged_in && t.registration_open && (!own || own.status === "withdrawn"),
+      can_withdraw: t.status === "open" && own && ["pending", "approved"].includes(own.status),
+      is_open: t.status === "open",
+      can_draw: t.status === "closed" && !t.drawn,
+      can_start: t.status === "closed" && t.drawn,
+      is_running: t.status === "running",
+      is_finished: t.status === "finished",
+      can_cancel: ["open", "closed"].includes(t.status),
+      registrations: (t.registrations || []).map((r) => ({
+        ...r,
+        can_decide: t.status === "open" && r.status === "pending",
+        can_score: t.status === "running" && r.status === "approved",
+        has_final_score: t.status === "finished" && r.status === "approved",
+      })),
+    };
+  }
+
+  get items() {
+    return (this.args.model.items || []).map((t) => ({
+      ...t,
+      link: `/giai-dau?id=${t.id}`,
+      fee_label: t.fee_vnd ? VND.format(t.fee_vnd) : "Miễn phí",
+      fill: Math.round((t.approved_count / t.capacity) * 100),
+    }));
+  }
+
+  get previousPage() {
+    const page = this.args.model.page;
+    return page > 1 ? `/giai-dau?page=${page - 1}` : null;
+  }
+
+  get nextPage() {
+    return this.args.model.has_more ? `/giai-dau?page=${this.args.model.page + 1}` : null;
+  }
+
+  @action openCreate() {
+    this.creating = true;
+    this.error = "";
+  }
+
+  @action openEdit() {
+    this.editing = true;
+    this.error = "";
+  }
+
+  @action cancelForm() {
+    this.creating = false;
+    this.editing = false;
+    this.error = "";
+  }
+
+  async execute(url, data, method = "POST", onSuccess = () => window.location.reload()) {
+    if (this.busy) {
+      return;
+    }
+    this.busy = true;
+    this.error = "";
+    try {
+      const response = await ajax(url, { type: method, data });
+      onSuccess(response);
+    } catch (error) {
+      const details = error?.jqXHR?.responseJSON || error?.responseJSON;
+      this.error = details?.errors?.join(". ") || "Không thực hiện được thao tác. Vui lòng thử lại hoặc kiểm tra quyền quản lý.";
+    } finally {
+      this.busy = false;
+    }
+  }
+
+  @action save(event) {
+    event.preventDefault();
+    const tournament = Object.fromEntries(new FormData(event.currentTarget));
+    if (this.editing) {
+      this.execute(`/giai-dau/${this.item.id}.json`, { tournament }, "PUT");
+    } else {
+      this.execute("/giai-dau/create.json", { tournament }, "POST", (data) => {
+        window.location.assign(`/giai-dau?id=${data.id}`);
+      });
+    }
+  }
+
+  @action register() {
+    this.execute(`/giai-dau/${this.item.id}/register.json`, {});
+  }
+
+  @action withdraw() {
+    if (window.confirm("Bạn muốn hủy đăng ký giải đấu?")) {
+      this.execute(`/giai-dau/${this.item.id}/withdraw.json`, {});
+    }
+  }
+
+  @action decide(registrationId, decision) {
+    this.execute(`/giai-dau/${this.item.id}/registrations/${registrationId}/decision.json`, { decision });
+  }
+
+  @action transition(target) {
+    const messages = {
+      closed: "Chốt danh sách? Các đăng ký còn chờ duyệt sẽ bị từ chối. Không thể mở lại trong bản này.",
+      running: "Bắt đầu thi đấu?",
+      finished: "Công bố bảng xếp hạng? Kết quả sẽ không còn chỉnh sửa được.",
+      cancelled: "Hủy giải đấu? Thao tác này không thể hoàn tác.",
+    };
+    if (window.confirm(messages[target])) {
+      this.execute(`/giai-dau/${this.item.id}/transition.json`, { target });
+    }
+  }
+
+  @action draw() {
+    if (window.confirm("Bốc thăm ngẫu nhiên số ghế từ 1 đến số lượng cần thủ được duyệt? Chỉ thực hiện một lần.")) {
+      this.execute(`/giai-dau/${this.item.id}/draw.json`, {});
+    }
+  }
+
+  @action score(registrationId, event) {
+    event.preventDefault();
+    const data = Object.fromEntries(new FormData(event.currentTarget));
+    this.execute(`/giai-dau/${this.item.id}/registrations/${registrationId}/result.json`, data);
+  }
+
+  <template>
+    <section class="sorae-giai-dau">
+      <div class="sorae-top">
+        <a href="/giai-dau" class="sorae-kicker">Giải đấu câu cá</a>
+        {{#unless this.item}}
+          {{#if @model.can_create}}
+            {{#unless this.creating}}
+              <button type="button" class="btn btn-primary" {{on "click" this.openCreate}}>+ Tạo giải đấu</button>
+            {{/unless}}
+          {{/if}}
+        {{/unless}}
+      </div>
+
+      {{#if this.error}}
+        <div class="sorae-error" role="alert">{{this.error}}</div>
+      {{/if}}
+
+      {{#if this.creating}}
+        <TournamentForm @onSave={{this.save}} @onCancel={{this.cancelForm}} @busy={{this.busy}} />
+      {{else if this.editing}}
+        <TournamentForm @item={{this.item}} @onSave={{this.save}} @onCancel={{this.cancelForm}} @busy={{this.busy}} />
+      {{else if this.item}}
+        <div class="sorae-hero">
+          <div class="sorae-status" data-status={{this.item.status}}>{{this.item.status_label}}</div>
+          <h1>{{this.item.title}}</h1>
+          <p class="sorae-location">{{this.item.pond_name}} · {{this.item.address}}</p>
+          <div class="sorae-hero-grid">
+            <div><span>Thời gian bắt đầu</span><strong>{{this.item.starts_label}}</strong></div>
+            <div><span>Kết thúc</span><strong>{{this.item.ends_label}}</strong></div>
+            <div><span>Hình thức</span><strong>{{this.item.fishing_type}}</strong></div>
+            <div><span>Lệ phí</span><strong>{{this.item.fee_label}}</strong></div>
+            <div><span>Đã xác nhận</span><strong>{{this.item.approved_count}} / {{this.item.capacity}} cần thủ</strong></div>
+            <div><span>Chủ giải</span><strong>@{{this.item.owner}}</strong></div>
+          </div>
+          <div class="sorae-actions">
+            {{#if this.item.can_register}}
+              <button class="btn btn-primary" type="button" disabled={{this.busy}} {{on "click" this.register}}>Đăng ký tham gia</button>
+            {{/if}}
+            {{#if this.item.own_registration}}
+              <span class="sorae-own">Đăng ký của bạn: {{this.item.own_registration.status_label}}</span>
+            {{/if}}
+            {{#if this.item.can_withdraw}}
+              <button class="btn" type="button" disabled={{this.busy}} {{on "click" this.withdraw}}>Hủy đăng ký</button>
+            {{/if}}
+            {{#unless this.item.logged_in}}
+              {{#if this.item.registration_open}}
+                <a class="btn btn-primary" href="/login">Đăng nhập để tham gia</a>
+              {{/if}}
+            {{/unless}}
+          </div>
+        </div>
+        <div class="sorae-detail-grid">
+          <article class="sorae-panel"><h2>Điều lệ thi đấu</h2><p class="sorae-pre">{{this.item.rules}}</p></article>
+          <article class="sorae-panel"><h2>Giải thưởng</h2><p class="sorae-pre">{{if this.item.prizes this.item.prizes "Chủ giải chưa công bố."}}</p></article>
+        </div>
+
+        {{#if this.item.can_manage}}
+          <article class="sorae-panel sorae-manage">
+            <h2>Quản lý giải đấu</h2>
+            <div class="sorae-actions">
+              {{#if this.item.can_edit}}<button class="btn" type="button" {{on "click" this.openEdit}}>Chỉnh sửa</button>{{/if}}
+              {{#if this.item.is_open}}<button class="btn btn-primary" type="button" disabled={{this.busy}} {{on "click" (fn this.transition "closed")}}>Chốt danh sách</button>{{/if}}
+              {{#if this.item.can_draw}}<button class="btn btn-primary" type="button" disabled={{this.busy}} {{on "click" this.draw}}>Bốc thăm vị trí</button>{{/if}}
+              {{#if this.item.can_start}}<button class="btn btn-primary" type="button" disabled={{this.busy}} {{on "click" (fn this.transition "running")}}>Bắt đầu thi đấu</button>{{/if}}
+              {{#if this.item.is_running}}<button class="btn btn-primary" type="button" disabled={{this.busy}} {{on "click" (fn this.transition "finished")}}>Công bố kết quả</button>{{/if}}
+              {{#if this.item.can_cancel}}<button class="btn btn-danger" type="button" disabled={{this.busy}} {{on "click" (fn this.transition "cancelled")}}>Hủy giải</button>{{/if}}
+            </div>
+            {{#if this.item.is_open}}
+              <p class="sorae-note">Duyệt cần thủ sau khi kiểm tra thông tin/lệ phí thủ công. Chốt danh sách sẽ từ chối toàn bộ đăng ký chưa duyệt.</p>
+            {{/if}}
+            {{#if this.item.is_running}}
+              <p class="sorae-note">Nhập kết quả theo gram và số cá cho từng người. Không có cá nhập 0 và 0. Phải lưu tất cả trước khi công bố.</p>
+            {{/if}}
+            <div class="sorae-table-scroll">
+              <table class="sorae-table">
+                <thead><tr><th>Cần thủ</th><th>Đăng ký</th><th>Vị trí</th><th>Thao tác / Kết quả</th></tr></thead>
+                <tbody>
+                  {{#each this.item.registrations as |r|}}
+                    <tr>
+                      <td>@{{r.username}}</td><td>{{r.status_label}}</td><td>{{r.seat}}</td>
+                      <td>
+                        {{#if r.can_decide}}
+                          <div class="sorae-actions">
+                            <button class="btn btn-primary" disabled={{this.busy}} type="button" {{on "click" (fn this.decide r.id "approved")}}>Duyệt</button>
+                            <button class="btn" disabled={{this.busy}} type="button" {{on "click" (fn this.decide r.id "rejected")}}>Từ chối</button>
+                          </div>
+                        {{else if r.can_score}}
+                          <form class="sorae-score-form" {{on "submit" (fn this.score r.id)}}>
+                            <label>Gram<input name="weight_grams" type="number" required min="0" max="1000000" step="1" value={{r.weight_grams}} /></label>
+                            <label>Số cá<input name="fish_count" type="number" required min="0" max="100000" step="1" value={{r.fish_count}} /></label>
+                            <button class="btn btn-primary" type="submit" disabled={{this.busy}}>Lưu</button>
+                          </form>
+                        {{else}}
+                          {{#if r.has_final_score}}{{r.weight_grams}} g · {{r.fish_count}} cá{{/if}}
+                        {{/if}}
+                      </td>
+                    </tr>
+                  {{else}}
+                    <tr><td colspan="4">Chưa có ai đăng ký.</td></tr>
+                  {{/each}}
+                </tbody>
+              </table>
+            </div>
+          </article>
+        {{/if}}
+
+        {{#if this.item.drawn}}
+          <article class="sorae-panel">
+            <h2>Vị trí câu đã bốc thăm</h2>
+            <div class="sorae-seat-grid">
+              {{#each this.item.participants as |p|}}
+                <div class="sorae-seat"><strong>{{p.seat}}</strong><span>@{{p.username}}</span></div>
+              {{/each}}
+            </div>
+          </article>
+        {{/if}}
+        {{#if this.item.is_finished}}
+          <article class="sorae-panel sorae-results">
+            <h2>Bảng xếp hạng chung cuộc</h2>
+            <p class="sorae-note">Xếp theo tổng trọng lượng, tiếp đến số cá. Bằng cả hai thì đồng hạng.</p>
+            <div class="sorae-table-scroll">
+              <table class="sorae-table">
+                <thead><tr><th>Hạng</th><th>Cần thủ</th><th>Vị trí</th><th>Trọng lượng (g)</th><th>Số cá</th></tr></thead>
+                <tbody>
+                  {{#each this.item.results as |r|}}
+                    <tr><td><strong>{{r.rank}}</strong></td><td>@{{r.username}}</td><td>{{r.seat}}</td><td>{{r.weight_grams}}</td><td>{{r.fish_count}}</td></tr>
+                  {{/each}}
+                </tbody>
+              </table>
+            </div>
+          </article>
+        {{/if}}
+      {{else}}
+        <div class="sorae-list-header">
+          <h1>Giải đấu câu cá</h1>
+          <p>Tìm giải đấu, đăng ký tham gia và theo dõi kết quả.</p>
+        </div>
+        <div class="sorae-list">
+          {{#each this.items as |t|}}
+            <article class="sorae-card">
+              <div class="sorae-card-top"><span class="sorae-status" data-status={{t.status}}>{{t.status_label}}</span><span class="sorae-muted">{{t.fishing_type}}</span></div>
+              <h2><a href={{t.link}}>{{t.title}}</a></h2>
+              <p class="sorae-location">{{t.pond_name}} · {{t.address}}</p>
+              <p>{{t.starts_label}}</p>
+              <div class="sorae-card-bottom"><strong>{{t.fee_label}}</strong><span>{{t.approved_count}} / {{t.capacity}} cần thủ</span></div>
+              <progress value={{t.approved_count}} max={{t.capacity}} aria-label="Số cần thủ đã xác nhận"></progress>
+              <a class="sorae-card-link" href={{t.link}}>Xem giải đấu →</a>
+            </article>
+          {{else}}
+            <div class="sorae-empty"><h2>Chưa có giải đấu</h2><p>Giải đấu sẽ xuất hiện tại đây sau khi chủ hồ công bố.</p></div>
+          {{/each}}
+        </div>
+        <nav class="sorae-pagination" aria-label="Phân trang">
+          {{#if this.previousPage}}<a class="btn" href={{this.previousPage}}>Trang trước</a>{{/if}}
+          {{#if this.nextPage}}<a class="btn" href={{this.nextPage}}>Trang sau</a>{{/if}}
+        </nav>
+      {{/if}}
+    </section>
+  </template>
+}

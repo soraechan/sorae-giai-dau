@@ -1,0 +1,4 @@
+en:
+  site_settings:
+    sorae_giai_dau_bat: "Enable Sorae fishing tournaments."
+    sorae_giai_dau_nhom_chu_ho: "Exact name of the Discourse group allowed to create tournaments. Admins are always allowed."
