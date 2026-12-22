@@ -10,6 +10,7 @@ import TournamentMedia from "./sorae-tournament-media";
 import ShareTournament from "./sorae-share-tournament";
 import RulesContent from "./sorae-rules-content";
 import TournamentQR from "./sorae-tournament-qr";
+import Privacy from "./sorae-privacy";
 import ChangeLog from "./sorae-change-log";
 
 const VND = new Intl.NumberFormat("vi-VN", { style: "currency", currency: "VND" });
@@ -31,7 +32,7 @@ export default class TournamentBoard extends Component {
     const own = t.own_registration;
     return {
       ...t,
-      fee_label: t.fee_text || (t.fee_vnd ? VND.format(t.fee_vnd) : "Miễn phí"),
+      fee_label: t.display?.location === false ? "" : t.fee_text || (t.fee_vnd ? VND.format(t.fee_vnd) : "Miễn phí"),
       is_live: t.mode === "live",
       can_register: t.logged_in && t.registration_open && (!own || own.status === "withdrawn"),
       can_withdraw: t.status === "open" && own && ["pending", "approved"].includes(own.status),
@@ -55,7 +56,7 @@ export default class TournamentBoard extends Component {
     return (this.args.model.items || []).map((t) => ({
       ...t,
       link: t.public_path || `/giai-dau?id=${t.id}`,
-      fee_label: t.fee_text || (t.fee_vnd ? VND.format(t.fee_vnd) : "Miễn phí"),
+      fee_label: t.display?.location === false ? "" : t.fee_text || (t.fee_vnd ? VND.format(t.fee_vnd) : "Miễn phí"),
       fill: Math.round((t.approved_count / t.capacity) * 100),
     }));
   }
@@ -133,7 +134,8 @@ export default class TournamentBoard extends Component {
     this.busy = true;
     this.error = "";
     try {
-      const response = await ajax(url, { type: method, data });
+      const access = new URLSearchParams(window.location.search).get("access");
+      const response = await ajax(url, { type: method, data: {...data, ...(access ? {access} : {})} });
       onSuccess(response);
     } catch (error) {
       const details = error?.jqXHR?.responseJSON || error?.responseJSON;
@@ -232,6 +234,7 @@ export default class TournamentBoard extends Component {
         <div class="sorae-error" role="alert">{{this.error}}</div>
       {{/if}}
 
+      {{#if this.item.can_manage}}{{#unless @model.tv}}{{#unless this.editing}}<Privacy @item={{this.item}} />{{/unless}}{{/unless}}{{/if}}
       {{#if this.copying}}
         <form class="sorae-form" {{on "submit" this.copyTournament}}>
           <h2>Sao chép giải đấu</h2>
@@ -258,16 +261,16 @@ export default class TournamentBoard extends Component {
             {{#if this.item.event_logo.url}}<img src={{this.item.event_logo.url}} alt="Logo giải câu" />{{/if}}
             <div><h1>{{this.item.title}}</h1>
               <p class="sorae-location">{{#if this.item.pond_path}}<a href={{this.item.pond_path}}>{{this.item.pond_name}}</a>{{else}}{{this.item.pond_name}}{{/if}} · {{this.item.address}}</p>
-              <ShareTournament @id={{this.item.id}} @path={{this.item.public_path}} @title={{this.item.title}} />
+              {{#if this.item.share_path}}<ShareTournament @id={{this.item.id}} @path={{this.item.share_path}} @title={{this.item.title}} />{{/if}}
             </div>
           </div>
           <div class="sorae-hero-grid">
-            <div><span>Thời gian bắt đầu</span><strong>{{this.item.starts_label}}</strong></div>
-            <div><span>Kết thúc</span><strong>{{this.item.ends_label}}</strong></div>
-            <div><span>Hình thức</span><strong>{{this.item.fishing_type}}</strong></div>
-            <div><span>Lệ phí</span><strong class="sorae-fee-text">{{this.item.fee_label}}</strong></div>
-            <div><span>Đã xác nhận</span><strong>{{this.item.approved_count}} / {{this.item.capacity}} cần thủ</strong></div>
-            <div><span>Chủ giải</span><strong>@{{this.item.owner}}</strong></div>
+            {{#if this.item.display.schedule}}<div><span>Thời gian bắt đầu</span><strong>{{this.item.starts_label}}</strong></div>{{/if}}
+            {{#if this.item.display.schedule}}<div><span>Kết thúc</span><strong>{{this.item.ends_label}}</strong></div>{{/if}}
+            {{#if this.item.display.location}}<div><span>Hình thức</span><strong>{{this.item.fishing_type}}</strong></div>{{/if}}
+            {{#if this.item.display.location}}<div><span>Lệ phí</span><strong class="sorae-fee-text">{{this.item.fee_label}}</strong></div>{{/if}}
+            {{#if this.item.display.booked}}<div><span>Đã xác nhận</span><strong>{{this.item.approved_count}} / {{this.item.capacity}} cần thủ</strong></div>{{/if}}
+            {{#if this.item.display.identity}}<div><span>Chủ giải</span><strong>@{{this.item.owner}}</strong></div>{{/if}}
           </div>
           <div class="sorae-actions">
             {{#if this.item.can_register}}
@@ -287,8 +290,8 @@ export default class TournamentBoard extends Component {
           </div>
         </div>
         <div class="sorae-detail-grid">
-          <article class="sorae-panel"><h2>Điều lệ thi đấu</h2><RulesContent @plain={{this.item.rules}} @blocks={{this.item.rules_blocks}} @html={{this.item.rules_html}} /></article>
-          <article class="sorae-panel"><h2>Giải thưởng</h2><p class="sorae-pre">{{if this.item.prizes this.item.prizes "Chủ giải chưa công bố."}}</p></article>
+          {{#if this.item.display.rules}}<article class="sorae-panel"><h2>Điều lệ thi đấu</h2><RulesContent @plain={{this.item.rules}} @blocks={{this.item.rules_blocks}} @html={{this.item.rules_html}} /></article>{{/if}}
+          {{#if this.item.display.awards}}<article class="sorae-panel"><h2>Giải thưởng</h2><p class="sorae-pre">{{if this.item.prizes this.item.prizes "Chủ giải chưa công bố."}}</p></article>{{/if}}
         </div>
 
         {{#if this.item.can_manage}}
@@ -345,7 +348,7 @@ export default class TournamentBoard extends Component {
 
         {{#if this.item.can_manage}}<ChangeLog @entries={{this.item.change_logs}} />{{/if}}
         <TournamentMedia @data={{this.item}} @manage={{this.item.can_manage}} @onRefresh={{this.reloadMedia}} />
-        {{#if this.item.drawn}}
+        {{#if this.item.display.seats}}{{#if this.item.drawn}}
           <article class="sorae-panel">
             <h2>Vị trí câu đã bốc thăm</h2>
             <div class="sorae-seat-grid">
@@ -355,7 +358,7 @@ export default class TournamentBoard extends Component {
             </div>
           </article>
         {{/if}}
-        {{#if this.item.is_finished}}
+        {{/if}}{{#if this.item.display.ranking}}{{#if this.item.is_finished}}
           <article class="sorae-panel sorae-results">
             <h2>Bảng xếp hạng chung cuộc</h2>
             <p class="sorae-note">Xếp theo tổng trọng lượng, tiếp đến số cá. Bằng cả hai thì đồng hạng.</p>
@@ -370,6 +373,7 @@ export default class TournamentBoard extends Component {
               </table>
             </div>
           </article>
+        {{/if}}
         {{/if}}
       {{else}}
         <div class="sorae-list-header">
@@ -390,8 +394,8 @@ export default class TournamentBoard extends Component {
               <h2>{{#if @model.trash}}{{t.title}}{{else}}<a href={{t.link}}>{{t.title}}</a>{{/if}}</h2>
               <p class="sorae-location">{{#if t.pond_path}}<a href={{t.pond_path}}>{{t.pond_name}}</a>{{else}}{{t.pond_name}}{{/if}} · {{t.address}}</p>
               <p>{{t.starts_label}}</p>
-              <div class="sorae-card-bottom"><strong class="sorae-fee-text">{{t.fee_label}}</strong><span>{{t.approved_count}} / {{t.capacity}} đã đặt</span></div>
-              <progress value={{t.approved_count}} max={{t.capacity}} aria-label="Số cần thủ đã xác nhận"></progress>
+              <div class="sorae-card-bottom"><strong class="sorae-fee-text">{{t.fee_label}}</strong>{{#if t.display.booked}}<span>{{t.approved_count}} đã đặt{{#if t.display.capacity}} / {{t.capacity}}{{/if}}</span>{{/if}}</div>
+              {{#if t.display.booked}}{{#if t.display.capacity}}<progress value={{t.approved_count}} max={{t.capacity}} aria-label="Số cần thủ đã xác nhận"></progress>{{/if}}{{/if}}
               {{#if @model.trash}}
                 <p class="sorae-muted">Đã xóa: {{t.deleted_label}}</p>
                 <button type="button" class="btn" disabled={{this.busy}} {{on "click" (fn this.restoreTournament t.id t.title)}}>Khôi phục</button>

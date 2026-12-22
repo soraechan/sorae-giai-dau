@@ -14,6 +14,8 @@ import ShareTournament from "./sorae-share-tournament";
 import RulesContent from "./sorae-rules-content";
 import PrizePhoto from "./sorae-prize-photo";
 import ChangeLog from "./sorae-change-log";
+import SpontaneousGifts from "./sorae-spontaneous-gifts";
+import { uploadWeighing } from "../lib/sorae-upload-progress";
 import Gifts from "./sorae-gifts";
 import TournamentQR from "./sorae-tournament-qr";
 
@@ -50,6 +52,48 @@ export default class LiveBoard extends Component {
     this.rotation = setInterval(() => { if(this.tvRotate) { this.nextTV(); } }, this.tvSeconds * 1000);
   }
   @tracked showReservation = false;
+  @tracked seatSearch = "";
+  @tracked seatFilter = "all";
+  @tracked receiveOpen = false;
+  @tracked moveOpen = false;
+  @tracked seatHistoryOpen = false;
+  @tracked uploadProgress = null;
+  @tracked uploadFailed = false;
+  weighOptions = [];
+  weighKey = null;
+  get display() { return this.data.display || {}; }
+  get showAwards() { return this.data.competition && this.display.awards; }
+  get showRanking() { return this.data.competition && this.display.ranking; }
+  get showSeats() { return this.display.seats; }
+  get showHistory() { return this.display.history; }
+  get canShare() { return Boolean(this.data.share_path); }
+  get sharePath() { return this.data.share_path; }
+  get visibleSeats() {
+    return this.seats.filter(s=>(!this.seatSearch || String(s.number).includes(this.seatSearch)) &&
+      (this.seatFilter==="all" || (this.seatFilter==="empty"&&!s.occupied&&!s.reserved) ||
+      (this.seatFilter==="occupied"&&s.occupied) || (this.seatFilter==="reserved"&&s.reserved) ||
+      (this.seatFilter==="expired"&&s.expired) || (this.seatFilter==="fish"&&s.count)));
+  }
+  @action searchSeat(e) { this.seatSearch=e.target.value.trim(); }
+  @action filterSeat(e) { this.seatFilter=e.target.value; }
+  @action toggleReceive() { this.receiveOpen=!this.receiveOpen; }
+  @action toggleMove() { this.moveOpen=!this.moveOpen; }
+  @action toggleSeatHistory() { this.seatHistoryOpen=!this.seatHistoryOpen; }
+  get canMove() { return this.canManageSeats && (this.currentSeat?.reserved || (this.currentSeat?.occupied && !this.data.competition)); }
+  @action moveSeat(e) {
+    e.preventDefault();
+    if(!this.canMove) return;
+    const target=Number(new FormData(e.currentTarget).get("target_seat"));
+    if(!target || !window.confirm(`Chuyển sang ô ${target}?`)) return;
+    const seat=this.currentSeat.number, seat_action=this.currentSeat.reserved?"move_reservation":"move";
+    this.perform(async()=>{await ajax(`/giai-dau/${this.data.id}/seat-status.json`,{type:"POST",data:{seat,seat_action,target_seat:target}});this.activeSeat=target;this.moveOpen=false;});
+  }
+  get progressPercent() { const p=this.uploadProgress;return p?.stage==="processing"||p?.stage==="done"?100:p?.total?Math.min(100,Math.floor(p.loaded/p.total*100)):0; }
+  get progressLabel() { return this.uploadFailed?"Chưa xác nhận lưu – hãy thử lại":({upload:"Đang tải dữ liệu",processing:"Đã truyền dữ liệu – máy chủ đang lưu ảnh và kết quả",done:"Đã lưu thành công"})[this.uploadProgress?.stage]; }
+  get progressBytes() {const p=this.uploadProgress;return p?.total?`${Math.round(p.loaded/1024)} / ${Math.round(p.total/1024)} KB dữ liệu gửi`:""; }
+  get progressSpeed() { const p=this.uploadProgress;return p?.stage==="upload"&&p.speed?`${(p.speed/1024).toFixed(1)} KB/s`:"—"; }
+  get progressETA() { const p=this.uploadProgress;return p?.stage==="upload"&&p.speed&&p.total?`${Math.ceil((p.total-p.loaded)/p.speed)} giây`:"—"; }
+
   alerted = new Set();
   photoSequence = 0;
   sequence = 0;
@@ -83,18 +127,16 @@ export default class LiveBoard extends Component {
   get reportPath() { return `/giai-dau/${this.data.id}/report.csv`; }
   get tv() { return this.args.tv; }
   get detailLink() { return this.data.public_path || `/giai-dau?id=${this.data.id}`; }
-  get tvLink() { return this.detailLink + (this.detailLink.includes("?") ? "&" : "?") + "tv=true"; }
+  get tvLink() { const path=this.sharePath || this.detailLink; return path + (path.includes("?") ? "&" : "?") + "tv=true"; }
   get isOpen() { return this.data.status === "open"; }
   get isRunning() { return this.data.status === "running"; }
   get isFinished() { return this.data.status === "finished"; }
   get isSettling() { return this.data.status === "settling"; }
   get canSeatReport() { return this.canReport; }
-  get showGiftSection() { return this.showManage || Boolean(this.data.gifts?.length); }
+  get showGiftSection() { return this.showManage || Boolean(this.data.gifts?.length || this.data.spontaneous_gifts?.length); }
   get showGalleryLink() { return this.showManage || Boolean(this.data.award_photos?.length); }
   get tvPages() {
-    return this.data.competition || this.data.gifts?.length
-      ? ["awards", "ranking", "seats", "gallery"]
-      : ["ranking", "seats", "gallery"];
+    return [...(this.showAwards || this.showGiftSection ? ["awards"] : []), ...(this.showRanking || this.showHistory ? ["ranking"] : []), ...(this.showSeats ? ["seats"] : []), "gallery"];
   }
   get tvPage() { return this.tv ? this.tvPages[this.tvIndex % this.tvPages.length] : "all"; }
   get tvPageLabel() { return {awards:"Giải thưởng và quà tặng",ranking:"Xếp hạng và nhật ký",seats:"Sơ đồ ô câu",gallery:"Ảnh và mã QR"}[this.tvPage]; }
@@ -158,11 +200,11 @@ export default class LiveBoard extends Component {
     });
   }
   get ranking() {
-    const rows = this.data.ranking.map((r) => this.decorate(r));
+    const rows = (this.data.ranking || []).map((r) => this.decorate(r));
     return this.tv ? rows.slice(0, 10) : rows;
   }
   get history() {
-    const rows = this.data.history.map((r) => ({
+    const rows = (this.data.history || []).map((r) => ({
       ...this.decorate(r),
       can_void: this.showManage && (this.isRunning || this.isSettling || this.isFinished) && !r.voided,
     }));
@@ -170,23 +212,24 @@ export default class LiveBoard extends Component {
   }
   get seats() {
     const medals = { 1: "🥇 1", 2: "🥈 2", 3: "🥉 3" };
-    return this.data.seats.map((s) => ({
+    return (this.data.seats || []).map((s) => ({
       ...this.sessionInfo(s),
       ...s,
       weight_label: s.weight_grams != null ? formatKg(s.weight_grams) : "",
       min_label: s.min_weight_grams != null ? formatKg(s.min_weight_grams) : "",
       rank_badge: medals[s.top_rank] || "",
       latest: s.number === this.data.latest_seat,
+      has_gift: (this.data.spontaneous_gifts || []).some(g=>g.seat===s.number&&!g.cancelled) || (this.data.gifts||[]).some(g=>(g.grants||[]).some(r=>r.seat===s.number)),
       selected: s.number === this.activeSeat,
       selected_for_weigh: s.number === this.draftSeat,
       option_label: `Ô ${s.number}${s.angler_label ? " · " + s.angler_label : ""}`,
       photo_label: `Xem ảnh đối chứng ô ${s.number}`,
-      aria_label: `Ô ${s.number}, ${s.occupied ? "có người ngồi" : s.reserved ? "đã đặt trước" : "trống"}, ${s.count} lượt cân${s.top_rank ? ", hạng " + s.top_rank : ""}${s.min_weight_grams != null ? ", cá nhỏ nhất" : ""}`,
+      aria_label: `Ô ${s.number}${this.display.booked ? ", "+(s.occupied ? "có người ngồi" : s.reserved ? "đã đặt trước" : "trống") : ""}${this.display.fish_count ? ", "+s.count+" lượt cân" : ""}${s.top_rank ? ", hạng " + s.top_rank : ""}${s.min_weight_grams != null ? ", cá nhỏ nhất" : ""}`,
     }));
   }
 
   sessionInfo(s) {
-    if (!this.showManage || !s.occupied || !this.canManageSeats) { return {}; }
+    if (!this.display.sessions || !s.occupied) { return {}; }
     if (!s.session_ends_iso) { return { session_state: "missing", session_label: "Chưa có giờ hết ca" }; }
     const end = Date.parse(s.session_ends_iso);
     if (s.session_starts_iso && Date.parse(s.session_starts_iso) > this.now + this.offset) { return { session_state: "upcoming", session_label: "Chờ vào ca", session_clock: formatTime(s.session_ends_iso) }; }
@@ -266,8 +309,8 @@ export default class LiveBoard extends Component {
     this.activeSeat = n;
     this.sessionMode = "";
     this.showReservation = false;
-    this.refresh();
-    requestAnimationFrame(() => document.getElementById("sorae-seat-detail")?.scrollIntoView({ behavior: "smooth", block: "center" }));
+    this.receiveOpen=false;this.moveOpen=false;this.seatHistoryOpen=false;
+    this.refresh(true);
   }
   @action refreshMedia() { return this.refresh(true); }
 
@@ -277,13 +320,16 @@ export default class LiveBoard extends Component {
   get nonOccupiedSeats() { return this.seats.filter((s) => !s.occupied); }
   get canManageSeats() { return this.showManage && (this.isOpen || this.isRunning); }
   get canReport() { return this.showManage && (this.isRunning || this.isSettling); }
+  get weighLocked() { return this.busy || this.uploadFailed; }
+  get seatHistory() { return this.history.filter(r=>r.seat===this.activeSeat); }
   get submittingPhoto() { return this.busy || this.photoBusy; }
   get noMoveTargets() { return this.vacantSeats.length === 0; }
   get missingDraftSeat() { return this.draftSeat == null; }
   get seatEvents() {
-    const names = { check_in: "Nhận ô", move: "Đổi ô (lịch sử cũ)", check_out: "Trả ô", edit_session: "Sửa giờ ca", extend_session: "Nối ca", new_session: "Nhận ca mới", reserve: "Đặt trước", unreserve: "Hủy đặt trước" };
-    return (this.data.seat_events || []).map((e) => ({ ...e, label: names[e.action] }));
+    const names = { check_in: "Nhận ô", move: "Đổi ô", move_reservation: "Đổi ô đặt trước", check_out: "Trả ô", edit_session: "Sửa giờ ca", extend_session: "Nối ca", new_session: "Nhận ca mới", reserve: "Đặt trước", unreserve: "Hủy đặt trước" };
+    return (this.data.seat_events || []).map((e) => ({ ...e, label: names[e.action], selected:e.seat===this.activeSeat || e.target_seat===this.activeSeat }));
   }
+  get totalWeight() { return formatKg(this.data.total_grams); }
   get fee() { return this.data.fee_text || (this.data.fee_vnd ? this.data.fee_vnd.toLocaleString("vi-VN") + " đ/người" : "Chưa thu phí"); }
   get endClock() { return formatTime(this.data.ends_at_iso); }
   get startClock() { return formatTime(this.data.starts_at_iso); }
@@ -291,14 +337,19 @@ export default class LiveBoard extends Component {
     if (this.isFinished) { return this.data.competition ? "Đã trao giải" : "Đã hoàn tất"; }
     if (this.isSettling) { return "Đang tổng kết"; }
     if (this.data.status === "cancelled") { return "Đã hủy"; }
-    const remaining = Math.max(0, Math.floor((Date.parse(this.data.ends_at_iso) - (this.now + this.offset)) / 1000));
-    if (!remaining) { return "Hết giờ dự kiến"; }
-    if (this.isOpen && Date.parse(this.data.starts_at_iso) > this.now + this.offset) { return "Chưa bắt đầu"; }
-    const hh = String(Math.floor(remaining / 3600)).padStart(2, "0");
-    const mm = String(Math.floor(remaining % 3600 / 60)).padStart(2, "0");
-    const ss = String(remaining % 60).padStart(2, "0");
-    return `${hh}:${mm}:${ss}`;
+    const start = Date.parse(this.data.starts_at_iso);
+    const now = this.now + this.offset;
+    const deadline = this.isOpen && start > now ? start : Date.parse(this.data.ends_at_iso);
+    if(!Number.isFinite(deadline)) return "—";
+    const remaining = Math.max(0,Math.floor((deadline-now)/1000));
+    if(!remaining) return "Hết giờ dự kiến";
+    const days=Math.floor(remaining/86400);
+    const hh=String(Math.floor(remaining%86400/3600)).padStart(2,"0");
+    const mm=String(Math.floor(remaining%3600/60)).padStart(2,"0");
+    const ss=String(remaining%60).padStart(2,"0");
+    return (days ? days+" ngày " : "")+`${hh}:${mm}:${ss}`;
   }
+  get timerLabel() { return this.isFinished?"Kết quả chính thức":this.isOpen&&Date.parse(this.data.starts_at_iso)>this.now+this.offset?"Bắt đầu sau":"Thời gian còn lại"; }
   get rankingTitle() { return this.data.ranking_smallest ? "Xếp hạng cá nhỏ theo ô" : "Xếp hạng cá lớn theo ô"; }
   get selectedSeatLabel() { return this.activeSeat ? `Nhật ký ô ${this.activeSeat}` : "Nhật ký cân cá mới nhất"; }
   get eligibleText() {
@@ -313,10 +364,10 @@ export default class LiveBoard extends Component {
   }
 
   async refresh(force = false) {
-    if (this.isDestroying || this.isDestroyed || (this.busy && !force)) { return; }
+    if (this.isDestroying || this.isDestroyed || ((this.busy || this.showWeigh || (this.showManage && this.activeSeat)) && !force)) { return; }
     const seq = ++this.sequence;
     try {
-      const result = await ajax(`/giai-dau/${this.data.id}.json`, { data: this.activeSeat ? { seat: this.activeSeat } : {} });
+      const result = await ajax(`/giai-dau/${this.data.id}.json`, { data: { ...(this.activeSeat ? {seat:this.activeSeat}:{}), access:new URLSearchParams(window.location.search).get("access"), tv:this.tv?"true":"false" } });
       if (seq !== this.sequence || this.isDestroying || this.isDestroyed) { return; }
       const previous = this.lastId;
       this.lastId = result.latest_id || 0;
@@ -386,13 +437,18 @@ export default class LiveBoard extends Component {
     this.draftSeat = found?.number || this.occupiedSeats[0]?.number || null;
     this.clearPhoto();
     this.error = "";
+    this.weighOptions = this.seats.map(s=>({number:s.number, label:s.option_label,initial:s.number===this.draftSeat}));
+    this.weighKey=globalThis.crypto?.randomUUID?.() || (Date.now().toString(36)+"-"+Math.random().toString(36).slice(2)+"-"+Math.random().toString(36).slice(2));
+    this.uploadProgress=null;this.uploadFailed=false;this.pendingWeighPayload=null;
     this.showWeigh = true;
     requestAnimationFrame(() => document.getElementById("sorae-weigh-seat")?.focus());
   }
 
   @action closeWeigh() {
     if (this.busy) { return; }
+    if (this.uploadFailed && !window.confirm("Chưa xác nhận lưu. Hãy kiểm tra nhật ký trước khi báo lại để tránh ghi trùng. Đóng?")) return;
     this.showWeigh = false;
+    this.uploadProgress=null;this.uploadFailed=false;this.pendingWeighPayload=null;
     this.error = "";
     this.clearPhoto();
     requestAnimationFrame(() => document.getElementById("sorae-report-fab")?.focus());
@@ -464,14 +520,16 @@ export default class LiveBoard extends Component {
     const fd = new FormData(event.currentTarget);
     fd.delete("camera_photo");
     fd.delete("library_photo");
-    const payload = Object.fromEntries(fd);
-    payload.seat = this.draftSeat;
-    payload.photo_data = this.photoData;
+    const payload = this.pendingWeighPayload || {...Object.fromEntries(fd),seat:this.draftSeat,photo_data:this.photoData,request_key:this.weighKey};
+    this.pendingWeighPayload=payload;
+    this.uploadFailed=false;
     this.perform(async () => {
-      await ajax(`/giai-dau/${this.data.id}/weighings.json`, { type: "POST", data: payload });
+      try {
+        await uploadWeighing(`/giai-dau/${this.data.id}/weighings.json`,payload,p=>{this.uploadProgress={...this.uploadProgress,...p};});
+      } catch(e) { this.uploadFailed=!e.definitive; if(e.definitive){this.pendingWeighPayload=null;this.uploadProgress=null;} throw e; }
       this.showWeigh = false;
       this.clearPhoto();
-      this.activeSeat = Number(payload.seat);
+      if(this.activeSeat) this.activeSeat = Number(payload.seat);
       requestAnimationFrame(() => document.getElementById("sorae-report-fab")?.focus());
     });
   }
@@ -482,7 +540,7 @@ export default class LiveBoard extends Component {
     const payload = Object.fromEntries(new FormData(event.currentTarget));
     payload.seat = this.currentSeat.number;
     payload.seat_action = "check_in";
-    this.perform(() => ajax(`/giai-dau/${this.data.id}/seat-status.json`, { type: "POST", data: payload }));
+    this.perform(async()=>{await ajax(`/giai-dau/${this.data.id}/seat-status.json`, { type: "POST", data: payload });this.receiveOpen=false;});
   }
 
   @action checkOut(n) {
@@ -513,20 +571,25 @@ export default class LiveBoard extends Component {
   }
 
   @action chooseSeat(n) {
-    this.activeSeat = this.activeSeat === n ? null : n;
+    if(this.tv || this.busy) return;
+    this.activeSeat = n;
     this.sessionMode = "";
     this.showReservation = false;
+    this.receiveOpen=false;this.moveOpen=false;this.seatHistoryOpen=false;
     this.defaultSession();
-    this.refresh();
+    this.refresh(true);
+    requestAnimationFrame(()=>document.querySelector("#sorae-seat-detail button")?.focus());
   }
 
   @action clearSeat() {
+    if(this.busy) return;
     this.activeSeat = null;
     this.sessionMode = "";
     this.showReservation = false;
     this.refresh();
   }
 
+  @action seatKeydown(e) { if(e.key==="Escape") {e.preventDefault();this.clearSeat();} else if(e.key==="Tab"){const controls=[...e.currentTarget.querySelectorAll("button:not(:disabled),input:not(:disabled),select:not(:disabled),a[href],summary")].filter(el=>el.getClientRects().length);const first=controls[0],last=controls.at(-1);if(e.shiftKey&&document.activeElement===first){e.preventDefault();last?.focus();}else if(!e.shiftKey&&document.activeElement===last){e.preventDefault();first?.focus();}} }
   @action refreshNow() { this.refresh(); }
 
   @action fullscreen() {
@@ -583,45 +646,49 @@ export default class LiveBoard extends Component {
             <label>Nền TV<select {{on "change" this.changeTVTheme}}><option value="auto">Theo Sorae</option><option value="light">Sáng</option><option value="dark">Tối</option></select></label>
             <span class="sl-muted">{{this.tvPageLabel}}</span>
           {{else}}
-            <a class="sl-btn sl-primary" href={{this.tvLink}} target="_blank" rel="noopener">Trình chiếu TV</a>
-            <ShareTournament @id={{this.data.id}} @path={{this.data.public_path}} @title={{this.data.title}} @live={{true}} />
+            <details class="sl-tools-menu"><summary aria-label="Công cụ" title="TV, chia sẻ, mã QR">⋯</summary><div class="sl-tools-content">
+              <a class="sl-btn" href={{this.tvLink}} target="_blank" rel="noopener noreferrer">▣ Trình chiếu TV</a>
+              {{#if this.canShare}}<ShareTournament @id={{this.data.id}} @path={{this.sharePath}} @title={{this.data.title}} @live={{true}} />{{/if}}
+            </div></details>
           {{/if}}
-          <button class="sl-btn sl-sound-btn" type="button" aria-pressed={{this.sound}} {{on "click" this.toggleSound}}>{{if this.sound "Chuông báo cá: Bật" "Chuông báo cá: Tắt"}}</button>
+          <button class="sl-btn sl-sound-btn" type="button" aria-label="Bật hoặc tắt chuông báo cá" title="Chuông báo cá" aria-pressed={{this.sound}} {{on "click" this.toggleSound}}><span aria-hidden="true">{{if this.sound "🔔" "🔕"}}</span></button>
         </div>
       </header>
-      <div class="sl-time">
-        <div><span>Bắt đầu {{if this.data.competition "thi đấu" "chương trình"}}</span><strong>{{this.startClock}}</strong></div>
-        <div class="sl-countdown"><span>{{if this.isFinished "Kết quả chính thức" "Thời gian còn lại"}}</span><strong>{{this.timer}}</strong></div>
-        <div><span>{{if this.isFinished "Công bố kết quả" (if this.isSettling "Dừng thi đấu" "Kết thúc dự kiến")}}</span><strong>{{if this.isFinished this.data.finished_at (if this.isSettling this.data.stopped_at this.endClock)}}</strong></div>
+      {{#if this.display.schedule}}<div class="sl-time">
+        <div><span>Bắt đầu {{if this.data.competition "thi đấu" "chương trình"}}</span><strong>{{this.data.starts_label}}</strong></div>
+        <div class="sl-countdown"><span>{{this.timerLabel}}</span><strong>{{this.timer}}</strong></div>
+        <div><span>{{if this.isFinished "Công bố kết quả" (if this.isSettling "Dừng thi đấu" "Kết thúc dự kiến")}}</span><strong>{{if this.isFinished this.data.finished_at (if this.isSettling this.data.stopped_at this.data.ends_label)}}</strong></div>
       </div>
 
+      {{/if}}
       {{#if this.sync_error}}
         <p class="sl-warning" role="status">Mất kết nối cập nhật. Đang thử lại… <button type="button" class="sl-btn" {{on "click" this.refreshNow}}>Tải lại dữ liệu</button></p>
       {{/if}}
       {{#if this.error}}<p class="sl-warning" role="alert">{{this.error}}</p>{{/if}}
 
       <div class="sl-stats sl-primary-stats">
-        <div><span>Đang câu / tổng ô</span><strong>{{this.data.occupied_count}}<small> / {{this.data.capacity}}</small></strong></div>
-        <div><span>Lượt cân cá</span><strong>{{this.data.weigh_count}}</strong></div>
-        <div><span>Ô đã lên cá</span><strong>{{this.data.caught_seat_count}}</strong></div>
+        {{#if this.display.booked}}<div><span>Đang câu</span><strong>{{this.data.occupied_count}}{{#if this.display.capacity}}<small> / {{this.data.capacity}}</small>{{/if}}</strong></div>{{else if this.display.capacity}}<div><span>Tổng ô</span><strong>{{this.data.capacity}}</strong></div>{{/if}}
+        {{#if this.display.fish_count}}<div><span>Lượt cân cá</span><strong>{{this.data.weigh_count}}</strong></div>{{/if}}
+        {{#if this.display.fish_count}}<div><span>Ô đã lên cá</span><strong>{{this.data.caught_seat_count}}</strong></div>{{/if}}
+        {{#if this.display.total_weight}}<div><span>Tổng cân</span><strong>{{this.totalWeight}}</strong></div>{{/if}}
       </div>
       <div class="sl-secondary-stats">
-        <div><span>Suất đã đặt</span><b>{{this.data.manual_count}} / {{this.data.capacity}}</b><progress aria-label="Số suất đã đặt" max={{this.data.capacity}} value={{this.data.manual_count}}></progress></div>
-        <div><span>Chưa đặt</span><b>{{this.data.available_count}}</b></div>
-        <div><span>Giữ trước chưa đến</span><b>{{this.data.reserved_count}}</b></div>
-        {{#if this.data.competition}}<div><span>Cá đủ điều kiện</span><b>{{this.data.eligible_count}}</b></div>{{/if}}
+        {{#if this.display.booked}}<div><span>Suất đã đặt</span><b>{{this.data.manual_count}}{{#if this.display.capacity}} / {{this.data.capacity}}{{/if}}</b>{{#if this.display.capacity}}<progress aria-label="Số suất đã đặt" max={{this.data.capacity}} value={{this.data.manual_count}}></progress>{{/if}}</div>{{/if}}
+        {{#if this.display.available}}<div><span>Chưa đặt</span><b>{{this.data.available_count}}</b></div>{{/if}}
+        {{#if this.display.booked}}<div><span>Giữ trước chưa đến</span><b>{{this.data.reserved_count}}</b></div>{{/if}}
+        {{#if this.data.competition}}{{#if this.display.fish_count}}<div><span>Cá đủ điều kiện</span><b>{{this.data.eligible_count}}</b></div>{{/if}}{{/if}}
       </div>
       </div>
 
       {{#unless this.tv}}
         <nav class="sl-section-nav" aria-label="Đi tới nội dung chương trình">
-          {{#if this.data.competition}}<a href="#sorae-award-section">Giải thưởng</a>{{/if}}
+          {{#if this.showAwards}}<a href="#sorae-award-section">Giải thưởng</a>{{/if}}
           {{#if this.showGiftSection}}<a href="#sorae-gift-section">Rung &amp; quà</a>{{/if}}
-          {{#if this.data.competition}}<a href="#sorae-ranking-section">Xếp hạng</a>{{/if}}
-          <a href="#sorae-history-section">Nhật ký cá</a>
-          <a href="#sorae-seat-section">Sơ đồ ô</a>
+          {{#if this.showRanking}}<a href="#sorae-ranking-section">Xếp hạng</a>{{/if}}
+          {{#if this.showHistory}}<a href="#sorae-history-section">Nhật ký cá</a>{{/if}}
+          {{#if this.showSeats}}<a href="#sorae-seat-section">Sơ đồ ô</a>{{/if}}
           {{#if this.showGalleryLink}}<a href="#sorae-award-media">Ảnh</a>{{/if}}
-          <a href="#sorae-info-section">Điều lệ / giá ca</a>
+          {{#if this.display.rules}}<a href="#sorae-info-section">Điều lệ / giá ca</a>{{else if this.display.location}}<a href="#sorae-info-section">Giá ca</a>{{/if}}
         </nav>
       {{/unless}}
 
@@ -676,7 +743,7 @@ export default class LiveBoard extends Component {
         </details>
       {{/if}}
 
-      {{#if this.data.competition}}
+      {{#if this.showAwards}}
       <section class="sl-award-section" id="sorae-award-section" data-tv-section="awards">
         <div class="sl-section-head"><h2>Hạng mục trao giải</h2><span class="sl-muted">{{if this.isFinished "Kết quả chung cuộc" "Kết quả tạm thời"}}</span></div>
         {{#if this.data.one_award_per_seat}}<p class="sl-muted">Mỗi ô chỉ nhận một giải. Ưu tiên: cá to → cá nhỏ → nhiều cá → tổng trọng lượng → lên đầu → lên cuối → gần mục tiêu → thủ công.</p>{{/if}}
@@ -730,10 +797,153 @@ export default class LiveBoard extends Component {
         {{#if this.hasManualAwards}}{{#unless this.isFinished}}<p class="sl-muted">Giải thủ công do nhà hồ xác nhận khi tổng kết hoặc sau trao giải.</p>{{/unless}}{{/if}}
       </section>
       {{/if}}
+      {{#unless this.data.competition}}
       {{#if this.showGiftSection}}
         <Gifts @data={{this.data}} @manage={{this.showManage}} @onRefresh={{this.refreshMedia}} />
+        <section class="sl-panel" data-tv-section="awards"><SpontaneousGifts @data={{this.data}} @manage={{this.showManage}} @onRefresh={{this.refreshMedia}} /></section>
       {{/if}}
-      {{#if this.showMost}}
+      {{/unless}}
+      {{#if this.showSeats}}<section class="sl-panel" id="sorae-seat-section" data-tv-section="seats">
+        <div class="sl-section-head"><h2>Sơ đồ {{#if this.display.capacity}}{{this.data.capacity}} {{/if}}ô câu</h2><span class="sl-muted">Bấm ô để xem nhật ký</span></div>
+        <div class="sl-seat-legend">
+          {{#if this.display.booked}}<span><i></i>Trống / chưa nhận ô</span><span><i class="sl-dot-reserved"></i>Đã đặt trước</span>
+          <span><i class="sl-dot-occupied"></i>Có người ngồi</span>{{/if}}
+          {{#if this.display.fish_count}}<span><i class="sl-dot-fish"></i>Đã cân</span>{{/if}}
+          {{#if this.showBiggest}}<span><i class="sl-dot-rank"></i>Ba hạng dẫn đầu cá lớn</span>{{/if}}
+          {{#if this.showSmallest}}<span><i class="sl-dot-small"></i>Cá nhỏ nhất</span>{{/if}}
+          {{#if this.showMost}}<span><i class="sl-dot-most"></i>Nhiều cá nhất</span>{{/if}}
+          {{#if this.hasManualAwards}}<span>🏅 Giải thủ công</span>{{/if}}
+          {{#if this.display.photos}}<span>📷 Ảnh cân cá</span>{{/if}}
+        </div>
+        {{#unless this.tv}}<div class="sl-seat-filters"><input type="search" inputmode="numeric" placeholder="Tìm số ô" aria-label="Tìm số ô" value={{this.seatSearch}} {{on "input" this.searchSeat}} />
+          <select aria-label="Lọc ô câu" {{on "change" this.filterSeat}}>
+            <option value="all">Tất cả</option>{{#if this.display.booked}}<option value="empty">Ô trống</option><option value="occupied">Đang câu</option><option value="reserved">Đã đặt</option>{{/if}}{{#if this.showManage}}<option value="expired">Quá giờ</option>{{/if}}{{#if this.display.fish_count}}<option value="fish">Đã lên cá</option>{{/if}}
+          </select></div>{{/unless}}
+        <div class="sl-seats sl-seats-v3">
+          {{#each this.visibleSeats key="number" as |s|}}
+            <div class="sl-seat-tile" data-occupied={{if s.occupied "yes" "no"}} data-reserved={{if s.reserved "yes" "no"}} data-has-fish={{if s.count "yes" "no"}} data-rank={{s.top_rank}} data-min={{if s.min_label "yes" "no"}} data-latest={{if s.latest "yes" "no"}} data-session={{s.session_state}}>
+              <button type="button" class="sl-seat sl-seat-v3" aria-label={{s.aria_label}} aria-pressed={{s.selected}} {{on "click" (fn this.chooseSeat s.number)}}>
+                <span class="sl-seat-badges">
+                  {{#if s.rank_badge}}<span class="sl-rank-badge">{{s.rank_badge}}</span>{{/if}}
+                  {{#if s.min_label}}<span class="sl-min-badge">🐟 Cá nhỏ nhất</span>{{/if}}
+                  {{#if s.most_winner}}<span class="sl-most-badge">Nhiều cá</span>{{/if}}
+                  {{#each s.auto_awards as |title|}}<span class="sl-manual-badge" title={{title}}>🏆 {{title}}</span>{{/each}}
+                  {{#each s.manual_awards as |title|}}<span class="sl-manual-badge" title={{title}}>🏅 {{title}}</span>{{/each}}
+                </span>
+                <strong>{{s.number}}</strong>{{#if s.has_gift}}<span aria-label="Đã nhận quà">🎁</span>{{/if}}
+                {{#if s.reserved}}<span class="sl-reserved-label">Đã đặt trước</span>{{/if}}
+                {{#if s.occupied}}
+                  <span class="sl-occupied-label"><i></i>{{if s.angler_label s.angler_label "Đang câu"}}</span>
+                  {{#if s.session_label}}<span class="sl-session-label">{{s.session_label}}</span>{{/if}}
+                {{/if}}
+                {{#if s.weight_label}}<span class="sl-seat-weight">{{s.weight_label}}</span>{{else if s.count}}<span>{{s.count}} lượt cân</span>{{/if}}
+                {{#if s.min_label}}<span class="sl-min-weight">Nhỏ nhất {{s.min_label}}</span>{{/if}}
+              </button>
+              {{#if s.photo_url}}
+                <a href={{s.photo_url}} target="_blank" rel="noopener noreferrer" class="sl-seat-photo" aria-label={{s.photo_label}} title={{s.photo_label}}>📷</a>
+              {{/if}}
+            </div>
+          {{/each}}
+        </div>
+        {{#if this.currentSeat}}
+          <div class="sl-seat-overlay"><button type="button" class="sl-seat-shade" aria-label="Đóng bảng ô" {{on "click" this.clearSeat}}></button><div class="sl-seat-detail" id="sorae-seat-detail" role="dialog" aria-modal="true" aria-label="Quản lý ô câu" {{on "keydown" this.seatKeydown}}>
+            <div class="sl-section-head">
+              <div>
+                <h3>Ô {{this.currentSeat.number}}{{#if this.display.booked}} · {{if this.currentSeat.occupied "Có người ngồi" (if this.currentSeat.reserved "Đã đặt trước" "Trống")}}{{/if}}</h3>
+                <p class="sl-muted">{{if this.currentSeat.angler_label this.currentSeat.angler_label ""}}{{#if this.display.fish_count}} · {{this.currentSeat.count}} lượt cân{{/if}}</p>
+              </div>
+              <button class="sl-btn" type="button" {{on "click" this.clearSeat}}>Bỏ chọn</button>
+            </div>
+            {{#if this.showManage}}<SpontaneousGifts @data={{this.data}} @seat={{this.currentSeat}} @manage={{this.showManage}} @onRefresh={{this.refreshMedia}} />{{/if}}
+            {{#if this.canMove}}<button class="sl-btn" type="button" {{on "click" this.toggleMove}}>{{if this.currentSeat.reserved "Đổi ô đặt trước" "Đổi ô"}}</button>{{/if}}
+            {{#if this.moveOpen}}<form class="sl-session-form" {{on "submit" this.moveSeat}}><label>Ô đích<select name="target_seat" required><option value="">Chọn ô trống</option>{{#each this.vacantSeats as |s|}}<option value={{s.number}}>Ô {{s.number}}</option>{{/each}}</select></label><button class="sl-btn sl-primary" type="submit" disabled={{this.busy}}>Xác nhận đổi ô</button></form>{{/if}}
+            {{#if this.canManageSeats}}
+              {{#if this.currentSeat.occupied}}
+                <div class="sl-header-actions">
+                  {{#if this.canReport}}<button type="button" class="sl-btn sl-primary" disabled={{this.busy}} {{on "click" (fn this.openWeigh this.currentSeat.number)}}>+ Báo cá ô {{this.currentSeat.number}}</button>{{/if}}
+                  {{#if this.currentSeat.session_ends_at}}<button type="button" class="sl-btn sl-primary" {{on "click" (fn this.openSession "extend_session")}}>Nối ca</button>{{/if}}
+                  <button type="button" class="sl-btn" {{on "click" (fn this.openSession "edit_session")}}>Sửa giờ ca</button>
+                  {{#if this.currentSeat.expired}}<button type="button" class="sl-btn" {{on "click" (fn this.openSession "new_session")}}>Nhận ca mới / Đổi ô</button>{{/if}}
+                  <button type="button" class="sl-btn" disabled={{this.busy}} {{on "click" (fn this.checkOut this.currentSeat.number)}}>Trả ô</button>
+                </div>
+                <p class="sl-muted">Vào ca: {{if this.currentSeat.session_starts_at this.currentSeat.session_starts_at "Chưa nhập"}} · Hết ca: {{if this.currentSeat.session_ends_at this.currentSeat.session_ends_at "Chưa nhập"}} · {{this.currentSeat.session_label}}</p>
+                {{#if this.sessionFormOpen}}
+                  <form class="sl-session-form" {{on "submit" this.saveSession}}>
+                    {{#if this.sessionEditing}}<label class="sl-session-field sl-session-field-wide"><span>Tên hiển thị</span><input name="angler_label" maxlength="50" value={{this.currentSeat.angler_label}} /></label>{{/if}}
+                    {{#if this.sessionNew}}
+                      <label class="sl-session-field sl-session-field-wide"><span>Ô cho ca mới</span>
+                        <select name="target_seat" required>
+                          <option value={{this.currentSeat.number}}>Giữ ô {{this.currentSeat.number}}</option>
+                          {{#each this.vacantSeats as |s|}}<option value={{s.number}}>Ô {{s.number}}</option>{{/each}}
+                        </select>
+                      </label>
+                    {{/if}}
+                    {{#if this.sessionStartVisible}}<label class="sl-session-field"><span>Vào ca (giờ Việt Nam)</span><input type="datetime-local" name="session_starts_at" required value={{this.sessionStart}} {{on "input" this.setSessionStart}} /></label>{{/if}}
+                    <label class="sl-session-field"><span>Hết ca (giờ Việt Nam)</span><input type="datetime-local" name="session_ends_at" required value={{this.sessionEnd}} {{on "input" this.setSessionEnd}} /></label>
+                    <div class="sl-header-actions">
+                      <button class="sl-btn" type="button" {{on "click" (fn this.quickHours 5)}}>+5 giờ</button>
+                      <button class="sl-btn" type="button" {{on "click" (fn this.quickHours 6)}}>+6 giờ</button>
+                      <button class="sl-btn" type="button" {{on "click" (fn this.quickHours 10)}}>+10 giờ</button>
+                      <button class="sl-btn" type="button" {{on "click" (fn this.quickHours 12)}}>+12 giờ</button>
+                    </div>
+                    {{#if this.sessionExtending}}<p class="sl-muted">Nối ca tại đúng ô, không đổi chỗ. Mốc cộng giờ tính từ giờ hết ca hiện tại.</p>{{/if}}
+                    <div class="sl-session-submit-actions"><button class="sl-btn sl-primary" type="submit" disabled={{this.busy}}>{{this.sessionModeLabel}}</button></div>
+                  </form>
+                {{/if}}
+              {{else}}
+                <div class="sl-header-actions">
+                  <button class="sl-btn" type="button" {{on "click" this.toggleReservation}}>{{if this.currentSeat.reserved "Sửa đặt trước" "Đặt trước ô"}}</button>
+                  {{#if this.currentSeat.reserved}}<button class="sl-btn" type="button" disabled={{this.busy}} {{on "click" this.unreserveSeat}}>Hủy đặt trước</button>{{/if}}
+                </div>
+                {{#if this.currentSeat.reserved}}<p class="sl-muted">Đã đặt: {{this.currentSeat.reservation_name}} · {{this.currentSeat.reservation_at}} · {{this.currentSeat.reservation_note}}</p>{{/if}}
+                {{#if this.showReservation}}
+                  <form class="sl-session-form" {{on "submit" this.reserveSeat}}>
+                    <label class="sl-session-field"><span>Tên người đặt (riêng tư)</span><input name="reservation_name" maxlength="100" value={{this.currentSeat.reservation_name}} /></label>
+                    <label class="sl-session-field"><span>Giờ đến dự kiến</span><input type="datetime-local" name="reservation_at" value={{this.currentSeat.reservation_at}} /></label>
+                    <label class="sl-session-field sl-session-field-wide"><span>Ghi chú riêng</span><input name="reservation_note" maxlength="250" value={{this.currentSeat.reservation_note}} /></label>
+                    <div class="sl-header-actions"><button class="sl-btn sl-primary" type="submit" disabled={{this.busy}}>Lưu đặt trước</button><button class="sl-btn" type="button" {{on "click" this.toggleReservation}}>Đóng</button></div>
+                  </form>
+                {{/if}}
+                <div class="sl-header-actions"><button class="sl-btn sl-primary" type="button" {{on "click" this.toggleReceive}}>Nhận ô / Đang câu</button>{{#if this.canReport}}<button class="sl-btn" type="button" {{on "click" (fn this.openWeigh this.currentSeat.number)}}>Báo cá ô này</button>{{/if}}</div>
+                {{#if this.receiveOpen}}<form class="sl-session-form" {{on "submit" this.checkIn}}>
+                  <label class="sl-session-field sl-session-field-wide"><span>Tên hiển thị công khai (không bắt buộc, tối đa 50 ký tự)</span>
+                    <input name="angler_label" maxlength="50" placeholder="Ví dụ: Anh Nam / Cần thủ A" value={{this.currentSeat.reservation_name}} />
+                  </label>
+                  <label class="sl-session-field"><span>Vào ca (giờ Việt Nam)</span><input type="datetime-local" name="session_starts_at" required value={{this.sessionStart}} {{on "input" this.setSessionStart}} /></label>
+                  <label class="sl-session-field"><span>Hết ca (giờ Việt Nam)</span><input type="datetime-local" name="session_ends_at" required value={{this.sessionEnd}} {{on "input" this.setSessionEnd}} /></label>
+                  <div class="sl-header-actions">
+                    <button class="sl-btn" type="button" {{on "click" (fn this.quickHours 5)}}>5 giờ</button>
+                    <button class="sl-btn" type="button" {{on "click" (fn this.quickHours 6)}}>6 giờ</button>
+                    <button class="sl-btn" type="button" {{on "click" (fn this.quickHours 10)}}>10 giờ</button>
+                    <button class="sl-btn" type="button" {{on "click" (fn this.quickHours 12)}}>12 giờ</button>
+                  </div>
+                  <div class="sl-session-submit-actions">
+                    <button class="sl-btn sl-primary" type="submit" disabled={{this.busy}}>Nhận ô / Đang câu</button>
+                    {{#if this.canReport}}<button type="button" class="sl-btn" disabled={{this.busy}} {{on "click" (fn this.openWeigh this.currentSeat.number)}}>Báo cá ô này</button>{{/if}}
+                  </div>
+                </form>{{/if}}
+              {{/if}}
+            {{/if}}
+            {{#if this.isSettling}}{{#if this.canReport}}<button class="sl-btn sl-primary" type="button" {{on "click" (fn this.openWeigh this.currentSeat.number)}}>Báo cá ô này</button>{{/if}}{{/if}}
+
+            {{#if this.currentSeat.photo_url}}<a class="sl-btn" href={{this.currentSeat.photo_url}} target="_blank" rel="noopener noreferrer">📷 Xem ảnh cân mới nhất</a>{{/if}}
+            {{#if this.showHistory}}<button class="sl-btn" type="button" {{on "click" this.toggleSeatHistory}}>Lịch sử lên cá / ô</button>
+              {{#if this.seatHistoryOpen}}<div class="sl-seat-history">{{#each this.seatHistory key="id" as |r|}}<p>{{r.clock}} · {{r.species}} · {{r.weight_label}}</p>{{else}}<p>Chưa có lượt cân.</p>{{/each}}
+                {{#if this.showManage}}{{#each this.seatEvents as |e|}}{{#if e.selected}}<p>{{e.time_label}} · {{e.label}}</p>{{/if}}{{/each}}{{/if}}
+              </div>{{/if}}{{/if}}
+            <p class="sl-muted">Nối ca không đổi ô. Ca mới/trả ô không di chuyển kết quả cân cũ.</p>
+          </div></div>
+        {{/if}}
+        <p class="sl-muted">Trạng thái có người ngồi do chủ hồ nhận/trả ô. Thành tích cân cá là lịch sử độc lập.</p>
+      </section>{{/if}}
+
+      {{#if this.data.competition}}
+      {{#if this.showGiftSection}}
+        <Gifts @data={{this.data}} @manage={{this.showManage}} @onRefresh={{this.refreshMedia}} />
+        <section class="sl-panel" data-tv-section="awards"><SpontaneousGifts @data={{this.data}} @manage={{this.showManage}} @onRefresh={{this.refreshMedia}} /></section>
+      {{/if}}
+      {{/if}}
+      {{#if this.showRanking}}{{#if this.showMost}}
         <section class="sl-panel" data-tv-section="ranking">
           <div class="sl-section-head"><h2>Xếp hạng số cá đủ điều kiện</h2><span class="sl-muted">{{if this.isFinished "Chính thức" "Tạm thời"}}</span></div>
           <div class="sl-table-wrap">
@@ -748,8 +958,9 @@ export default class LiveBoard extends Component {
           <p class="sl-muted">Bảng hiển thị số cá thực tế; người nhận giải có thể khác hạng 1 nếu áp dụng mỗi ô chỉ nhận một giải.</p>
         </section>
       {{/if}}
+      {{/if}}
       <div class="sl-results-grid" data-tv-section="ranking">
-        {{#if this.data.competition}}
+        {{#if this.showRanking}}
         <section class="sl-panel sl-ranking-panel" id="sorae-ranking-section">
           <div class="sl-section-head"><h2>{{this.rankingTitle}}</h2><span class="sl-muted">{{if this.isFinished "Chính thức" "Tạm thời"}}</span></div>
           <p class="sl-muted">{{this.eligibleText}}</p>
@@ -772,7 +983,7 @@ export default class LiveBoard extends Component {
           {{#if this.tv}}<p class="sl-muted">Màn hình TV hiển thị tối đa 10 hạng. Mở trang giải để xem toàn bộ.</p>{{/if}}
         </section>
         {{/if}}
-        <section class="sl-panel sl-history-panel" id="sorae-history-section">
+        {{#if this.showHistory}}<section class="sl-panel sl-history-panel" id="sorae-history-section">
           <div class="sl-section-head"><h2>{{this.selectedSeatLabel}}</h2>{{#if this.activeSeat}}<button class="sl-btn" type="button" {{on "click" this.clearSeat}}>Tất cả</button>{{/if}}</div>
           {{#if this.correction}}
             <form class="sorae-correction-form" {{on "submit" this.saveCorrection}}>
@@ -810,129 +1021,8 @@ export default class LiveBoard extends Component {
             {{/each}}
           </div>
           <p class="sl-muted">{{if this.tv "6" "50"}} lượt gần nhất; chọn một ô để xem riêng nhật ký.</p>
-        </section>
+        </section>{{/if}}
       </div>
-
-      <section class="sl-panel" id="sorae-seat-section" data-tv-section="seats">
-        <div class="sl-section-head"><h2>Sơ đồ {{this.data.capacity}} ô câu</h2><span class="sl-muted">Bấm ô để xem nhật ký</span></div>
-        <div class="sl-seat-legend">
-          <span><i></i>Trống / chưa nhận ô</span><span><i class="sl-dot-reserved"></i>Đã đặt trước</span>
-          <span><i class="sl-dot-occupied"></i>Có người ngồi</span>
-          <span><i class="sl-dot-fish"></i>Đã cân</span>
-          {{#if this.showBiggest}}<span><i class="sl-dot-rank"></i>Ba hạng dẫn đầu cá lớn</span>{{/if}}
-          {{#if this.showSmallest}}<span><i class="sl-dot-small"></i>Cá nhỏ nhất</span>{{/if}}
-          {{#if this.showMost}}<span><i class="sl-dot-most"></i>Nhiều cá nhất</span>{{/if}}
-          {{#if this.hasManualAwards}}<span>🏅 Giải thủ công</span>{{/if}}
-          <span>📷 Ảnh cân cá</span>
-        </div>
-        <div class="sl-seats sl-seats-v3">
-          {{#each this.seats as |s|}}
-            <div class="sl-seat-tile" data-occupied={{if s.occupied "yes" "no"}} data-reserved={{if s.reserved "yes" "no"}} data-has-fish={{if s.count "yes" "no"}} data-rank={{s.top_rank}} data-min={{if s.min_label "yes" "no"}} data-latest={{if s.latest "yes" "no"}} data-session={{s.session_state}}>
-              <button type="button" class="sl-seat sl-seat-v3" aria-label={{s.aria_label}} aria-pressed={{s.selected}} {{on "click" (fn this.chooseSeat s.number)}}>
-                <span class="sl-seat-badges">
-                  {{#if s.rank_badge}}<span class="sl-rank-badge">{{s.rank_badge}}</span>{{/if}}
-                  {{#if s.min_label}}<span class="sl-min-badge">🐟 Cá nhỏ nhất</span>{{/if}}
-                  {{#if s.most_winner}}<span class="sl-most-badge">Nhiều cá</span>{{/if}}
-                  {{#each s.auto_awards as |title|}}<span class="sl-manual-badge" title={{title}}>🏆 {{title}}</span>{{/each}}
-                  {{#each s.manual_awards as |title|}}<span class="sl-manual-badge" title={{title}}>🏅 {{title}}</span>{{/each}}
-                </span>
-                <strong>{{s.number}}</strong>
-                {{#if s.reserved}}<span class="sl-reserved-label">Đã đặt trước</span>{{/if}}
-                {{#if s.occupied}}
-                  <span class="sl-occupied-label"><i></i>{{if s.angler_label s.angler_label "Đang câu"}}</span>
-                  {{#if s.session_label}}<span class="sl-session-label">{{s.session_label}}</span>{{/if}}
-                {{/if}}
-                {{#if s.weight_label}}<span class="sl-seat-weight">{{s.weight_label}}</span>{{else if s.count}}<span>{{s.count}} lượt cân</span>{{/if}}
-                {{#if s.min_label}}<span class="sl-min-weight">Nhỏ nhất {{s.min_label}}</span>{{/if}}
-              </button>
-              {{#if s.photo_url}}
-                <a href={{s.photo_url}} target="_blank" rel="noopener noreferrer" class="sl-seat-photo" aria-label={{s.photo_label}} title={{s.photo_label}}>📷</a>
-              {{/if}}
-            </div>
-          {{/each}}
-        </div>
-        {{#if this.currentSeat}}
-          <div class="sl-seat-detail" id="sorae-seat-detail">
-            <div class="sl-section-head">
-              <div>
-                <h3>Ô {{this.currentSeat.number}} · {{if this.currentSeat.occupied "Có người ngồi" (if this.currentSeat.reserved "Đã đặt trước" "Trống")}}</h3>
-                <p class="sl-muted">{{if this.currentSeat.angler_label this.currentSeat.angler_label ""}} · {{this.currentSeat.count}} lượt cân</p>
-              </div>
-              <button class="sl-btn" type="button" {{on "click" this.clearSeat}}>Bỏ chọn</button>
-            </div>
-            {{#if this.canManageSeats}}
-              {{#if this.currentSeat.occupied}}
-                <div class="sl-header-actions">
-                  {{#if this.canReport}}<button type="button" class="sl-btn sl-primary" disabled={{this.busy}} {{on "click" (fn this.openWeigh this.currentSeat.number)}}>+ Báo cá ô {{this.currentSeat.number}}</button>{{/if}}
-                  {{#if this.currentSeat.session_ends_at}}<button type="button" class="sl-btn sl-primary" {{on "click" (fn this.openSession "extend_session")}}>Nối ca</button>{{/if}}
-                  <button type="button" class="sl-btn" {{on "click" (fn this.openSession "edit_session")}}>Sửa giờ ca</button>
-                  {{#if this.currentSeat.expired}}<button type="button" class="sl-btn" {{on "click" (fn this.openSession "new_session")}}>Nhận ca mới</button>{{/if}}
-                  <button type="button" class="sl-btn" disabled={{this.busy}} {{on "click" (fn this.checkOut this.currentSeat.number)}}>Trả ô</button>
-                </div>
-                <p class="sl-muted">Vào ca: {{if this.currentSeat.session_starts_at this.currentSeat.session_starts_at "Chưa nhập"}} · Hết ca: {{if this.currentSeat.session_ends_at this.currentSeat.session_ends_at "Chưa nhập"}} · {{this.currentSeat.session_label}}</p>
-                {{#if this.sessionFormOpen}}
-                  <form class="sl-session-form" {{on "submit" this.saveSession}}>
-                    {{#if this.sessionNew}}
-                      <label class="sl-session-field sl-session-field-wide"><span>Ô cho ca mới</span>
-                        <select name="target_seat" required>
-                          <option value={{this.currentSeat.number}}>Giữ ô {{this.currentSeat.number}}</option>
-                          {{#each this.vacantSeats as |s|}}<option value={{s.number}}>Ô {{s.number}}</option>{{/each}}
-                        </select>
-                      </label>
-                    {{/if}}
-                    {{#if this.sessionStartVisible}}<label class="sl-session-field"><span>Vào ca (giờ Việt Nam)</span><input type="datetime-local" name="session_starts_at" required value={{this.sessionStart}} {{on "input" this.setSessionStart}} /></label>{{/if}}
-                    <label class="sl-session-field"><span>Hết ca (giờ Việt Nam)</span><input type="datetime-local" name="session_ends_at" required value={{this.sessionEnd}} {{on "input" this.setSessionEnd}} /></label>
-                    <div class="sl-header-actions">
-                      <button class="sl-btn" type="button" {{on "click" (fn this.quickHours 5)}}>+5 giờ</button>
-                      <button class="sl-btn" type="button" {{on "click" (fn this.quickHours 6)}}>+6 giờ</button>
-                      <button class="sl-btn" type="button" {{on "click" (fn this.quickHours 10)}}>+10 giờ</button>
-                      <button class="sl-btn" type="button" {{on "click" (fn this.quickHours 12)}}>+12 giờ</button>
-                    </div>
-                    {{#if this.sessionExtending}}<p class="sl-muted">Nối ca tại đúng ô, không đổi chỗ. Mốc cộng giờ tính từ giờ hết ca hiện tại.</p>{{/if}}
-                    <div class="sl-session-submit-actions"><button class="sl-btn sl-primary" type="submit" disabled={{this.busy}}>{{this.sessionModeLabel}}</button></div>
-                  </form>
-                {{/if}}
-              {{else}}
-                <div class="sl-header-actions">
-                  <button class="sl-btn" type="button" {{on "click" this.toggleReservation}}>{{if this.currentSeat.reserved "Sửa đặt trước" "Đặt trước ô"}}</button>
-                  {{#if this.currentSeat.reserved}}<button class="sl-btn" type="button" disabled={{this.busy}} {{on "click" this.unreserveSeat}}>Hủy đặt trước</button>{{/if}}
-                </div>
-                {{#if this.currentSeat.reserved}}<p class="sl-muted">Đã đặt: {{this.currentSeat.reservation_name}} · {{this.currentSeat.reservation_at}} · {{this.currentSeat.reservation_note}}</p>{{/if}}
-                {{#if this.showReservation}}
-                  <form class="sl-session-form" {{on "submit" this.reserveSeat}}>
-                    <label class="sl-session-field"><span>Tên người đặt (riêng tư)</span><input name="reservation_name" maxlength="100" value={{this.currentSeat.reservation_name}} /></label>
-                    <label class="sl-session-field"><span>Giờ đến dự kiến</span><input type="datetime-local" name="reservation_at" value={{this.currentSeat.reservation_at}} /></label>
-                    <label class="sl-session-field sl-session-field-wide"><span>Ghi chú riêng</span><input name="reservation_note" maxlength="250" value={{this.currentSeat.reservation_note}} /></label>
-                    <div class="sl-header-actions"><button class="sl-btn sl-primary" type="submit" disabled={{this.busy}}>Lưu đặt trước</button><button class="sl-btn" type="button" {{on "click" this.toggleReservation}}>Đóng</button></div>
-                  </form>
-                {{/if}}
-                <form class="sl-session-form" {{on "submit" this.checkIn}}>
-                  <label class="sl-session-field sl-session-field-wide"><span>Tên hiển thị công khai (không bắt buộc, tối đa 50 ký tự)</span>
-                    <input name="angler_label" maxlength="50" placeholder="Ví dụ: Anh Nam / Cần thủ A" />
-                  </label>
-                  <label class="sl-session-field"><span>Vào ca (giờ Việt Nam)</span><input type="datetime-local" name="session_starts_at" required value={{this.sessionStart}} {{on "input" this.setSessionStart}} /></label>
-                  <label class="sl-session-field"><span>Hết ca (giờ Việt Nam)</span><input type="datetime-local" name="session_ends_at" required value={{this.sessionEnd}} {{on "input" this.setSessionEnd}} /></label>
-                  <div class="sl-header-actions">
-                    <button class="sl-btn" type="button" {{on "click" (fn this.quickHours 5)}}>5 giờ</button>
-                    <button class="sl-btn" type="button" {{on "click" (fn this.quickHours 6)}}>6 giờ</button>
-                    <button class="sl-btn" type="button" {{on "click" (fn this.quickHours 10)}}>10 giờ</button>
-                    <button class="sl-btn" type="button" {{on "click" (fn this.quickHours 12)}}>12 giờ</button>
-                  </div>
-                  <div class="sl-session-submit-actions">
-                    <button class="sl-btn sl-primary" type="submit" disabled={{this.busy}}>Nhận ô / Đang câu</button>
-                    {{#if this.canReport}}<button type="button" class="sl-btn" disabled={{this.busy}} {{on "click" (fn this.openWeigh this.currentSeat.number)}}>Báo cá ô này</button>{{/if}}
-                  </div>
-                </form>
-              {{/if}}
-            {{/if}}
-            {{#if this.isSettling}}{{#if this.canReport}}<button class="sl-btn sl-primary" type="button" {{on "click" (fn this.openWeigh this.currentSeat.number)}}>Báo cá ô này</button>{{/if}}{{/if}}
-
-            {{#if this.currentSeat.photo_url}}<a class="sl-btn" href={{this.currentSeat.photo_url}} target="_blank" rel="noopener noreferrer">📷 Xem ảnh cân mới nhất</a>{{/if}}
-            <p class="sl-muted">Nhật ký bên trên đã được lọc theo ô này. Nối ca không đổi ô. Ca mới/trả ô không di chuyển kết quả cân cũ.</p>
-          </div>
-        {{/if}}
-        <p class="sl-muted">Trạng thái có người ngồi do chủ hồ nhận/trả ô. Thành tích cân cá là lịch sử độc lập.</p>
-      </section>
 
       {{#if this.showManage}}
         <section class="sl-panel">
@@ -946,11 +1036,11 @@ export default class LiveBoard extends Component {
       {{/if}}
 
       {{#if this.showManage}}<section class="sl-panel"><ChangeLog @entries={{this.data.change_logs}} /></section>{{/if}}
-      <div id="sorae-award-media" data-tv-section="gallery">{{#if this.tv}}<TournamentQR @path={{this.data.public_path}} @always={{true}} @live={{true}} />{{/if}}<TournamentMedia @data={{this.data}} @manage={{this.showManage}} @onRefresh={{this.refreshMedia}} @live={{true}} /></div>
+      <div id="sorae-award-media" data-tv-section="gallery">{{#if this.tv}}{{#if this.canShare}}<TournamentQR @path={{this.sharePath}} @always={{true}} @live={{true}} />{{/if}}{{/if}}<TournamentMedia @data={{this.data}} @manage={{this.showManage}} @onRefresh={{this.refreshMedia}} @live={{true}} /></div>
       {{#unless this.tv}}
         <div class="sl-info-grid" id="sorae-info-section">
-          <section class="sl-panel"><h2>Giá ca câu</h2><p class="sl-pre">{{this.fee}}</p></section>
-          <section class="sl-panel"><h2>Điều lệ giải</h2><RulesContent @plain={{this.data.rules}} @blocks={{this.data.rules_blocks}} @html={{this.data.rules_html}} />{{#if this.data.prizes}}<h3>Giải thưởng khác</h3><p class="sl-pre">{{this.data.prizes}}</p>{{/if}}</section>
+          {{#if this.display.location}}<section class="sl-panel"><h2>Giá ca câu</h2><p class="sl-pre">{{this.fee}}</p></section>{{/if}}
+          {{#if this.display.rules}}<section class="sl-panel"><h2>Điều lệ giải</h2><RulesContent @plain={{this.data.rules}} @blocks={{this.data.rules_blocks}} @html={{this.data.rules_html}} />{{#if this.data.prizes}}<h3>Giải thưởng khác</h3><p class="sl-pre">{{this.data.prizes}}</p>{{/if}}</section>{{/if}}
         </div>
       {{/unless}}
       {{#if this.canReport}}
@@ -961,17 +1051,12 @@ export default class LiveBoard extends Component {
           <section class="sl-modal" role="dialog" aria-modal="true" aria-labelledby="sorae-weigh-title" {{on "keydown" this.modalKeydown}}>
             <div class="sl-section-head"><h2 id="sorae-weigh-title">Báo cá / Cân cá</h2><button class="sl-btn" type="button" disabled={{this.busy}} {{on "click" this.closeWeigh}}>Đóng</button></div>
             {{#if this.error}}<p class="sl-warning" role="alert">{{this.error}}</p>{{/if}}
-            <form class="sl-weight-form" {{on "submit" this.saveWeighing}}>
+            <form class="sl-weight-form" {{on "submit" this.saveWeighing}}><fieldset disabled={{this.weighLocked}}>
               <div class="sl-fields">
                 <label>Ô số
-                  <select id="sorae-weigh-seat" name="seat" required {{on "change" this.setWeighSeat}}>
-                    <option value="" selected={{this.missingDraftSeat}}>Chọn ô câu</option>
-                    <optgroup label="Đang có người ngồi">
-                      {{#each this.occupiedSeats as |s|}}<option value={{s.number}} selected={{s.selected_for_weigh}}>{{s.option_label}}</option>{{/each}}
-                    </optgroup>
-                    <optgroup label="Ô chưa nhận chỗ">
-                      {{#each this.nonOccupiedSeats as |s|}}<option value={{s.number}} selected={{s.selected_for_weigh}}>Ô {{s.number}}</option>{{/each}}
-                    </optgroup>
+                  <select id="sorae-weigh-seat" name="seat" required value={{this.draftSeat}} {{on "change" this.setWeighSeat}}>
+                    <option value="">Chọn ô câu</option>
+                    {{#each this.weighOptions key="number" as |s|}}<option value={{s.number}} selected={{s.initial}}>{{s.label}}</option>{{/each}}
                   </select>
                 </label>
                 <label>Trọng lượng (kg)<input name="weight_kg" type="number" required min="0.001" max="1000" step="0.001" placeholder="7.09" /></label>
@@ -994,8 +1079,10 @@ export default class LiveBoard extends Component {
               {{#if this.photoData}}
                 <div class="sl-photo-preview"><img src={{this.photoData}} alt="Ảnh minh chứng sẽ tải lên" /><div><strong>{{this.selectedFile}}</strong><p class="sl-muted">{{this.photoInfo}}</p><button class="sl-btn" type="button" {{on "click" this.clearPhoto}}>Bỏ ảnh</button></div></div>
               {{/if}}
-              <p class="sl-muted">{{if this.data.photo_required "Bắt buộc có ảnh." "Ảnh không bắt buộc."}} Nhà hồ xác nhận cá được câu và cân ngay trong thời gian tính giải, không nhốt rọng. Ảnh được giảm kích thước trên điện thoại, sẽ được đăng công khai. Nếu ô chưa nhận chỗ thì báo cá không tự nhận chỗ.</p>
-              <button type="submit" class="sl-btn sl-primary sl-submit" disabled={{this.submittingPhoto}}>Nhà hồ xác nhận &amp; lưu cân</button>
+              <p class="sl-muted">{{if this.data.photo_required "Bắt buộc có ảnh." "Ảnh không bắt buộc."}} Nhà hồ xác nhận cá được câu và cân ngay trong thời gian tính giải, không nhốt rọng. Ảnh được giảm kích thước trên điện thoại, có thể được xem theo quyền hiển thị; không tải ảnh nhạy cảm. Nếu ô chưa nhận chỗ thì báo cá không tự nhận chỗ.</p>
+              </fieldset>
+              {{#if this.uploadProgress}}<div class="sl-upload-progress" role="status"><strong>{{this.progressLabel}}</strong><progress max="100" value={{this.progressPercent}}></progress><p>{{this.progressPercent}}% · {{this.progressBytes}}</p><p>Tốc độ: {{this.progressSpeed}} · Còn khoảng: {{this.progressETA}}</p></div>{{/if}}
+              <button type="submit" class="sl-btn sl-primary sl-submit" disabled={{this.submittingPhoto}}>{{if this.busy "Đang xử lý…" (if this.uploadFailed "Thử lại" "Nhà hồ xác nhận & lưu cân")}}</button>
             </form>
           </section>
         </div>

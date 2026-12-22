@@ -1,4 +1,5 @@
 # frozen_string_literal: true
+require "securerandom"
 module ::SoraeTournaments
   class RecurringCopy
     def self.create!(source, date)
@@ -6,11 +7,11 @@ module ::SoraeTournaments
       attrs = source.attributes.slice("title", "pond_name", "pond_id", "address", "fishing_type", "fee_vnd",
         "fee_text", "capacity", "rules", "rules_blocks", "rules_markdown", "prizes", "mode", "program_kind",
         "award_mode", "award_biggest", "award_smallest", "award_categories", "qualifying_species", "min_weight_grams",
-        "one_award_per_seat", "photo_required", "seat_warning_minutes", "suppress_legacy_pond_logo")
+        "one_award_per_seat", "photo_required", "seat_warning_minutes", "suppress_legacy_pond_logo", "visibility_mode", "visibility_fields")
       created = Tournament.create!(attrs.merge("owner_id" => source.owner_id, "status" => "open",
         "starts_at" => source.starts_at + offset, "ends_at" => source.ends_at + offset,
         "source_template_id" => source.id, "occurrence_date" => date, "manual_count" => 0,
-        "manual_award_results" => {}, "recurrence_days" => source.recurrence_days))
+        "share_token" => (SecureRandom.hex(24) if source.visibility_mode == "link"), "manual_award_results" => {}, "recurrence_days" => source.recurrence_days))
       ids = {}
       source.media_items.where(kind: %w[event_logo pond_logo prize_photo rule_photo]).includes(:upload).each do |media|
         next unless media.upload && !media.upload.secure?

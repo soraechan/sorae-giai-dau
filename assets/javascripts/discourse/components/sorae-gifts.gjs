@@ -104,7 +104,8 @@ export default class Gifts extends Component {
             {{#if @manage}}<details class="sl-gift-admin"><summary>Ảnh quà tặng</summary><label>Ảnh quà (tùy chọn)<input type="file" accept="image/*" disabled={{this.busy}} {{on "change" (fn this.photo gift.id)}} /></label>
               {{#if gift.photo_url}}<button class="sl-btn" type="button" {{on "click" (fn this.removePhoto gift.id)}} disabled={{this.busy}}>Gỡ ảnh</button>{{/if}}
             </details>{{/if}}
-            <p class="sl-muted">{{gift.starts_label}} – {{gift.ends_label}}</p>
+            {{#if @data.display.schedule}}<p class="sl-muted">{{gift.starts_label}} – {{gift.ends_label}}</p>{{/if}}
+            {{#if @data.display.gift_stock}}
             {{#if gift.limitedStock}}
               <div class="sl-gift-metrics">
                 <div><span>Còn lại</span><strong class="sl-gift-remaining">{{gift.remaining}}</strong></div>
@@ -120,6 +121,7 @@ export default class Gifts extends Component {
               </div>
               <p class="sl-muted">Không giới hạn số phần quà</p>
             {{/if}}
+            {{/if}}
             {{#if @manage}}
               <details class="sl-gift-admin"><summary>Quản lý số lượng và trao quà</summary>
               <form class="sl-inline-form" {{on "submit" (fn this.stock gift.id)}}>
@@ -130,7 +132,7 @@ export default class Gifts extends Component {
               <button class="sl-btn" type="button" {{on "click" (fn this.deliverAll gift.id)}} disabled={{this.busy}}>Đã trao tất cả quà đã duyệt</button>
               </details>
             {{/if}}
-            <details class="sl-gift-grants"><summary>Nhật ký quà tặng</summary>
+            {{#if @data.display.gift_history}}<details class="sl-gift-grants"><summary>Nhật ký quà tặng</summary>
             <ul class="sl-gift-list">
               {{#each gift.grants as |g|}}
                 <li>Ô {{g.seat}} · {{g.fish_count}} cá · {{if g.delivered "Đã trao" (if g.approved "Chờ trao" "Chờ duyệt")}}
@@ -141,7 +143,7 @@ export default class Gifts extends Component {
                 </li>
               {{/each}}
             </ul>
-            </details>
+            </details>{{/if}}
           </article>
         {{else}}<p class="sl-muted">Chưa có chương trình quà.</p>{{/each}}
       </div>

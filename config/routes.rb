@@ -7,6 +7,8 @@ SoraeTournaments::Engine.routes.draw do
   get "/:id" => "tournaments#show", defaults: { format: :json }, constraints: { id: /\d+/ }
   put "/:id" => "tournaments#update", defaults: { format: :json }
   delete "/:id" => "tournaments#destroy", defaults: { format: :json }, constraints: { id: /\d+/ }
+  post "/:id/privacy" => "tournaments#privacy", defaults: { format: :json }
+  post "/:id/spontaneous-gift" => "tournaments#spontaneous_gift", defaults: { format: :json }
   post "/:id/gift-program" => "tournaments#gift_program", defaults: { format: :json }
   post "/:id/gift-deliver" => "tournaments#gift_deliver", defaults: { format: :json }
   get "/:id/report" => "tournaments#report", defaults: { format: :csv }

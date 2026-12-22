@@ -1,0 +1,112 @@
+# frozen_string_literal: true
+require "securerandom"
+module ::SoraeTournaments
+  module Visibility
+    FIELDS = %w[identity location schedule capacity booked available seats names sessions fish_count total_weight ranking history photos awards gifts gift_stock gift_history rules].freeze
+    def self.flags(t)
+      FIELDS.index_with { |key| t.visibility_fields.nil? ? key != "sessions" : t.visibility_fields[key] == true }
+    end
+    def self.defaults(kind)
+      FIELDS.index_with do |key|
+        !%w[names sessions].include?(key) &&
+          !(kind != "tournament" && %w[booked seats ranking awards].include?(key)) &&
+          !(kind == "daily" && %w[available total_weight].include?(key))
+      end
+    end
+    def self.allowed?(t, token)
+      return true if t.visibility_mode == "public"
+      t.visibility_mode == "link" && t.share_token.present? &&
+        ActiveSupport::SecurityUtils.secure_compare(t.share_token, token.to_s)
+    end
+    def self.share_path(t)
+      return nil if t.visibility_mode == "private"
+      return (flags(t)["identity"] ? "/giai-dau/#{t.public_slug}" : "/giai-dau?id=#{t.id}") if t.visibility_mode == "public"
+      "/giai-dau?id=#{t.id}&access=#{t.share_token}"
+    end
+    # Filter all representations, not only the visible template. Independent
+    # switches hide fields wherever they occur, including secondary summaries.
+    def self.filter(data, t)
+      f = flags(t)
+      data[:display] = f
+      data[:visibility_mode] = t.visibility_mode
+      data[:share_path] = share_path(t)
+      data[:public_path] = data[:share_path] if t.visibility_mode == "link" || !f["identity"]
+      data.delete(:owner) unless f["identity"]
+      unless f["identity"]
+        data[:pond_name] = nil
+        data[:pond_path] = data[:pond_slug] = nil
+        data[:pond_logo] = data[:event_logo] = nil
+        data[:media] = Array(data[:media]).reject { |m| %w[pond_logo event_logo].include?(m[:kind]) }
+      end
+      data.except!(:address, :fee_text, :fee_vnd, :fishing_type) unless f["location"]
+      data.except!(:starts_at, :ends_at, :starts_label, :ends_label, :starts_at_iso, :ends_at_iso, :actual_started_at, :stopped_at, :finished_at) unless f["schedule"]
+      data.delete(:capacity) unless f["capacity"]
+      data.except!(:approved_count, :manual_count, :occupied_count, :reserved_count, :booked_count) unless f["booked"]
+      data.except!(:available_count, :vacant_count) unless f["available"]
+      data.except!(:weigh_count, :fish_count, :eligible_count, :caught_seat_count, :latest_id, :latest_seat) unless f["fish_count"]
+      data.delete(:total_grams) unless f["total_weight"]
+      data.except!(:rules, :rules_blocks, :rules_html) unless f["rules"]
+      unless f["awards"]
+        data.except!(:award_mode, :award_biggest, :award_smallest, :award_categories, :awards, :prizes, :biggest, :smallest, :most, :one_award_per_seat, :award_photos)
+        data[:media] = Array(data[:media]).reject { |m| m[:kind] == "award_photo" }
+      end
+      data.except!(:ranking, :count_ranking, :results, :ranking_smallest, :qualifying_species, :min_weight_kg) unless f["ranking"]
+      data.except!(:history, :latest_id, :latest_seat) unless f["history"]
+      data[:show_biggest] = data[:show_smallest] = false unless f["awards"] || f["ranking"]
+      data[:show_most] = false unless f["awards"] || f["ranking"]
+      unless f["photos"]
+        data.delete(:award_photos)
+        data[:media] = Array(data[:media]).reject { |m| %w[award_photo prize_photo].include?(m[:kind]) }
+      end
+      data.except!(:gifts, :spontaneous_gifts) unless f["gifts"]
+      data.except!(:seats, :participants) unless f["seats"]
+      data.except!(:seat_events, :operations, :change_logs, :registrations, :recurrence_days, :recurrence_auto)
+      # Omit cross-section indicators which could disclose disabled data.
+      Array(data[:seats]).each do |s|
+        s.except!(:occupied, :reserved) unless f["booked"]
+        s.delete(:angler_label) unless f["names"]
+        s.except!(:session_starts_at, :session_ends_at, :session_starts_iso, :session_ends_iso) unless f["sessions"]
+        s.except!(:count, :eligible_fish_count) unless f["fish_count"]
+        s.except!(:weight_grams, :min_weight_grams) unless f["history"] || f["ranking"] || f["awards"]
+        s.except!(:most_winner, :auto_awards, :manual_awards, :min_weight_grams) unless f["awards"]
+        s.delete(:top_rank) unless f["ranking"]
+        s.delete(:photo_url) unless f["history"] && f["photos"]
+      end
+      %i[participants results].each do |key|
+        Array(data[key]).each do |r|
+          r.except!(:username, :id) unless f["names"]
+          r.delete(:fish_count) unless f["fish_count"]
+        end
+      end
+      Array(data[:awards]).each do |a|
+        r = a["result"]
+        r&.delete("recipient") unless f["names"]
+        unless f["photos"]
+          a.delete("prize_photo")
+          r&.delete(:photo_url)
+          r&.delete("photo_url")
+        end
+      end
+      %i[history ranking].each do |key|
+        Array(data[key]).each { |r| r.delete(:photo_url) unless f["photos"] && f["history"] }
+      end
+      %i[biggest smallest].each { |key| data[key]&.delete(:photo_url) unless f["photos"] && f["history"] }
+      Array(data[:gifts]).each do |g|
+        g.except!(:stock, :remaining, :allocated, :delivered) unless f["gift_stock"]
+        g[:status] = "Chương trình quà" unless f["gift_stock"] && f["schedule"]
+        g.except!(:starts_at, :ends_at, :starts_label, :ends_label) unless f["schedule"]
+        g.delete(:photo_url) unless f["photos"]
+        Array(g[:grants]).each { |r| r.delete(:fish_count) unless f["fish_count"] }
+        g.delete(:grants) unless f["gift_history"]
+      end
+      data.delete(:spontaneous_gifts) unless f["gift_history"]
+      Array(data[:spontaneous_gifts]).each do |g|
+        g.except!("recipient", "session_key", "note", "actor_id", "updated_by_id", "cancel_reason")
+        g.delete("value") if g["kind"] == "secret"
+        g.except!("value", "kind") unless g["public_value"]
+        g.except!("created_at", "updated_at", "delivered_at") unless f["schedule"]
+      end
+      data
+    end
+  end
+end
