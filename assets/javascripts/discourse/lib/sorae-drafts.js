@@ -51,7 +51,7 @@ export const draftForm = modifier((form,[scope,key,always=false])=>{
   restore.type="button";restore.className="btn btn-small";restore.textContent="Khôi phục bản nháp";
   const discard=document.createElement("button");
   discard.type="button";discard.className="btn btn-small";discard.textContent="Xóa bản nháp";
-  status.append(message,restore,discard);form.prepend(status);
+  status.append(message,restore,discard);form.append(status);
   function show(text, canRestore=false, canDiscard=false) {
     message.textContent=text;restore.hidden=!canRestore;discard.hidden=!canDiscard;
     status.hidden=!text && !canRestore && !canDiscard;
@@ -94,8 +94,13 @@ export const draftForm = modifier((form,[scope,key,always=false])=>{
   restore.addEventListener("click",restoreFields);
   discard.addEventListener("click",()=>{if(window.confirm("Xóa bản nháp đã lưu? Nội dung đang hiển thị không bị xóa."))clear();});
   form.addEventListener("input",schedule);
+  // Mark editing synchronously before the first composed character is committed.
+  // Do not persist partial IME text until input/compositionend.
+  const compositionStart=()=>{if(!restoring&&!stopped){dirty=true;form.dataset.soraeDirty="true";}};
+  form.addEventListener("compositionstart",compositionStart);
+  form.addEventListener("compositionend",schedule);
   form.addEventListener("change",schedule);
-  const clicks=e=>{if(e.target.closest(".st-footer,.sorae-draft-status"))return;if(e.target.closest("[data-draft-change]") || (e.target.closest("button, [role=button]") && !e.target.closest(".sorae-draft-status")))schedule();};
+  const clicks=e=>{if(e.target.closest("[data-draft-change]") || (e.target.closest("button, [role=button]") && !e.target.closest(".sorae-draft-status")))schedule();};
   form.addEventListener("click",clicks);
   // Buttons in form editors change tracked hidden values (award list / formatted rules).
   const observer=new MutationObserver(records=>{
@@ -106,7 +111,7 @@ export const draftForm = modifier((form,[scope,key,always=false])=>{
   const warn=e=>{if(dirty){save();e.preventDefault();e.returnValue="";}};
   window.addEventListener("beforeunload",warn);
   return ()=>{
-    stopped=true;observer.disconnect();window.removeEventListener("pagehide",save);window.removeEventListener("beforeunload",warn);
-    form.removeEventListener("input",schedule);form.removeEventListener("change",schedule);form.removeEventListener("click",clicks);states.delete(form);status.remove();
+    save();stopped=true;observer.disconnect();window.removeEventListener("pagehide",save);window.removeEventListener("beforeunload",warn);
+    form.removeEventListener("input",schedule);form.removeEventListener("compositionstart",compositionStart);form.removeEventListener("compositionend",schedule);form.removeEventListener("change",schedule);form.removeEventListener("click",clicks);states.delete(form);status.remove();
   };
 });

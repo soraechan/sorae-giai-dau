@@ -12,15 +12,22 @@ export default class Gifts extends Component {
   @tracked editing = false;
   @tracked busy = false;
   @tracked error = "";
+  @tracked dates={start:"",end:""};
+  @tracked recurrenceDraft=null;
+  @tracked stockDrafts={};
+  @action setDate(name,e){this.dates={...this.dates,[name]:e.target.value};}
+  @action setRecurrence(name,e){this.recurrenceDraft={days:this.days,auto:this.auto,...this.recurrenceDraft,[name]:e.target.type==="checkbox"?e.target.checked:e.target.value};}
+  @action setStock(id,e){this.stockDrafts={...this.stockDrafts,[id]:e.target.value};}
   get gifts() {
     return (this.args.data?.gifts || []).map((gift) => ({
-      ...gift, draftKey: "gift-stock-"+gift.id,
+      ...gift, draftKey: "gift-stock-"+gift.id, inputStock:this.stockDrafts[gift.id]??gift.stock??"",
       limitedStock: gift.stock !== null && gift.stock !== undefined,
       hasStockBar: Number(gift.stock) > 0,
     }));
   }
 
-  get days() { return (this.args.data.recurrence_days || []).join(","); }
+  get days() { return this.recurrenceDraft?.days ?? (this.args.data.recurrence_days || []).join(","); }
+  get auto() { return this.recurrenceDraft?.auto ?? Boolean(this.args.data.recurrence_auto); }
   @action saveDays(event) { event.preventDefault(); return this.send("recurrence", {days: new FormData(event.currentTarget).get("days"), auto: new FormData(event.currentTarget).get("auto") || "false"},event.currentTarget); }
   @action async nextOccurrence() {
     if (this.busy || !window.confirm("Tạo chương trình lần kế tiếp theo lịch đã lưu?")) { return; }
@@ -29,7 +36,7 @@ export default class Gifts extends Component {
     catch(e) { this.error = e.jqXHR?.responseJSON?.errors?.join(" ") || "Không tạo được chương trình."; }
     finally { this.busy = false; }
   }
-  @action toggle() { this.editing = !this.editing; }
+  @action toggle() { if(!this.editing)this.dates={start:this.args.data.starts_at||"",end:this.args.data.ends_at||""};this.editing = !this.editing; }
   async send(path, data, form) {
     if (this.busy) { return; }
     this.busy = true; this.error = "";
@@ -38,6 +45,8 @@ export default class Gifts extends Component {
       if(form) clearDraft(form);
       if(path==="gift-program" && !data.operation) this.editing=false;
       await this.args.onRefresh();
+      if(path==="recurrence")this.recurrenceDraft=null;
+      if(path==="gift-program"&&data.operation==="stock"){const next={...this.stockDrafts};delete next[data.gift_id];this.stockDrafts=next;}
     } catch (e) { this.error = e.jqXHR?.responseJSON?.errors?.join(" ") || "Không lưu được. Hãy thử lại."; }
     finally { this.busy = false; }
   }
@@ -75,8 +84,8 @@ export default class Gifts extends Component {
       {{#if @manage}}
         <details class="sl-gift-admin"><summary>Lịch lặp chương trình</summary>
           <form class="sl-inline-form" {{draftForm this.draftScope "recurrence"}} {{on "submit" this.saveDays}}>
-            <label>Ngày lặp (0 = Chủ nhật, 1 = Thứ hai … 6 = Thứ bảy)<input name="days" value={{this.days}} placeholder="6 hoặc 0,6" /></label>
-            <label><input type="checkbox" name="auto" value="true" checked={{@data.recurrence_auto}} /> Tự tạo phiên trong ngày lặp</label>
+            <label>Ngày lặp (0 = Chủ nhật, 1 = Thứ hai … 6 = Thứ bảy)<input name="days" value={{this.days}} {{on "input" (fn this.setRecurrence "days")}} placeholder="6 hoặc 0,6" /></label>
+            <label><input type="checkbox" name="auto" value="true" checked={{this.auto}} {{on "change" (fn this.setRecurrence "auto")}} /> Tự tạo phiên trong ngày lặp</label>
             <button class="sl-btn" type="submit" disabled={{this.busy}}>Lưu lịch</button>
             <button class="sl-btn" type="button" disabled={{this.busy}} {{on "click" this.nextOccurrence}}>Tạo lần kế tiếp</button>
           </form>
@@ -86,8 +95,8 @@ export default class Gifts extends Component {
         <form class="sl-gift-form" {{draftForm this.draftScope "gift-create" true}} {{on "submit" this.save}}>
           <label>Tên chương trình<input name="title" required maxlength="100" placeholder="Rung sáng / Lên cá tặng gà" /></label>
           <label>Quà tặng (mô tả)<input name="reward" required maxlength="200" placeholder="1 con gà" /></label>
-          <label>Bắt đầu (giờ Việt Nam)<input type="datetime-local" name="starts_at" required value={{@data.starts_at}} /></label>
-          <label>Kết thúc (giờ Việt Nam)<input type="datetime-local" name="ends_at" required value={{@data.ends_at}} /></label>
+          <label>Bắt đầu (giờ Việt Nam)<input type="datetime-local" name="starts_at" required value={{this.dates.start}} {{on "input" (fn this.setDate "start")}} /></label>
+          <label>Kết thúc (giờ Việt Nam)<input type="datetime-local" name="ends_at" required value={{this.dates.end}} {{on "input" (fn this.setDate "end")}} /></label>
           <label>Số phần quà (trống = không giới hạn)<input name="stock" type="number" min="0" max="10000" /></label>
           <label>Loại cá (trống = mọi loại)<input name="species" maxlength="80" /></label>
           <label>Trọng lượng tối thiểu (kg, 0 = không cần cân)<input name="min_weight_kg" type="number" min="0" max="1000" step="0.001" value="0" /></label>
@@ -128,7 +137,7 @@ export default class Gifts extends Component {
             {{#if @manage}}
               <details class="sl-gift-admin"><summary>Quản lý số lượng và trao quà</summary>
               <form class="sl-inline-form" {{draftForm this.draftScope gift.draftKey}} {{on "submit" (fn this.stock gift.id)}}>
-                <label>Tổng số quà<input name="stock" type="number" min={{gift.delivered}} max="10000" value={{gift.stock}} /></label>
+                <label>Tổng số quà<input name="stock" type="number" min={{gift.delivered}} max="10000" value={{gift.inputStock}} {{on "input" (fn this.setStock gift.id)}} /></label>
                 <button class="sl-btn" type="submit" disabled={{this.busy}}>Cập nhật</button>
               </form>
               {{#unless gift.stopped}}<button class="sl-btn" type="button" disabled={{this.busy}} {{on "click" (fn this.stop gift.id)}}>Dừng chương trình</button>{{/unless}}
