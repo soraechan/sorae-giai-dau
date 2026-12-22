@@ -51,7 +51,7 @@ module ::SoraeTournaments
         data.except!(:award_mode, :award_biggest, :award_smallest, :award_categories, :awards, :prizes, :biggest, :smallest, :most, :one_award_per_seat, :award_photos)
         data[:media] = Array(data[:media]).reject { |m| m[:kind] == "award_photo" }
       end
-      data.except!(:ranking, :count_ranking, :results, :ranking_smallest, :qualifying_species, :min_weight_kg) unless f["ranking"]
+      data.except!(:ranking, :category_rankings, :count_ranking, :results, :ranking_smallest, :qualifying_species, :min_weight_kg) unless f["ranking"]
       data.except!(:history, :latest_id, :latest_seat) unless f["history"]
       data[:show_biggest] = data[:show_smallest] = false unless f["awards"] || f["ranking"]
       data[:show_most] = false unless f["awards"] || f["ranking"]
@@ -69,27 +69,19 @@ module ::SoraeTournaments
         s.except!(:occupied, :reserved) unless f["booked"]
         s.delete(:angler_label) unless f["names"]
         s.except!(:session_starts_at, :session_ends_at, :session_starts_iso, :session_ends_iso) unless f["sessions"]
+        s.delete(:delivered_gifts) unless f["gifts"] && f["gift_history"] && f["gift_stock"]
         s.delete(:session_fish_count)
         s.except!(:count, :eligible_fish_count) unless f["fish_count"]
-        s.except!(:weight_grams, :min_weight_grams, :seat_max_weight_grams, :seat_min_weight_grams) unless f["history"] || f["ranking"] || f["awards"]
+        s.except!(:weight_grams, :min_weight_grams) unless f["history"] || f["ranking"] || f["awards"]
+        s.except!(:seat_max_weight_grams, :seat_min_weight_grams) unless f["history"] || f["ranking"]
         s.except!(:most_winner, :auto_awards, :manual_awards, :min_weight_grams) unless f["awards"]
         s.delete(:top_rank) unless f["ranking"]
         s.delete(:photo_url) unless f["history"] && f["photos"]
       end
       %i[participants results].each do |key|
         Array(data[key]).each do |r|
-          r.except!(:username, :id, :profile) unless f["names"]
+          r.except!(:username, :id) unless f["names"]
           r.delete(:fish_count) unless f["fish_count"]
-        end
-      end
-      data.delete(:standings) unless %w[ranking awards seats].all? { |key| f[key] }
-      (data[:standings] || {}).each do |key, rows|
-        category = Array(data[:awards]).find { |a| a["key"] == key }
-        kind = category && category["kind"]
-        rows.clear if (kind == "most" && !f["fish_count"]) || (kind == "total" && !f["total_weight"]) || (%w[first last].include?(kind) && !f["schedule"])
-        rows.each do |row|
-          row.delete(:fish_count) unless f["fish_count"]
-          row.delete(:time) unless f["schedule"]
         end
       end
       Array(data[:awards]).each do |a|
@@ -104,6 +96,7 @@ module ::SoraeTournaments
       %i[history ranking].each do |key|
         Array(data[key]).each { |r| r.delete(:photo_url) unless f["photos"] && f["history"] }
       end
+      Array(data[:category_rankings]).each { |group| Array(group[:rows]).each { |r| r.delete(:photo_url) unless f["photos"] && f["history"] } }
       %i[biggest smallest].each { |key| data[key]&.delete(:photo_url) unless f["photos"] && f["history"] }
       Array(data[:gifts]).each do |g|
         g.except!(:stock, :remaining, :allocated, :delivered) unless f["gift_stock"]
@@ -111,7 +104,6 @@ module ::SoraeTournaments
         g.except!(:starts_at, :ends_at, :starts_label, :ends_label) unless f["schedule"]
         g.delete(:photo_url) unless f["photos"]
         Array(g[:grants]).each { |r| r.delete(:fish_count) unless f["fish_count"] }
-        g.delete(:seat_totals) unless f["gift_history"] && f["seats"] && f["gift_stock"]
         g.delete(:grants) unless f["gift_history"]
       end
       data.delete(:spontaneous_gifts) unless f["gift_history"]

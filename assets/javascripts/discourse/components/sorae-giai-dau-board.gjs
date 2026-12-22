@@ -1,4 +1,3 @@
-import { timeFields } from "../lib/sorae-time";
 import { draftForm, scopeFor, clearDraft, visibleEditor } from "../lib/sorae-drafts";
 import Component from "@glimmer/component";
 import { tracked } from "@glimmer/tracking";
@@ -18,10 +17,49 @@ import ChangeLog from "./sorae-change-log";
 const VND = new Intl.NumberFormat("vi-VN", { style: "currency", currency: "VND" });
 
 export default class TournamentBoard extends Component {
+  @tracked preview = false;
+  @tracked publicItem = null;
+  @tracked previewError = "";
+  @tracked directorySnapshot = null;
+  directoryPending = false;
+  previewSequence = 0;
+  get canSwitch(){return this.item?.is_live && this.item?.can_manage && !this.args.model.tv;}
+  get directoryModel(){return this.directorySnapshot || this.args.model;}
+  constructor(...args){
+    super(...args);
+    if(this.canSwitch && new URLSearchParams(window.location.search).get("manage")!=="true") this.viewPublic();
+    this.directoryPoll=setInterval(()=>this.refreshDirectory(),60000);
+    this.directoryPoll.unref?.();
+  }
+  willDestroy(){super.willDestroy();clearInterval(this.directoryPoll);this.previewSequence++;}
+  @action viewManage(){this.previewSequence++;this.preview=false;this.previewError="";requestAnimationFrame(()=>window.scrollTo(0,this.manageScroll||0));}
+  @action async viewPublic(){
+    if(!this.canSwitch)return;
+    if(!this.preview)this.manageScroll=window.scrollY;this.preview=true;this.publicItem=null;this.previewError="";
+    const seq=++this.previewSequence;
+    try{
+      const item=await ajax(`/giai-dau/${this.item.id}.json`,{data:{view:"public",access:new URLSearchParams(window.location.search).get("access")}});
+      if(seq===this.previewSequence&&!this.isDestroying){this.publicItem=item;window.scrollTo(0,0);}
+    }catch{if(seq===this.previewSequence)this.previewError="Không tải được chế độ xem. Vui lòng thử lại.";}
+  }
+  directoryEditorOpen(root){
+    const f=root?.querySelector(".sorae-directory-filter");
+    return Boolean(!root||root.querySelector(".sorae-directory-menu[open]")||f?.contains(document.activeElement)||f?.elements.q?.value!==(this.args.model.q||"")||f?.elements.day?.value!==(this.args.model.day||""));
+  }
+  async refreshDirectory(){
+    if(this.args.model.item||this.creating||this.copying||this.busy||this.directoryPending||document.hidden)return;
+    const root=document.querySelector(".sorae-giai-dau");
+    if(this.directoryEditorOpen(root))return;
+    this.directoryPending=true;
+    try{
+      const query=new URL(this.listURL({page:this.directoryModel.page}),window.location.origin).searchParams;
+      const result=await ajax("/giai-dau/list.json",{data:Object.fromEntries(query)});
+      if(!this.isDestroying&&!this.args.model.item&&!this.creating&&!this.copying&&!this.busy&&!this.directoryEditorOpen(root)) this.directorySnapshot=result;
+    }catch{/* keep existing directory on network error */}
+    finally{this.directoryPending=false;}
+  }
   get draftScope(){return scopeFor(this,this.item?.id);}
   @tracked creating = false;
-  @tracked preview=false;
-  @action onPreview(value){this.preview=value;}
   @tracked editing = false;
   @tracked busy = false;
   @tracked error = "";
@@ -60,14 +98,38 @@ export default class TournamentBoard extends Component {
     };
   }
 
-  remaining(t){if(!t.display?.schedule || t.status!=="running")return "";const minutes=Math.max(0,Math.ceil((Date.parse(t.ends_at_iso)-(Date.parse(this.args.model.server_now)||Date.now()))/60000));return Number.isFinite(minutes)&&minutes>0?`Còn ${Math.floor(minutes/60)}h ${minutes%60}p`:"";}
+  remaining(t){if(!t.display?.schedule || t.status!=="running")return "";const now=Date.parse(this.directoryModel.server_now)||Date.now();if(Date.parse(t.starts_at_iso)>now)return "";const minutes=Math.max(0,Math.ceil((Date.parse(t.ends_at_iso)-now)/60000));return Number.isFinite(minutes)&&minutes>0?`Còn ${Math.floor(minutes/60)}h ${minutes%60}p`:"";}
+  cardInitials(t) {
+    const name = (t.pond_name || t.title || "").trim().replace(/^hồ\s+câu\s*/iu, "");
+    return name.split(/\s+/).filter(Boolean).slice(0, 2).map(word => Array.from(word)[0]).join("").toLocaleUpperCase("vi-VN") || "🎣";
+  }
+  cardTime(t, includeRemaining=true) {
+    if (!t.display?.schedule) return "";
+    const remaining = this.remaining(t);
+    if (includeRemaining && remaining) return remaining;
+    // Dates are already formatted in Vietnam time by the existing API.
+    const start = t.starts_label || "";
+    const end = t.ends_label || "";
+    if (!start || !end || start === end) return start || end;
+    const [startDay, startHour] = start.split(" · ");
+    const [endDay, endHour] = end.split(" · ");
+    if (startDay === endDay && startHour && endHour) return start + " – " + endHour;
+    return start + " – " + end;
+  }
   get items() {
-    return (this.args.model.items || []).map((t) => ({
+    return (this.directoryModel.items || []).map((t) => ({
       ...t,
       link: t.public_path || `/giai-dau?id=${t.id}`,
       fee_label: t.display?.location === false ? "" : t.fee_text || (t.fee_vnd ? VND.format(t.fee_vnd) : "Miễn phí"),
       remainingLabel:this.remaining(t),
-      logo: t.event_logo?.url || t.pond_logo?.url,
+      logo: t.pond_logo?.url || t.event_logo?.url,
+      initials: this.cardInitials(t),
+      compactTime: this.cardTime(t),
+      scheduleTime:this.cardTime(t,false),
+      isLiveCard:t.mode==="live",
+      manageLink: (t.public_path || `/giai-dau?id=${t.id}`)+((t.public_path || "").includes("?") || !t.public_path?"&":"?")+"manage=true",
+      hasActions: Boolean(t.share_path || t.can_delete),
+      statusBucket: t.list_bucket || (t.status === "settling" ? "settling" : t.status === "running" ? "running" : t.status === "finished" ? "finished" : t.status === "cancelled" ? "cancelled" : "upcoming"),
       kindLabel: ({tournament:"Giải đấu",event:"Sự kiện Rung / quà",daily:"Hoạt động hồ câu"})[t.program_kind] || "Giải đấu",
       privateLabel: t.visibility_mode === "private" ? "Riêng tư" : t.visibility_mode === "link" ? "Chỉ qua liên kết" : "",
       hasWeighCount: Number.isFinite(t.weigh_count),
@@ -79,15 +141,17 @@ export default class TournamentBoard extends Component {
   }
   get sections(){
     const groups = [{key:"running",label:"Đang diễn ra"},{key:"settling",label:"Chờ tổng kết"},{key:"upcoming",label:"Sắp diễn ra / nhận đặt ô"},{key:"finished",label:"Kết quả gần đây"},{key:"cancelled",label:"Đã hủy"}];
-    return groups.map(g=>({...g,items:this.items.filter(t=>g.key===(t.list_bucket || (t.isWaiting?"settling":t.isRunning?"running":t.isFinished?"finished":t.status==="cancelled"?"cancelled":"upcoming")))})).filter(g=>g.items.length);
+    const items = this.items;
+    return groups.map(g=>({...g,items:items.filter(t=>g.key===(t.list_bucket || (t.isWaiting?"settling":t.isRunning?"running":t.isFinished?"finished":t.status==="cancelled"?"cancelled":"upcoming")))})).filter(g=>g.items.length);
   }
+  get directoryItems(){ return this.sections.flatMap(group => group.items.map(item => ({...item, statusBucket:group.key}))); }
   get totals(){
-    const t=this.args.model.totals||{};
-    return [{key:"",label:"Tất cả",count:Object.values(t).reduce((a,b)=>a+b,0)}, {key:"running",label:"Đang diễn ra",count:t.running||0},{key:"settling",label:"Chờ tổng kết",count:t.settling||0},{key:"upcoming",label:"Sắp diễn ra",count:t.upcoming||0},{key:"finished",label:"Đã kết thúc",count:t.finished||0},{key:"cancelled",label:"Đã hủy",count:t.cancelled||0}].map(x=>({...x,link:this.listURL({status:x.key,page:null}),active:(this.args.model.status||"")===x.key}));
+    const t=this.directoryModel.totals||{};
+    return [{key:"",label:"Tất cả",count:Object.values(t).reduce((a,b)=>a+b,0)}, {key:"running",label:"Đang diễn ra",count:t.running||0},{key:"settling",label:"Chờ tổng kết",count:t.settling||0},{key:"upcoming",label:"Sắp diễn ra",count:t.upcoming||0},{key:"finished",label:"Đã kết thúc",count:t.finished||0},{key:"cancelled",label:"Đã hủy",count:t.cancelled||0}].map(x=>({...x,link:this.listURL({status:x.key,page:null}),active:(this.directoryModel.status||"")===x.key}));
   }
-  get kinds(){return [{key:"",label:"Tất cả"},{key:"tournament",label:"Giải đấu"},{key:"event",label:"Rung & quà"},{key:"daily",label:"Hoạt động hồ câu"}].map(x=>({...x,link:this.listURL({kind:x.key,page:null}),active:(this.args.model.kind||"")===x.key}));}
+  get kinds(){return [{key:"",label:"Tất cả"},{key:"tournament",label:"Giải đấu"},{key:"event",label:"Rung & quà"},{key:"daily",label:"Hoạt động hồ câu"}].map(x=>({...x,link:this.listURL({kind:x.key,page:null}),active:(this.directoryModel.kind||"")===x.key}));}
   listURL(patch={}){
-    const m=this.args.model;
+    const m=this.directoryModel;
     const data={pond:m.pond,kind:m.kind,day:m.day,owner:m.owner,q:m.q,status:m.status,mine:m.mine?"true":null,trash:m.trash?"true":null,...patch};
     const params=new URLSearchParams();
     for(const [key,value] of Object.entries(data))if(value)params.set(key,value);
@@ -100,14 +164,17 @@ export default class TournamentBoard extends Component {
     const parts = Object.fromEntries(new Intl.DateTimeFormat("en-GB",{timeZone:"Asia/Ho_Chi_Minh",year:"numeric",month:"2-digit",day:"2-digit"}).formatToParts(new Date()).map(p => [p.type,p.value]));
     return this.listURL({day:`${parts.year}-${parts.month}-${parts.day}`,page:null});
   }
-  get previousPage() {return this.args.model.page>1?this.listURL({page:this.args.model.page-1}):null;}
-  get nextPage() {return this.args.model.has_more?this.listURL({page:this.args.model.page+1}):null;}
+  get previousPage() {return this.directoryModel.page>1?this.listURL({page:this.directoryModel.page-1}):null;}
+  get nextPage() {return this.directoryModel.has_more?this.listURL({page:this.directoryModel.page+1}):null;}
   @action filterList(event){
     event.preventDefault();
     const data=Object.fromEntries(new FormData(event.currentTarget));
     window.location.assign(this.listURL({q:data.q?.trim(),day:data.day,page:null}));
   }
 
+  @action closeDirectoryMenu(event){
+    if(event.target.closest("button"))event.currentTarget.closest("details")?.removeAttribute("open");
+  }
   @action async shareCard(path,title){
     const url=new URL(path,window.location.origin).href;
     try { if(navigator.share){await navigator.share({title,url});return;} } catch(e){if(e.name==="AbortError")return;}
@@ -272,6 +339,20 @@ export default class TournamentBoard extends Component {
         </div>
       </div>
 
+      {{#if this.canSwitch}}
+        <div class="sorae-view-switch" aria-label="Chế độ xem">
+          <button type="button" class={{if this.preview "btn" "btn btn-primary"}} aria-pressed={{if this.preview "false" "true"}} {{on "click" this.viewManage}}>Điều hành chủ hồ</button>
+          <button type="button" class={{if this.preview "btn btn-primary" "btn"}} aria-pressed={{this.preview}} {{on "click" this.viewPublic}}>Xem như cần thủ</button>
+        </div>
+        {{#if this.preview}}
+          {{#if this.publicItem}}
+            {{#if (if this.publicItem.share_path false true)}}<p class="sorae-note">Chương trình riêng tư: khách không thể truy cập. Đây là bản xem trước nội dung đã lọc.</p>{{/if}}
+            <LiveBoard @item={{this.publicItem}} @preview={{true}} />
+          {{else if this.previewError}}<p class="sorae-error">{{this.previewError}}</p><button type="button" class="btn" {{on "click" this.viewPublic}}>Thử lại</button>
+          {{else}}<p role="status">Đang tải chế độ xem…</p>{{/if}}
+        {{/if}}
+      {{/if}}
+      <div class="sorae-mode-panel" hidden={{this.preview}}>
       {{#if this.error}}
         <div class="sorae-error" role="alert">{{this.error}}</div>
       {{/if}}
@@ -283,8 +364,8 @@ export default class TournamentBoard extends Component {
           <p>Giữ điều lệ, logo, giá ca, ảnh phần thưởng và thể thức. Giải mới không có đăng ký, ô nhận, cân cá hay ảnh trao giải.</p>
           <label>Tên giải mới<input name="title" required maxlength="140" value={{this.copyItem.title}} /></label>
           <div class="sorae-form-grid">
-            <label>Bắt đầu (giờ Việt Nam)<input type="datetime-local" {{timeFields}} name="starts_at" required /></label>
-            <label>Kết thúc (giờ Việt Nam)<input type="datetime-local" {{timeFields}} name="ends_at" required /></label>
+            <label>Bắt đầu (giờ Việt Nam)<input type="datetime-local" name="starts_at" required /></label>
+            <label>Kết thúc (giờ Việt Nam)<input type="datetime-local" name="ends_at" required /></label>
           </div>
           <div class="sorae-actions"><button class="btn btn-primary" type="submit" disabled={{this.busy}}>Tạo giải từ mẫu</button><button class="btn" type="button" {{on "click" this.toggleCopy}}>Bỏ qua</button></div>
         </form>
@@ -294,7 +375,7 @@ export default class TournamentBoard extends Component {
       {{else if this.editing}}
         <TournamentForm @item={{this.item}} @onSave={{this.save}} @onCancel={{this.cancelForm}} @busy={{this.busy}} />
       {{else if this.item.is_live}}
-        <LiveBoard @onPreview={{this.onPreview}} @item={{this.item}} @tv={{@model.tv}} @onEdit={{this.openEdit}} />
+        <LiveBoard @item={{this.item}} @tv={{@model.tv}} @paused={{this.preview}} @onEdit={{this.openEdit}} />
       {{else if this.item}}
         <div class="sorae-hero">
           <div class="sorae-status" data-status={{this.item.status}}>{{this.item.status_label}}</div>
@@ -395,7 +476,7 @@ export default class TournamentBoard extends Component {
             <h2>Vị trí câu đã bốc thăm</h2>
             <div class="sorae-seat-grid">
               {{#each this.item.participants as |p|}}
-                <div class="sorae-seat"><strong>{{p.seat}}</strong>{{#if p.profile}}<a class="sorae-owner" href={{p.profile.profile_path}}>{{#if p.profile.avatar_url}}<img src={{p.profile.avatar_url}} alt="" loading="lazy" />{{/if}}@{{p.username}}</a>{{else if p.username}}<span>{{p.username}}</span>{{/if}}</div>
+                <div class="sorae-seat"><strong>{{p.seat}}</strong><span>@{{p.username}}</span></div>
               {{/each}}
             </div>
           </article>
@@ -422,13 +503,13 @@ export default class TournamentBoard extends Component {
           <div class="sorae-list-header"><h1>Giải đấu đã xóa</h1><p>Khôi phục để hiển thị lại giải và dữ liệu.</p></div>
           <div class="sorae-list">{{#each this.items key="id" as |t|}}<article class="sorae-card"><h2>{{t.title}}</h2><p>{{t.pond_name}} · {{t.deleted_label}}</p><button type="button" class="btn" disabled={{this.busy}} {{on "click" (fn this.restoreTournament t.id t.title)}}>Khôi phục</button></article>{{else}}<p>Thùng rác trống.</p>{{/each}}</div>
         {{else}}
-          <header class="sorae-list-header sorae-directory-header">
+          <header class="sorae-list-header sorae-directory-header sorae-directory-compact-header">
             {{#if @model.author}}
               <div class="sorae-author-heading">{{#if @model.author.avatar_url}}<img src={{@model.author.avatar_url}} alt=""/>{{/if}}<div><h1>@{{@model.author.username}}</h1><a href={{@model.author.profile_path}}>Xem hồ sơ thành viên</a></div></div>
             {{else if @model.mine}}<h1>Chương trình của tôi</h1>
             {{else if @model.pond_name}}<h1>{{@model.pond_name}}</h1><p>{{@model.pond_address}}</p>
             {{else}}<h1>Sorae Trực Tiếp</h1><p>Giải đấu, Rung &amp; quà và hoạt động hồ câu.</p>{{/if}}
-            <div class="sorae-directory-counts" aria-label="Lọc theo trạng thái">{{#each this.totals as |t|}}<a href={{t.link}} data-active={{t.active}}><strong>{{t.count}}</strong><span>{{t.label}}</span></a>{{/each}}</div>
+            <div class="sorae-directory-counts" aria-label="Lọc theo trạng thái">{{#each this.totals as |t|}}<a href={{t.link}} data-active={{t.active}}><span>{{t.label}}</span><strong>{{t.count}}</strong></a>{{/each}}</div>
             <form class="sorae-directory-filter" {{on "submit" this.filterList}}>
               <label>Tìm chương trình<input name="q" type="search" value={{@model.q}} maxlength="120" placeholder="Tên giải, hồ câu, Username"/></label>
               <label>Ngày tổ chức<input name="day" type="date" value={{@model.day}}/></label>
@@ -437,42 +518,52 @@ export default class TournamentBoard extends Component {
             <nav class="sorae-directory-kinds" aria-label="Loại chương trình">{{#each this.kinds as |k|}}<a class="btn" data-active={{k.active}} href={{k.link}}>{{k.label}}</a>{{/each}}</nav>
             <div class="sorae-actions"><a href={{this.todayLink}}>Hôm nay</a><a href={{this.allLink}}>Xóa bộ lọc</a>{{#if @model.pond_name}}<a href={{this.pondLink}}>Tất cả ngày</a><TournamentQR @path={{this.pondLink}} @label="hồ câu" />{{/if}}{{#if @model.logged_in}}<a class="btn" href={{this.mineLink}}>Chương trình của tôi</a>{{/if}}</div>
           </header>
-          {{#each this.sections key="key" as |group|}}
-            <section class="sorae-directory-section">
-              <h2>{{group.label}}</h2>
-              <div class="sorae-list">
-                {{#each group.items key="id" as |t|}}
-                  <article class="sorae-card sorae-directory-card">
-                    <div class="sorae-card-top"><span class="sorae-status" data-status={{t.status}}>{{t.status_label}}</span><span class="sorae-muted">{{t.kindLabel}}</span></div>
-                    {{#if t.privateLabel}}<span class="sorae-muted">{{t.privateLabel}}</span>{{/if}}
-                    <div class="sorae-directory-title">
-                      {{#if t.logo}}<img class="sorae-directory-logo" src={{t.logo}} alt="" loading="lazy"/>{{/if}}
-                      <div><h3><a href={{t.link}}>{{t.title}}</a></h3>
-                      {{#if t.pond_name}}<p class="sorae-location">{{#if t.pond_path}}<a href={{t.pond_path}}>{{t.pond_name}}</a>{{else}}{{t.pond_name}}{{/if}}{{#if t.address}} · {{t.address}}{{/if}}</p>{{else if t.address}}<p class="sorae-location">{{t.address}}</p>{{/if}}
-                      {{#if t.owner_info}}<a class="sorae-owner" href={{t.owner_info.path}}>{{#if t.owner_info.avatar_url}}<img src={{t.owner_info.avatar_url}} alt="" loading="lazy"/>{{/if}}@{{t.owner_info.username}}</a>{{/if}}
+          <div class="sorae-list sorae-directory-grid" aria-label="Danh sách chương trình">
+            {{#each this.directoryItems key="id" as |t|}}
+              <article class="sorae-card sorae-directory-card sorae-directory-compact">
+                <div class="sorae-directory-summary">
+                  {{#if t.logo}}<img class="sorae-directory-logo" src={{t.logo}} alt="" loading="lazy"/>
+                  {{else}}<span class="sorae-directory-logo sorae-directory-initials" aria-hidden="true">{{t.initials}}</span>{{/if}}
+                  <div class="sorae-directory-content">
+                    <div class="sorae-directory-badges">
+                      <span class="sorae-status" data-status={{t.statusBucket}}>{{t.status_label}}</span>
+                      {{#if t.privateLabel}}<span class="sorae-directory-private">{{t.privateLabel}}</span>{{/if}}
+                    </div>
+                    <h3><a class="sorae-directory-main-link" href={{t.link}}>{{t.title}}</a></h3>
+                    {{#if t.pond_name}}<p class="sorae-location">{{#if t.pond_path}}<a class="sorae-directory-secondary-link" href={{t.pond_path}}>{{t.pond_name}}</a>{{else}}{{t.pond_name}}{{/if}}</p>{{/if}}
+                    {{#if t.owner_info}}<a class="sorae-owner sorae-directory-secondary-link" href={{t.owner_info.path}}>{{#if t.owner_info.avatar_url}}<img src={{t.owner_info.avatar_url}} alt="" loading="lazy"/>{{/if}}<span>@{{t.owner_info.username}}</span></a>{{/if}}
+                    {{#if t.scheduleTime}}<p class="sorae-directory-time">{{t.scheduleTime}}{{#if t.remainingLabel}} · {{t.remainingLabel}}{{/if}}</p>{{else if t.remainingLabel}}<p class="sorae-directory-time">{{t.remainingLabel}}</p>{{/if}}
+                  </div>
+                  {{#if t.hasActions}}
+                    <details class="sorae-directory-menu" name="sorae-card-actions">
+                      <summary aria-label="Thao tác chương trình" title="Thao tác chương trình">⋯</summary>
+                      <div class="sorae-directory-menu-panel" {{on "click" this.closeDirectoryMenu}}>
+                        {{#if t.share_path}}<button class="btn" type="button" {{on "click" (fn this.shareCard t.share_path t.title)}}>Chia sẻ</button>{{/if}}
+                        {{#if t.can_delete}}
+                          {{#if t.isLiveCard}}<a class="btn" href={{t.manageLink}}>Điều hành</a>{{/if}}
+                          <button type="button" class="btn" disabled={{this.busy}} {{on "click" (fn this.openCopyFromList t)}}>Sao chép</button>
+                          <button type="button" class="btn btn-danger" disabled={{this.busy}} {{on "click" (fn this.deleteTournament t.id t.title)}}>Xóa</button>
+                        {{/if}}
                       </div>
-                    </div>
-                    {{#if t.display.schedule}}<p class="sorae-directory-time">{{t.starts_label}} – {{t.ends_label}}{{#if t.remainingLabel}} · {{t.remainingLabel}}{{/if}}</p>{{/if}}
-                    <div class="sorae-card-metrics">
-                      {{#if t.display.booked}}<div><span>Đã đặt</span><strong>{{t.approved_count}}{{#if t.display.capacity}} / {{t.capacity}}{{/if}}</strong></div>{{/if}}
-                      {{#if t.display.fish_count}}{{#if t.hasWeighCount}}<div><span>Số cá</span><strong>{{t.weigh_count}}</strong></div>{{/if}}{{/if}}
-                    </div>
-                    {{#if t.display.booked}}{{#if t.display.capacity}}<progress value={{t.approved_count}} max={{t.capacity}} aria-label="Số suất đã đặt"></progress>{{/if}}{{/if}}
-                    {{#if t.previewAwards.length}}<div class="sorae-card-preview"><span class="sorae-muted">{{if t.isFinished "Kết quả chính thức" "Kết quả tạm thời"}}</span>{{#each t.previewAwards as |a|}}<div><span>{{a.title}}</span><strong>Ô {{a.seat}} · {{a.value}}</strong></div>{{/each}}</div>{{/if}}
-                    {{#if t.preview_gift}}<div class="sorae-card-preview"><strong>🎁 {{t.preview_gift.title}}</strong><p>{{t.preview_gift.reward}}</p>{{#if t.display.gift_stock}}<div><span>Đã trao {{t.preview_gift.delivered}}</span><strong>{{#if t.preview_gift.limited}}Còn {{t.preview_gift.remaining}}{{else}}Không giới hạn{{/if}}</strong></div>{{/if}}</div>{{/if}}
-                    {{#if t.display.location}}<p class="sorae-fee-text">{{t.fee_label}}</p>{{/if}}
-                    <div class="sorae-actions sorae-card-bottom"><a class="sorae-card-link" href={{t.link}}>Xem chương trình →</a>{{#if t.share_path}}<button class="btn" type="button" aria-label="Chia sẻ chương trình" {{on "click" (fn this.shareCard t.share_path t.title)}}>Chia sẻ</button>{{/if}}{{#if t.can_delete}}<button type="button" class="btn" disabled={{this.busy}} {{on "click" (fn this.openCopyFromList t)}}>Sao chép</button><button type="button" class="btn btn-danger" disabled={{this.busy}} {{on "click" (fn this.deleteTournament t.id t.title)}}>Xóa</button>{{/if}}</div>
-                  </article>
-                {{/each}}
-              </div>
-            </section>
-          {{else}}<div class="sorae-empty"><h2>Không tìm thấy chương trình phù hợp</h2><a href="/giai-dau">Xem tất cả chương trình</a></div>{{/each}}
+                    </details>
+                  {{/if}}
+                </div>
+                <div class="sorae-directory-foot">
+                  {{#if t.display.booked}}<span aria-label="Số ô đã đặt">{{t.approved_count}}{{#if t.display.capacity}}/{{t.capacity}}{{/if}} ô</span>{{/if}}
+                  {{#if t.display.fish_count}}{{#if t.hasWeighCount}}<span>{{t.weigh_count}} cá</span>{{/if}}{{/if}}
+                  <span class="sorae-directory-kind">{{t.kindLabel}}</span>
+                  <span class="sorae-directory-chevron" aria-hidden="true">›</span>
+                </div>
+              </article>
+            {{else}}<div class="sorae-empty"><h2>Không tìm thấy chương trình phù hợp</h2><a href="/giai-dau">Xem tất cả chương trình</a></div>{{/each}}
+          </div>
         {{/if}}
         <nav class="sorae-pagination" aria-label="Phân trang">
           {{#if this.previousPage}}<a class="btn" href={{this.previousPage}}>Trang trước</a>{{/if}}
           {{#if this.nextPage}}<a class="btn" href={{this.nextPage}}>Trang sau</a>{{/if}}
         </nav>
       {{/if}}
+      </div>
     </section>
   </template>
 }

@@ -4,7 +4,7 @@ export const sectionNav = modifier(element=>{
   const links=()=>[...element.querySelectorAll('a[href^="#"]')];
   function update(){
     frame=0;
-    const list=links(), threshold=element.getBoundingClientRect().bottom+24;
+    const list=links().sort((a,b)=>(document.getElementById(a.hash.slice(1))?.getBoundingClientRect().top||0)-(document.getElementById(b.hash.slice(1))?.getBoundingClientRect().top||0)), threshold=element.getBoundingClientRect().bottom+24;
     let current=null;
     for(const a of list){
       const target=document.getElementById(a.hash.slice(1));

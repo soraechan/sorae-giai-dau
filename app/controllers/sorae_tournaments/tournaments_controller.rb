@@ -108,7 +108,7 @@ module ::SoraeTournaments
       # A hidden schedule must not be inferred from a time-dependent bucket.
       list_now = Time.current
       now_sql = Tournament.connection.quote(list_now)
-      bucket = "CASE WHEN status = 'running' AND (#{schedule}) AND ends_at <= #{now_sql} THEN 'settling' WHEN status = 'running' THEN 'running' WHEN status = 'settling' THEN 'settling' WHEN status IN ('open','closed') THEN 'upcoming' WHEN status = 'finished' THEN 'finished' ELSE 'cancelled' END"
+      bucket = "CASE WHEN status = 'running' AND (#{schedule}) AND ends_at <= #{now_sql} THEN 'settling' WHEN status = 'running' AND (#{schedule}) AND starts_at > #{now_sql} THEN 'upcoming' WHEN status = 'running' THEN 'running' WHEN status = 'settling' THEN 'settling' WHEN status IN ('open','closed') THEN 'upcoming' WHEN status = 'finished' THEN 'finished' ELSE 'cancelled' END"
       totals = scope.except(:order, :includes).group(Arel.sql(bucket)).count
       status_filter = params[:status].to_s
       scope = scope.where("#{bucket} = ?", status_filter) if %w[running settling upcoming finished cancelled].include?(status_filter)
@@ -116,16 +116,22 @@ module ::SoraeTournaments
         order = "CASE (#{bucket}) WHEN 'running' THEN 0 WHEN 'settling' THEN 1 WHEN 'upcoming' THEN 2 WHEN 'finished' THEN 3 ELSE 4 END"
         scope = scope.reorder(Arel.sql(order), created_at: :desc, id: :desc)
       end
-      items = scope.offset((page - 1) * 30).limit(31).to_a
+      items = scope.offset((page - 1) * 20).limit(21).to_a
       counts = Registration.where(tournament_id: items.map(&:id), status: "approved").group(:tournament_id).count
-      rows = items.first(30).map do |t|
+      rows = items.first(20).map do |t|
         manage = manager?(t)
         row = summary(t, counts.fetch(t.id, 0))
         unless trash
           row.merge!(list_preview(t, manage))
           row[:list_bucket] = case t.status
           when "running"
-            (manage || Visibility.flags(t)["schedule"]) && t.ends_at <= list_now ? "settling" : "running"
+            if (manage || Visibility.flags(t)["schedule"]) && t.ends_at <= list_now
+              "settling"
+            elsif (manage || Visibility.flags(t)["schedule"]) && t.starts_at > list_now
+              "upcoming"
+            else
+              "running"
+            end
           when "settling", "finished", "cancelled"
             t.status
           else
@@ -149,7 +155,7 @@ module ::SoraeTournaments
         trash: trash,
         logged_in: current_user.present?,
         page: page,
-        has_more: items.length > 30,
+        has_more: items.length > 20,
       }
     end
 
@@ -163,8 +169,7 @@ module ::SoraeTournaments
       Tournament.transaction do
         attrs = tournament_params
         previous = Tournament.visible.where(owner_id: current_user.id, program_kind: attrs[:program_kind] || "tournament").where.not(visibility_fields: nil).order(updated_at: :desc).first
-        mode = params.dig(:tournament, :initial_visibility).presence || previous&.visibility_mode || "public"
-        check!(%w[public private link].include?(mode), "Quyền xem không hợp lệ.")
+        mode = previous&.visibility_mode || "public"
         t = Tournament.create!(attrs.merge(owner_id: current_user.id, status: "open",
           visibility_mode: mode, visibility_fields: previous&.visibility_fields || Visibility.defaults(attrs[:program_kind]),
           share_token: (SecureRandom.hex(24) if mode == "link")))
@@ -890,13 +895,10 @@ module ::SoraeTournaments
       t.gift_programs.order(:id).includes(:grants, :photo_upload).map do |p|
         grants = p.grants.to_a
         delivered = grants.count(&:delivered_at)
-        { id: p.id, title: p.title, reward: p.reward, photo_url: (Discourse.store.cdn_url(p.photo_upload.url) if p.photo_upload && !p.photo_upload.secure?), starts_at: datetime_local(p.starts_at), ends_at: datetime_local(p.ends_at),
+        { id: p.id, title: p.title, reward: p.reward, species: (p.species if manage), photo_url: (Discourse.store.cdn_url(p.photo_upload.url) if p.photo_upload && !p.photo_upload.secure?), starts_at: datetime_local(p.starts_at), ends_at: datetime_local(p.ends_at),
           starts_label: datetime_display(p.starts_at), ends_label: datetime_display(p.ends_at), stock: p.stock,
           remaining: p.stock && [p.stock - grants.size, 0].max, allocated: grants.size, delivered: delivered,
           stopped: p.stopped_at.present?, status: (p.stopped_at ? "Đã dừng" : Time.current > p.ends_at ? "Hết giờ" : Time.current < p.starts_at ? "Sắp diễn ra" : p.stock && grants.size >= p.stock ? "Hết quà" : "Đang diễn ra"),
-          seat_totals: grants.select(&:approved).group_by(&:seat).transform_values { |rows|
-            { approved: rows.size, delivered: rows.count(&:delivered_at) }
-          },
           grants: (manage ? grants.sort_by(&:id) : grants.select(&:approved).sort_by(&:id).last(50)).map { |g|
             { id: g.id, seat: g.seat, approved: g.approved, delivered: g.delivered_at.present?, fish_count: g.fish_ids.size }
           }
@@ -1319,7 +1321,7 @@ module ::SoraeTournaments
 
     # Award ranking is derived from confirmed, qualifying, non-void fish, independently of occupancy.
     # Fixed order maintains the original preference of the largest award.
-    def automatic_awards(t, categories, eligible = t.weighings.eligible, standings: nil)
+    def automatic_awards(t, categories, eligible = t.weighings.eligible)
       records = eligible.includes(:photo_upload).to_a
       all_records = t.weighings.valid_records.includes(:photo_upload).to_a
       used = []
@@ -1337,37 +1339,23 @@ module ::SoraeTournaments
         result = nil
         single = nil
         tie_time = ->(stamp) { category["tie_break"] == "latest" ? -stamp.to_f : stamp.to_f }
-        order = nil
         case kind
         when "biggest"
-          order = proc { |r| [-r.weight_grams, tie_time.call(time.call(r)), r.id] }
+          single = pool.min_by { |r| [-r.weight_grams, tie_time.call(time.call(r)), r.id] }
         when "smallest"
-          order = proc { |r| [r.weight_grams, tie_time.call(time.call(r)), r.id] }
+          single = pool.min_by { |r| [r.weight_grams, tie_time.call(time.call(r)), r.id] }
         when "first"
-          order = proc { |r| [time.call(r), r.id] }
+          single = pool.min_by { |r| [time.call(r), r.id] }
         when "last"
-          order = proc { |r| [-time.call(r).to_f, r.id] }
+          single = pool.min_by { |r| [-time.call(r).to_f, r.id] }
         when "nearest"
-          order = proc { |r| [(r.weight_grams - category["target_grams"]).abs, tie_time.call(time.call(r)), r.id] }
+          single = pool.min_by { |r| [(r.weight_grams - category["target_grams"]).abs, tie_time.call(time.call(r)), r.id] }
         when "most", "total"
           groups = pool.group_by(&:seat).map do |seat, rows|
             { seat: seat, fish_count: rows.length, weight_grams: rows.any? { |r| r.weight_grams.present? } ? rows.sum { |r| r.weight_grams || 0 } : nil, reached: rows.map(&time).max }
           end
-          group_order = proc { |r| [-(kind == "most" ? r[:fish_count] : r[:weight_grams]), tie_time.call(r[:reached]), r[:seat]] }
-          result = groups.min_by(&group_order)
+          result = groups.min_by { |r| [-(kind == "most" ? r[:fish_count] : r[:weight_grams]), tie_time.call(r[:reached]), r[:seat]] }
           result = result.except(:reached) if result
-          if standings
-            standings[category["key"]] = groups.sort_by(&group_order).map { |r| r.except(:reached) }
-          end
-        end
-        if order
-          single = pool.min_by(&order)
-          if standings
-            top = pool.group_by(&:seat).values.map { |rows| rows.min_by(&order) }
-            standings[category["key"]] = top.sort_by(&order).map { |r|
-              { seat: r.seat, weight_grams: r.weight_grams, time: time.call(r).iso8601 }
-            }
-          end
         end
         result = weighing_row(single) if single
         winners[kind] ||= single || result if result
@@ -1471,13 +1459,13 @@ module ::SoraeTournaments
         fee_vnd: t.fee_vnd, fee_text: t.fee_text, capacity: t.capacity, approved_count: count,
         mode: t.mode, program_kind: t.program_kind, competition: t.competition?, pond_slug: t.pond&.slug, pond_path: t.pond && "/giai-dau?pond=#{t.pond.slug}", available_count: [t.capacity - count, 0].max,
         ends_at_iso: t.ends_at.iso8601, starts_at_iso: t.starts_at.iso8601,
-        status: t.status, status_label: (t.live? && t.status == "open" ? "Đang nhận đặt ô" : (t.live? && t.status == "running" && Time.current >= t.ends_at ? "Đã hết giờ – Chờ tổng kết" : STATUS_TEXT.fetch(t.status))),
+        status: t.status, status_label: (t.live? && t.status == "open" ? "Đang nhận đặt ô" : (t.live? && t.status == "running" && Time.current >= t.ends_at ? "Đã hết giờ – Chờ tổng kết" : (t.live? && t.status == "running" && Time.current < t.starts_at ? "Sắp diễn ra" : STATUS_TEXT.fetch(t.status)))),
       }
     end
 
     def row(r, include_score: false)
       h = {
-        profile: owner_info(r.user), id: r.id, username: r.user&.username || "Tài khoản đã xóa",
+        id: r.id, username: r.user&.username || "Tài khoản đã xóa",
         status: r.status, status_label: REG_TEXT.fetch(r.status), seat: r.seat,
       }
       h.merge!(weight_grams: r.weight_grams, fish_count: r.fish_count) if include_score
@@ -1513,7 +1501,7 @@ module ::SoraeTournaments
 
     def detail(t)
       authorize_view!(t)
-      manage = manager?(t) && params[:tv] != "true"
+      manage = manager?(t) && params[:tv] != "true" && params[:view] != "public"
       data = raw_detail(t, manage)
       data[:can_delete] = false unless manage
       if manage
@@ -1567,8 +1555,20 @@ module ::SoraeTournaments
         .order(:seat, weight_grams: direction, weighed_at: :asc, id: :asc)
         .includes(:photo_upload).to_a
         .sort_by { |r| [direction == :asc ? r.weight_grams : -r.weight_grams, r.weighed_at, r.id] }
-      standings = {}
-      automatic = automatic_awards(t, categories, eligible, standings: standings)
+      category_rankings = []
+      if kinds.include?("biggest") && kinds.include?("smallest")
+        all_weighted = valid.where.not(weight_grams: nil).includes(:photo_upload).to_a
+        %w[biggest smallest].each do |kind|
+          c = categories.find { |category| category["kind"] == kind }
+          pool = all_weighted.select do |r|
+            eligible_for_category = c["min_weight_grams"].nil? ? r.qualified : qualification_note(t, r.species, r.weight_grams, r.caught_at || r.weighed_at, minimum: c["min_weight_grams"]).nil?
+            eligible_for_category && (c["species"].blank? || r.species.casecmp?(c["species"]))
+          end
+          sorted = pool.sort_by { |r| [kind == "smallest" ? r.weight_grams : -r.weight_grams, (c["tie_break"] == "latest" ? -1 : 1) * (r.caught_at || r.weighed_at).to_f, r.id] }
+          category_rankings << { kind: kind, rows: sorted.uniq(&:seat).each_with_index.map { |r,i| weighing_row(r).merge(rank: i + 1) } }
+        end
+      end
+      automatic = automatic_awards(t, categories, eligible)
       biggest = automatic[:biggest]
       smallest = automatic[:smallest]
       most = automatic[:most]
@@ -1591,8 +1591,9 @@ module ::SoraeTournaments
       best_by_seat = best.index_by(&:seat)
       occupied = t.seat_assignments.occupied.index_by(&:seat)
       session_fish = manage ? valid.pluck(:seat, :caught_at, :weighed_at).group_by(&:first) : {}
-      seat_max_weights = t.recording_mode == "flexible" ? valid.where.not(weight_grams: nil).group(:seat).maximum(:weight_grams) : {}
-      seat_min_weights = t.recording_mode == "flexible" ? valid.where.not(weight_grams: nil).group(:seat).minimum(:weight_grams) : {}
+      seat_weight_scope = manage || Visibility.flags(t)["history"] ? valid : eligible
+      seat_max_weights = t.recording_mode != "count" ? seat_weight_scope.where.not(weight_grams: nil).group(:seat).maximum(:weight_grams) : {}
+      seat_min_weights = t.recording_mode != "count" ? seat_weight_scope.where.not(weight_grams: nil).group(:seat).minimum(:weight_grams) : {}
       reserved = t.seat_assignments.where(reserved: true).index_by(&:seat)
       # Show only the latest valid evidence image for a seat; the full journal retains each image.
       photo_by_seat = valid.where.not(photo_upload_id: nil)
@@ -1606,18 +1607,26 @@ module ::SoraeTournaments
         check!(seat.between?(1, t.capacity), "Ô câu không tồn tại.")
         history = history.where(seat: seat)
       end
+      delivered_by_seat = {}
+      if manage || (Visibility.flags(t)["gifts"] && Visibility.flags(t)["gift_history"] && Visibility.flags(t)["gift_stock"])
+        delivered_by_seat = GiftGrant.where(gift_program_id: t.gift_programs.select(:id)).where.not(delivered_at: nil).group(:seat).count
+        t.spontaneous_gifts.each do |g|
+          next unless g["delivered"] && !g["cancelled"]
+          delivered_by_seat[g["seat"]] = delivered_by_seat.fetch(g["seat"], 0) + 1
+        end
+      end
       last_entry = valid.order(id: :desc).first
       summary(t).merge(
         rules: t.rules, rules_blocks: rules_detail(t), rules_html: (PrettyText.cook(t.rules) if t.rules_markdown && t.rules_blocks.blank?), change_logs: manage ? change_log_detail(t) : [], prizes: t.prizes, can_manage: manage, can_edit: manage,
         can_edit_full: manage && t.status == "open" && !t.weighings.exists? && !t.registrations.exists?,
         can_edit_schedule: manage && t.schedule_editable?,
-        seat_warning_minutes: t.seat_warning_minutes,
+        seat_warning_minutes: t.seat_warning_minutes, catch_cutoff_iso: (catch_cutoff(t).iso8601 if manage),
         manual_count: t.manual_count, occupied_count: occupied.size, reserved_count: reserved.size, booked_count: occupied.size + reserved.size,
         vacant_count: t.capacity - occupied.size - reserved.size,
         recording_mode: t.recording_mode,
         award_mode: t.award_mode,
         award_biggest: t.award_biggest, award_smallest: t.award_smallest,
-        standings: standings, award_categories: categories, awards: awards, gifts: gift_detail(t, manage), recurrence_days: manage ? t.recurrence_days : [], recurrence_auto: manage && t.recurrence_auto,
+        award_categories: categories, awards: awards, gifts: gift_detail(t, manage), recurrence_days: manage ? t.recurrence_days : [], recurrence_auto: manage && t.recurrence_auto,
         operations: operation_statistics(t, manage),
         total_grams: (valid.sum(:weight_grams) if t.recording_mode == "weight" || valid.where.not(weight_grams: nil).exists?),
         weighed_count: valid.where.not(weight_grams: nil).count,
@@ -1636,12 +1645,13 @@ module ::SoraeTournaments
         latest_id: last_entry&.id, latest_seat: last_entry&.seat,
         biggest: biggest && weighing_row(biggest),
         smallest: smallest && weighing_row(smallest),
+        category_rankings: category_rankings,
         ranking: t.competition? ? best.each_with_index.map { |r, i| weighing_row(r).merge(rank: i + 1) } : [],
         seats: (1..t.capacity).map do |n|
           person = occupied[n]
           photo = photo_by_seat[n]&.photo_upload
           {
-            number: n, count: seat_counts.fetch(n, 0),
+            number: n, count: seat_counts.fetch(n, 0), delivered_gifts: delivered_by_seat.fetch(n, 0),
             session_fish_count: manage && person&.session_starts_at ? Array(session_fish[n]).count { |_, caught, weighed| (caught || weighed) >= person.session_starts_at && (!person.session_ends_at || (caught || weighed) <= person.session_ends_at) } : nil,
             occupied: person.present?, angler_label: person&.angler_label, reserved: reserved.key?(n),
             reservation_name: manage ? reserved[n]&.reservation_name : nil,
