@@ -432,7 +432,7 @@ export default class TournamentBoard extends Component {
               <button class="btn btn-primary" type="submit">Tìm kiếm</button>
             </form>
             <nav class="sorae-directory-kinds" aria-label="Loại chương trình">{{#each this.kinds as |k|}}<a class="btn" data-active={{k.active}} href={{k.link}}>{{k.label}}</a>{{/each}}</nav>
-            <div class="sorae-actions"><a href={{this.todayLink}}>Hôm nay</a><a href={{this.allLink}}>Xóa bộ lọc</a>{{#if @model.pond_name}}<a href={{this.pondLink}}>Tất cả ngày</a><TournamentQR @path={{this.pondLink}} @label="hồ câu" />{{/if}}{{#if @model.logged_in}}<a class="btn" href={{this.mineLink}}>Chương trình của tôi</a>{{/if}}{{#if @model.can_create}}<button class="btn" type="button" {{on "click" this.openCreate}}>+ Tạo chương trình</button>{{/if}}</div>
+            <div class="sorae-actions"><a href={{this.todayLink}}>Hôm nay</a><a href={{this.allLink}}>Xóa bộ lọc</a>{{#if @model.pond_name}}<a href={{this.pondLink}}>Tất cả ngày</a><TournamentQR @path={{this.pondLink}} @label="hồ câu" />{{/if}}{{#if @model.logged_in}}<a class="btn" href={{this.mineLink}}>Chương trình của tôi</a>{{/if}}</div>
           </header>
           {{#each this.sections key="key" as |group|}}
             <section class="sorae-directory-section">

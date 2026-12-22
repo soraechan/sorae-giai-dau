@@ -870,6 +870,8 @@ body:has(.sl-seat-overlay), body:has(.sl-modal-backdrop) { overflow: hidden; }
   .sorae-directory-section { margin:1.25rem 0; }
   .sorae-directory-section > h2 { margin-bottom:.65rem; }
   .sorae-directory-section .sorae-list { grid-template-columns:repeat(2,minmax(0,1fr)); align-items:stretch; }
+  // Fill the row when the section has one card or an unpaired final card.
+  .sorae-directory-section .sorae-list > .sorae-directory-card:last-child:nth-child(odd) { grid-column:1 / -1; }
   .sorae-directory-card { min-width:0; padding:.85rem; gap:.55rem; }
   .sorae-directory-title { display:flex; align-items:flex-start; gap:.65rem; min-width:0; }
   .sorae-directory-title > div { min-width:0; flex:1; }
