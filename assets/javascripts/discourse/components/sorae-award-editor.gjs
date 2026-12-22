@@ -24,15 +24,15 @@ export default class SoraeAwardEditor extends Component {
   constructor(...args) {
     super(...args);
     const configured = this.args.categories;
-    this.items = configured?.length ? configured.map((row) => ({ ...row, species: row.species || "", target_kg: row.target_grams ? row.target_grams / 1000 : "" })) :
+    this.items = configured?.length ? configured.map((row) => ({ ...row, species: row.species || "", target_kg: row.target_grams ? row.target_grams / 1000 : "", min_kg: row.min_weight_grams == null ? "" : String(row.min_weight_grams / 1000), priority: row.priority ?? "", tie_break: row.tie_break || "earliest" })) :
       ["biggest", "smallest"].map((kind) => ({ key: kind, kind, title: titles[kind], prize: "", criteria: "" }));
   }
 
-  get payload() { return JSON.stringify(this.items.map(({target_kg, ...row}) => ({...row, target_grams: row.kind === "nearest" ? Math.round(Number(target_kg) * 1000) : null}))); }
+  get payload() { return JSON.stringify(this.items.map(({target_kg, min_kg, ...row}) => ({...row, target_grams: row.kind === "nearest" ? Math.round(Number(target_kg) * 1000) : null, min_weight_grams: min_kg == null || min_kg === "" ? null : Math.round(Number(min_kg)*1000), priority: row.priority ? Number(row.priority) : null, tie_break: row.tie_break || "earliest"}))); }
   get full() { return this.items.length >= 20; }
   get last() { return this.items.length <= 1; }
   get rows() {
-    return this.items.map((row) => ({ ...row, manual: !autoKinds.includes(row.kind), nearest: row.kind === "nearest" }));
+    return this.items.map((row) => ({ ...row, manual: !autoKinds.includes(row.kind), nearest: row.kind === "nearest", tieLatest: row.tie_break === "latest", tieEarliest: row.tie_break !== "latest" }));
   }
   get choices() {
     return Object.keys(titles).map((kind) => ({
@@ -95,6 +95,9 @@ export default class SoraeAwardEditor extends Component {
                 <label>Loại cá riêng của hạng mục (trống = mọi cá hợp lệ)
                   <input maxlength="80" disabled={{@locked}} value={{row.species}} {{on "input" (fn this.change row.key "species")}} placeholder="Ví dụ: Cá trắm" />
                 </label>
+                <label>Ngưỡng cân riêng (kg; trống = theo chung; 0 = không yêu cầu cân)<input type="number" min="0" max="1000" step="0.001" disabled={{@locked}} value={{row.min_kg}} {{on "input" (fn this.change row.key "min_kg")}} /></label>
+                <label>Ưu tiên trao giải (1 cao nhất, trống = mặc định)<input type="number" min="1" max="20" step="1" disabled={{@locked}} value={{row.priority}} {{on "input" (fn this.change row.key "priority")}} /></label>
+                <label>Khi bằng thành tích<select disabled={{@locked}} {{on "change" (fn this.change row.key "tie_break")}}><option value="earliest" selected={{row.tieEarliest}}>Đạt sớm hơn</option><option value="latest" selected={{row.tieLatest}}>Đạt muộn hơn</option></select></label>
                 {{#if row.nearest}}
                   <label>Trọng lượng mục tiêu (kg)<input type="number" min="0.001" max="1000" step="0.001" required disabled={{@locked}} value={{row.target_kg}} {{on "input" (fn this.change row.key "target_kg")}} /></label>
                 {{/if}}

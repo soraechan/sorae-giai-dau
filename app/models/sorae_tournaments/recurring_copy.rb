@@ -5,7 +5,7 @@ module ::SoraeTournaments
     def self.create!(source, date)
       offset = (date - source.starts_at.in_time_zone("Asia/Ho_Chi_Minh").to_date).to_i.days
       attrs = source.attributes.slice("title", "pond_name", "pond_id", "address", "fishing_type", "fee_vnd",
-        "fee_text", "capacity", "rules", "rules_blocks", "rules_markdown", "prizes", "mode", "program_kind",
+        "fee_text", "capacity", "rules", "rules_blocks", "rules_markdown", "prizes", "mode", "program_kind", "recording_mode",
         "award_mode", "award_biggest", "award_smallest", "award_categories", "qualifying_species", "min_weight_grams",
         "one_award_per_seat", "photo_required", "seat_warning_minutes", "suppress_legacy_pond_logo", "visibility_mode", "visibility_fields")
       created = Tournament.create!(attrs.merge("owner_id" => source.owner_id, "status" => "open",

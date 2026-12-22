@@ -15,8 +15,13 @@ export default class TournamentForm extends Component {
   get editorKeys(){return [this.restoreVersion];}
   get awardConfig(){return this.restoredAwards || this.item.award_categories;}
   get ruleConfig(){return this.restoredRules || this.item.rules_blocks;}
-  @action restoreDraft(e){const f=e.detail;if(!this.limited){if(f.mode)this.mode=f.mode;if(f.program_kind)this.programKind=f.program_kind;}if(typeof f.rules==="string")this.markdown=f.rules;try{if(f.award_categories_json)this.restoredAwards=JSON.parse(f.award_categories_json);if(f.rules_editor_json){this.restoredRules=JSON.parse(f.rules_editor_json);this.useLegacy=true;}this.restoreVersion++;}catch{ /* malformed draft */ }}
+  @action restoreDraft(e){const f=e.detail;if(!this.limited){if(f.mode)this.mode=f.mode;if(f.recording_mode)this.recordingMode=f.recording_mode;if(f.program_kind)this.programKind=f.program_kind;}if(typeof f.rules==="string")this.markdown=f.rules;try{if(f.award_categories_json)this.restoredAwards=JSON.parse(f.award_categories_json);if(f.rules_editor_json){this.restoredRules=JSON.parse(f.rules_editor_json);this.useLegacy=true;}this.restoreVersion++;}catch{ /* malformed draft */ }}
   @tracked mode = "live";
+  @tracked recordingMode = "weight";
+  get countMode(){return this.recordingMode==="count";}
+  get flexibleMode(){return this.recordingMode==="flexible";}
+  get weightMode(){return !this.countMode && !this.flexibleMode;}
+  @action chooseRecording(e){this.recordingMode=e.target.value;}
   @tracked ruleBusy = false;
   @tracked programKind = "tournament";
   @tracked markdown = "";
@@ -34,6 +39,7 @@ export default class TournamentForm extends Component {
   constructor(...args) {
     super(...args);
     this.mode = this.args.item?.mode || "live";
+    this.recordingMode = this.args.item?.recording_mode || "weight";
     this.programKind = this.args.item?.program_kind || "tournament";
     this.markdown = this.args.item?.rules || "";
   }
@@ -107,6 +113,13 @@ export default class TournamentForm extends Component {
         <textarea name="fee_text" rows="3" maxlength="2000" placeholder="1 ca 5 giờ / 400k&#10;2 ca 10 giờ / 600k">{{this.fee}}</textarea>
       </label>
       {{#if this.isLive}}
+        {{#unless this.limited}}<label>Cách ghi nhận cá<select name="recording_mode" {{on "change" this.chooseRecording}}>
+          <option value="weight" selected={{this.weightMode}}>Bắt buộc cân từng con (như bản cũ)</option>
+          <option value="count" selected={{this.countMode}}>Chỉ đếm số lượng, không cân</option>
+          <option value="flexible" selected={{this.flexibleMode}}>Kết hợp: có thể báo cá chưa cân</option>
+        </select></label>
+        {{#if this.countMode}}<p class="sorae-note">Chỉ chọn hạng mục không cần cân (nhiều cá, đầu/cuối, tùy chỉnh). Bỏ hạng mục theo trọng lượng nếu có.</p>{{/if}}
+        {{#if this.flexibleMode}}<p class="sorae-note">Cá chưa cân chỉ đủ điều kiện cho hạng mục không yêu cầu trọng lượng. Có thể đính chính để bổ sung cân sau.</p>{{/if}}{{/unless}}
         <label>Cảnh báo hết ca trước (phút)
           <input type="number" min="1" max="180" name="seat_warning_minutes" value={{if this.item.seat_warning_minutes this.item.seat_warning_minutes 30}} required />
         </label>
@@ -117,16 +130,16 @@ export default class TournamentForm extends Component {
             <input name="qualifying_species" maxlength="80" value={{this.item.qualifying_species}} placeholder="Ví dụ: Cá chép" />
           </label>
           <label>Trọng lượng tối thiểu (kg, 0 = không giới hạn)
-            <input name="min_weight_kg" type="number" min="0" max="1000" step="0.001" value={{if this.item.min_weight_kg this.item.min_weight_kg "0"}} />
+            <input name="min_weight_kg" type="number" min="0" max="1000" step="0.001" disabled={{this.countMode}} value={{if this.countMode "0" (if this.item.min_weight_kg this.item.min_weight_kg "0")}} />
           </label>
           {{/unless}}
         </div>
         {{#each this.editorKeys key="@identity" as |version|}}<AwardEditor @categories={{this.awardConfig}} @locked={{this.limited}} />{{/each}}
         {{#unless this.limited}}
-        <label class="sorae-checkbox"><input name="one_award_per_seat" type="checkbox" value="true" checked={{this.oneAward}} /> Mỗi ô chỉ nhận một giải (ưu tiên cá to → cá nhỏ → nhiều cá → tổng trọng lượng → cá lên đầu → cá lên cuối → gần mục tiêu → thủ công)</label>
-        <label class="sorae-checkbox"><input name="photo_required" type="checkbox" value="true" checked={{this.item.photo_required}} /> Bắt buộc có ảnh xác nhận mỗi lần cân</label>
+        <label class="sorae-checkbox"><input name="one_award_per_seat" type="checkbox" value="true" checked={{this.oneAward}} /> Mỗi ô chỉ nhận một giải (theo ưu tiên hạng mục; mặc định cá to → cá nhỏ → nhiều cá → tổng trọng lượng → cá lên đầu → cá lên cuối → gần mục tiêu → thủ công)</label>
+        <label class="sorae-checkbox"><input name="photo_required" type="checkbox" value="true" checked={{this.item.photo_required}} /> Bắt buộc có ảnh xác nhận mỗi lần báo cá</label>
         {{/unless}}
-        <p class="sorae-note">Cân mỗi con một lượt. Giải nhiều cá đếm các con đủ điều kiện, chưa hủy. Nếu bằng số cá, ưu tiên ô đạt số lượng đó sớm hơn theo giờ lên cá. Cá không đủ điều kiện chỉ lưu nhật ký.</p>
+        <p class="sorae-note">Cá có cân báo từng con. Cá không cân có thể báo nhiều con cùng lúc. Hạng mục có thể đặt ngưỡng cân riêng; để trống sẽ theo ngưỡng chung.</p>
         {{/if}}
       {{else}}
         <p class="sorae-note">Xếp hạng theo tổng trọng lượng cá (gram), sau đó theo số cá; bằng cả hai chỉ số thì đồng hạng.</p>

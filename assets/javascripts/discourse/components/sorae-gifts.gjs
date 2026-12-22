@@ -90,7 +90,7 @@ export default class Gifts extends Component {
           <label>Kết thúc (giờ Việt Nam)<input type="datetime-local" name="ends_at" required value={{@data.ends_at}} /></label>
           <label>Số phần quà (trống = không giới hạn)<input name="stock" type="number" min="0" max="10000" /></label>
           <label>Loại cá (trống = mọi loại)<input name="species" maxlength="80" /></label>
-          <label>Trọng lượng tối thiểu (kg)<input name="min_weight_kg" type="number" min="0" max="1000" step="0.001" value="0" /></label>
+          <label>Trọng lượng tối thiểu (kg, 0 = không cần cân)<input name="min_weight_kg" type="number" min="0" max="1000" step="0.001" value="0" /></label>
           <label>Số cá đổi một phần quà<input name="fish_per_gift" type="number" min="1" max="3000" value="1" required /></label>
           <label>Giới hạn phần quà mỗi ô (trống = không giới hạn)<input name="seat_limit" type="number" min="1" max="3000" /></label>
           <label><input type="checkbox" name="manual" value="true" /> Chủ hồ duyệt quà</label>

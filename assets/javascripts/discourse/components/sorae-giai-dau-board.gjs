@@ -452,7 +452,7 @@ export default class TournamentBoard extends Component {
                     {{#if t.display.schedule}}<p class="sorae-directory-time">{{t.starts_label}} – {{t.ends_label}}{{#if t.remainingLabel}} · {{t.remainingLabel}}{{/if}}</p>{{/if}}
                     <div class="sorae-card-metrics">
                       {{#if t.display.booked}}<div><span>Đã đặt</span><strong>{{t.approved_count}}{{#if t.display.capacity}} / {{t.capacity}}{{/if}}</strong></div>{{/if}}
-                      {{#if t.display.fish_count}}{{#if t.hasWeighCount}}<div><span>Lượt cân</span><strong>{{t.weigh_count}}</strong></div>{{/if}}{{/if}}
+                      {{#if t.display.fish_count}}{{#if t.hasWeighCount}}<div><span>Số cá</span><strong>{{t.weigh_count}}</strong></div>{{/if}}{{/if}}
                     </div>
                     {{#if t.display.booked}}{{#if t.display.capacity}}<progress value={{t.approved_count}} max={{t.capacity}} aria-label="Số suất đã đặt"></progress>{{/if}}{{/if}}
                     {{#if t.previewAwards.length}}<div class="sorae-card-preview"><span class="sorae-muted">{{if t.isFinished "Kết quả chính thức" "Kết quả tạm thời"}}</span>{{#each t.previewAwards as |a|}}<div><span>{{a.title}}</span><strong>Ô {{a.seat}} · {{a.value}}</strong></div>{{/each}}</div>{{/if}}

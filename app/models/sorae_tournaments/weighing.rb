@@ -8,7 +8,7 @@ module ::SoraeTournaments
     has_many :upload_references, as: :target, dependent: :destroy
 
     validates :seat, numericality: { only_integer: true, greater_than: 0, less_than_or_equal_to: 500 }
-    validates :weight_grams, numericality: { only_integer: true, greater_than: 0, less_than_or_equal_to: 1_000_000 }
+    validates :weight_grams, allow_nil: true, numericality: { only_integer: true, greater_than: 0, less_than_or_equal_to: 1_000_000 }
     validates :species, presence: true, length: { maximum: 80 }
     validates :weighed_at, :verified_by_id, presence: true
     validates :weigh_note, length: { maximum: 250 }

@@ -29,6 +29,7 @@ module ::SoraeTournaments
     has_many :media_items, class_name: "SoraeTournaments::Media", foreign_key: :tournament_id, dependent: :destroy
     validates :seat_warning_minutes, numericality: { only_integer: true, greater_than_or_equal_to: 1, less_than_or_equal_to: 180 }
 
+    validates :recording_mode, inclusion: { in: %w[weight count flexible] }
     validates :mode, inclusion: { in: %w[registered live] }
     validates :award_mode, inclusion: { in: %w[both biggest smallest] }
     validates :manual_count, numericality: { only_integer: true, greater_than_or_equal_to: 0 }

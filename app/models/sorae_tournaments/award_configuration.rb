@@ -30,7 +30,8 @@ module ::SoraeTournaments
     end
 
     def self.normalize(row)
-      row.merge("species" => row["species"].to_s, "target_grams" => row["target_grams"])
+      row.merge("species" => row["species"].to_s, "target_grams" => row["target_grams"],
+        "min_weight_grams" => row["min_weight_grams"], "priority" => row["priority"], "tie_break" => row["tie_break"] || "earliest")
     end
 
     # Returns normalized string-keyed records, with bounded fields and stable unique keys.
@@ -57,15 +58,22 @@ module ::SoraeTournaments
           raise ArgumentError, "Nhập trọng lượng mục tiêu từ 0,001 đến 1.000 kg." unless raw_target.is_a?(Integer) && raw_target.between?(1, 1_000_000)
           target = raw_target
         end
+        minimum = AUTOMATIC.key?(kind) ? item["min_weight_grams"] : nil
+        priority = AUTOMATIC.key?(kind) ? item["priority"] : nil
+        tie = AUTOMATIC.key?(kind) ? (item["tie_break"] || "earliest") : "earliest"
+        raise ArgumentError, "Trọng lượng tối thiểu không hợp lệ." unless minimum.nil? || (minimum.is_a?(Integer) && minimum.between?(0, 1_000_000))
+        raise ArgumentError, "Ưu tiên phải từ 1 đến 20." unless priority.nil? || (priority.is_a?(Integer) && priority.between?(1, 20))
+        raise ArgumentError, "Quy tắc đồng hạng không hợp lệ." unless %w[earliest latest].include?(tie)
         if AUTOMATIC.key?(kind)
-          signature = [kind, species.downcase, target]
+          signature = [kind, species.downcase, target, minimum]
           raise ArgumentError, "Hạng mục tự động trùng tiêu chí." if auto.include?(signature)
           auto << signature
         end
         title = field(item["title"], 100).presence || AUTOMATIC[kind]
         raise ArgumentError, "Hãy nhập tên hạng mục." if title.blank?
         { "key" => key, "kind" => kind, "title" => title, "prize" => field(item["prize"], 250),
-          "criteria" => field(item["criteria"], 500), "species" => species, "target_grams" => target }
+          "criteria" => field(item["criteria"], 500), "species" => species, "target_grams" => target,
+          "min_weight_grams" => minimum, "priority" => priority, "tie_break" => tie }
       end
     rescue JSON::ParserError
       raise ArgumentError, "Dữ liệu hạng mục không hợp lệ."
