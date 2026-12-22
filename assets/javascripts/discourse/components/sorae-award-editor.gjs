@@ -19,6 +19,7 @@ const autoKinds = ["biggest", "smallest", "most", "total", "first", "last", "nea
 
 export default class SoraeAwardEditor extends Component {
   @tracked items = [];
+  @tracked newest=null;
   nextId = 0;
 
   constructor(...args) {
@@ -32,7 +33,7 @@ export default class SoraeAwardEditor extends Component {
   get full() { return this.items.length >= 20; }
   get last() { return this.items.length <= 1; }
   get rows() {
-    return this.items.map((row) => ({ ...row, manual: !autoKinds.includes(row.kind), nearest: row.kind === "nearest", tieLatest: row.tie_break === "latest", tieEarliest: row.tie_break !== "latest" }));
+    return this.items.map((row) => ({ ...row, fresh: row.key===this.newest, manual: !autoKinds.includes(row.kind), nearest: row.kind === "nearest", tieLatest: row.tie_break === "latest", tieEarliest: row.tie_break !== "latest" }));
   }
   get choices() {
     return Object.keys(titles).map((kind) => ({
@@ -47,6 +48,7 @@ export default class SoraeAwardEditor extends Component {
     if (!autoKinds.includes(kind) || this.items.some((r) => r.key === kind)) {
       do { key = (autoKinds.includes(kind) ? kind + "-" : "manual-") + (++this.nextId); } while (this.items.some((r) => r.key === key));
     }
+    this.newest=key;
     this.items = [...this.items, { key, kind, title: titles[kind], prize: "", criteria: "", species: "", target_kg: "" }];
   }
 
@@ -75,7 +77,7 @@ export default class SoraeAwardEditor extends Component {
         <p class="sorae-note">Thể thức đã khóa. Có thể sửa phần thưởng nhưng không đổi danh sách hay tiêu chí hạng mục.</p>
       {{/unless}}
       {{#each this.rows key="key" as |row|}}
-        <article class="sorae-award-edit-row">
+        <details class="sorae-award-edit-row" open={{row.fresh}}><summary>{{if row.title row.title "Giải tùy chỉnh"}} · {{row.prize}}</summary>
           <div class="sorae-award-edit-head">
             <strong>{{if row.title row.title "Giải tùy chỉnh"}}</strong>
             <span class="sorae-award-type">{{if row.manual "Chủ hồ xác nhận" "Tự động"}}</span>
@@ -106,7 +108,7 @@ export default class SoraeAwardEditor extends Component {
           <label>Phần thưởng
             <input type="text" maxlength="250" value={{row.prize}} {{on "input" (fn this.change row.key "prize")}} placeholder="Ví dụ: 1.000.000đ hoặc 2 ca câu miễn phí" />
           </label>
-        </article>
+        </details>
       {{/each}}
       {{#unless @locked}}<p class="sorae-note">Tối đa 20 hạng mục. Giải thủ công được xác nhận theo ô khi đang tổng kết hoặc đã trao giải.</p>{{/unless}}
     </fieldset>

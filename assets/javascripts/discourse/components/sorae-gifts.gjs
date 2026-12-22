@@ -1,3 +1,4 @@
+import { timeFields } from "../lib/sorae-time";
 import { draftForm, scopeFor, clearDraft } from "../lib/sorae-drafts";
 import Component from "@glimmer/component";
 import { tracked } from "@glimmer/tracking";
@@ -41,9 +42,16 @@ export default class Gifts extends Component {
     } catch (e) { this.error = e.jqXHR?.responseJSON?.errors?.join(" ") || "Không lưu được. Hãy thử lại."; }
     finally { this.busy = false; }
   }
+  @tracked untilStock=false;
+  @action chooseLimit(e){this.untilStock=e.target.checked;}
   @action save(event) {
     event.preventDefault();
     const data = Object.fromEntries(new FormData(event.currentTarget));
+    if(this.untilStock){
+      if(!(Number(data.stock)>0)){this.error="Nhập số Rung lớn hơn 0.";return;}
+      data.ends_at=this.args.data.ends_at;
+    }
+    delete data.until_stock;
     data.stackable ||= "false";
     return this.send("gift-program", data,event.currentTarget);
   }
@@ -86,9 +94,10 @@ export default class Gifts extends Component {
         <form class="sl-gift-form" {{draftForm this.draftScope "gift-create" true}} {{on "submit" this.save}}>
           <label>Tên chương trình<input name="title" required maxlength="100" placeholder="Rung sáng / Lên cá tặng gà" /></label>
           <label>Quà tặng (mô tả)<input name="reward" required maxlength="200" placeholder="1 con gà" /></label>
-          <label>Bắt đầu (giờ Việt Nam)<input type="datetime-local" name="starts_at" required value={{@data.starts_at}} /></label>
-          <label>Kết thúc (giờ Việt Nam)<input type="datetime-local" name="ends_at" required value={{@data.ends_at}} /></label>
-          <label>Số phần quà (trống = không giới hạn)<input name="stock" type="number" min="0" max="10000" /></label>
+          <label>Bắt đầu (giờ Việt Nam)<input type="datetime-local" {{timeFields}} name="starts_at" required value={{@data.starts_at}} /></label>
+          <label><input type="checkbox" name="until_stock" checked={{this.untilStock}} {{on "change" this.chooseLimit}} /> Đến khi hết Rung / quà (muộn nhất khi kết thúc giải)</label>
+          {{#unless this.untilStock}}<label>Kết thúc (giờ Việt Nam)<input type="datetime-local" {{timeFields}} name="ends_at" required value={{@data.ends_at}} /></label>{{/unless}}
+          <label>Số phần quà (trống = không giới hạn)<input name="stock" type="number" required={{this.untilStock}} min="0" max="10000" /></label>
           <label>Loại cá (trống = mọi loại)<input name="species" maxlength="80" /></label>
           <label>Trọng lượng tối thiểu (kg, 0 = không cần cân)<input name="min_weight_kg" type="number" min="0" max="1000" step="0.001" value="0" /></label>
           <label>Số cá đổi một phần quà<input name="fish_per_gift" type="number" min="1" max="3000" value="1" required /></label>

@@ -19,13 +19,14 @@ export default class SoraePrivacy extends Component {
   @tracked flags = {...this.args.item.visibility_fields};
   @tracked busy = false;
   @tracked error = "";
+  @tracked saved=false;
   @tracked rotate = false;
   get fields() { return Object.entries(labels).map(([key,label])=>({key,label,checked: this.flags[key]})); }
   get isPublic() { return this.mode === "public"; }
   get isPrivate() { return this.mode === "private"; }
   get isLink() { return this.mode === "link"; }
-  @action modeChange(e) { this.mode = e.target.value; }
-  @action toggle(e) { this.flags = {...this.flags,[e.target.name]:e.target.checked}; }
+  @action modeChange(e) { this.saved=false;this.mode = e.target.value; }
+  @action toggle(e) { this.saved=false;this.flags = {...this.flags,[e.target.name]:e.target.checked}; }
   @action rotateChange(e) { this.rotate = e.target.checked; }
   @action allOff() { this.flags = Object.fromEntries(Object.keys(labels).map(k=>[k,false])); }
   @action reset() { const kind=this.args.item.program_kind; this.flags = Object.fromEntries(Object.keys(labels).map(k=>[k,!["names","sessions"].includes(k) && !(kind!=="tournament" && ["booked","seats","ranking","awards"].includes(k)) && !(kind==="daily" && ["available","total_weight"].includes(k))])); }
@@ -34,16 +35,16 @@ export default class SoraePrivacy extends Component {
     e.preventDefault();
     if (this.busy) { return; }
     const form=e.currentTarget;
-    this.busy = true; this.error = "";
+    this.saved=false; this.busy = true; this.error = "";
     try {
       await ajax(`/giai-dau/${this.args.item.id}/privacy.json`,{type:"POST",data:{mode:this.mode,fields:JSON.stringify(this.flags),rotate:this.rotate?"true":"false"}});
-      clearDraft(form); this.rotate=false; await this.args.onRefresh?.();
+      clearDraft(form); this.rotate=false; await this.args.onRefresh?.();this.saved=true;
     } catch(err) { this.error=err?.jqXHR?.responseJSON?.errors?.join(" ") || "Không lưu được quyền hiển thị."; }
     finally { this.busy=false; }
   }
   <template>
     <details class="sorae-panel sorae-privacy">
-      <summary>Quyền riêng tư &amp; hiển thị công khai</summary>
+      <summary>Quyền riêng tư &amp; hiển thị công khai · {{if this.isPrivate "Riêng tư" (if this.isLink "Có liên kết" "Công khai")}}</summary>
       <form {{draftForm this.draftScope "privacy" true}} {{on "sorae-restore" this.restoreDraft}} {{on "submit" this.save}}>
         <label>Ai có thể xem?
           <select name="visibility_mode" value={{this.mode}} {{on "change" this.modeChange}}>
@@ -63,7 +64,7 @@ export default class SoraePrivacy extends Component {
         </div>
         <p>Ẩn thông tin không xóa dữ liệu. Các mục công khai khác có thể cho phép suy ra số liệu; ảnh đã từng chia sẻ qua CDN không tự bị thu hồi.</p>
         {{#if this.error}}<p role="alert">{{this.error}}</p>{{/if}}
-        <div class="sorae-actions"><button type="button" class="btn" data-draft-change="true" {{on "click" this.allOff}}>Ẩn tất cả</button><button type="button" class="btn" data-draft-change="true" {{on "click" this.reset}}>Mặc định</button><button type="submit" class="btn btn-primary" disabled={{this.busy}}>Lưu quyền hiển thị</button></div>
+        {{#if this.saved}}<p role="status">Đã lưu quyền hiển thị.</p>{{/if}}<div class="sorae-actions"><button type="button" class="btn" data-draft-change="true" {{on "click" this.allOff}}>Ẩn tất cả</button><button type="button" class="btn" data-draft-change="true" {{on "click" this.reset}}>Mặc định</button><button type="submit" class="btn btn-primary" disabled={{this.busy}}>Lưu quyền hiển thị</button></div>
       </form>
     </details>
   </template>

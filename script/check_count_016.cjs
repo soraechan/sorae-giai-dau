@@ -10,7 +10,7 @@ board.data.recording_mode="flexible";assert.equal(board.canBatch,true);assert.eq
 board.data.recording_mode="weight";assert.equal(board.weightRequired,true);assert.equal(board.canBatch,false);
 board.now=0;board.offset=0;assert.equal(board.decorate({weight_grams:null}).weight_label,"1 con · Chưa cân");
 assert.equal(board.decorate({weight_grams:7090}).has_weight,true);
-assert.ok(source.includes('name="fish_quantity"')&&source.includes('{{s.count}} con'));
+assert.ok(source.includes('name="fish_quantity"')&&source.includes('s.count??0'));
 const [Editor]=load("sorae-award-editor.gjs","SoraeAwardEditor");
 const editor=Object.create(Editor.prototype);
 editor.items=[{key:"most",kind:"most",min_kg:"0",priority:"1",tie_break:"latest"},{key:"big",kind:"biggest",min_kg:"1.5"}];

@@ -1,3 +1,4 @@
+import { timeFields } from "../lib/sorae-time";
 import { draftForm, scopeFor, clearDraft, visibleEditor } from "../lib/sorae-drafts";
 import Component from "@glimmer/component";
 import { tracked } from "@glimmer/tracking";
@@ -19,6 +20,8 @@ const VND = new Intl.NumberFormat("vi-VN", { style: "currency", currency: "VND" 
 export default class TournamentBoard extends Component {
   get draftScope(){return scopeFor(this,this.item?.id);}
   @tracked creating = false;
+  @tracked preview=false;
+  @action onPreview(value){this.preview=value;}
   @tracked editing = false;
   @tracked busy = false;
   @tracked error = "";
@@ -250,10 +253,10 @@ export default class TournamentBoard extends Component {
           {{#if this.item}}
             {{#unless @model.tv}}
               {{#unless this.editing}}
-                {{#if this.item.can_delete}}
+                {{#unless this.preview}}{{#if this.item.can_delete}}
                   <button type="button" class="btn" disabled={{this.busy}} {{on "click" this.toggleCopy}}>Sao chép giải đấu</button>
                   <button type="button" class="btn btn-danger" disabled={{this.busy}} {{on "click" (fn this.deleteTournament this.item.id this.item.title)}}>Xóa giải đấu</button>
-                {{/if}}
+                {{/if}}{{/unless}}
               {{/unless}}
             {{/unless}}
           {{else}}
@@ -280,8 +283,8 @@ export default class TournamentBoard extends Component {
           <p>Giữ điều lệ, logo, giá ca, ảnh phần thưởng và thể thức. Giải mới không có đăng ký, ô nhận, cân cá hay ảnh trao giải.</p>
           <label>Tên giải mới<input name="title" required maxlength="140" value={{this.copyItem.title}} /></label>
           <div class="sorae-form-grid">
-            <label>Bắt đầu (giờ Việt Nam)<input type="datetime-local" name="starts_at" required /></label>
-            <label>Kết thúc (giờ Việt Nam)<input type="datetime-local" name="ends_at" required /></label>
+            <label>Bắt đầu (giờ Việt Nam)<input type="datetime-local" {{timeFields}} name="starts_at" required /></label>
+            <label>Kết thúc (giờ Việt Nam)<input type="datetime-local" {{timeFields}} name="ends_at" required /></label>
           </div>
           <div class="sorae-actions"><button class="btn btn-primary" type="submit" disabled={{this.busy}}>Tạo giải từ mẫu</button><button class="btn" type="button" {{on "click" this.toggleCopy}}>Bỏ qua</button></div>
         </form>
@@ -291,7 +294,7 @@ export default class TournamentBoard extends Component {
       {{else if this.editing}}
         <TournamentForm @item={{this.item}} @onSave={{this.save}} @onCancel={{this.cancelForm}} @busy={{this.busy}} />
       {{else if this.item.is_live}}
-        <LiveBoard @item={{this.item}} @tv={{@model.tv}} @onEdit={{this.openEdit}} />
+        <LiveBoard @onPreview={{this.onPreview}} @item={{this.item}} @tv={{@model.tv}} @onEdit={{this.openEdit}} />
       {{else if this.item}}
         <div class="sorae-hero">
           <div class="sorae-status" data-status={{this.item.status}}>{{this.item.status_label}}</div>
@@ -392,7 +395,7 @@ export default class TournamentBoard extends Component {
             <h2>Vị trí câu đã bốc thăm</h2>
             <div class="sorae-seat-grid">
               {{#each this.item.participants as |p|}}
-                <div class="sorae-seat"><strong>{{p.seat}}</strong><span>@{{p.username}}</span></div>
+                <div class="sorae-seat"><strong>{{p.seat}}</strong>{{#if p.profile}}<a class="sorae-owner" href={{p.profile.profile_path}}>{{#if p.profile.avatar_url}}<img src={{p.profile.avatar_url}} alt="" loading="lazy" />{{/if}}@{{p.username}}</a>{{else if p.username}}<span>{{p.username}}</span>{{/if}}</div>
               {{/each}}
             </div>
           </article>
