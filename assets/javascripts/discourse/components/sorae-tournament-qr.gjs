@@ -24,7 +24,9 @@ export default class TournamentQR extends Component {
     return this.cachedCode;
   }
   get viewBox() { return `0 0 ${this.code.size} ${this.code.size}`; }
-  @action toggle() { this.opened=!this.opened; }
+  @action toggle(e) { if(this.opened){this.close();return;}this.trigger=e?.currentTarget;this.opened=true;requestAnimationFrame(()=>document.querySelector(".sorae-qr-modal .sl-btn")?.focus()); }
+  close(){this.opened=false;requestAnimationFrame(()=>this.trigger?.focus());}
+  @action keydown(e){if(e.key==="Escape"){e.preventDefault();this.close();}else if(e.key==="Tab" && this.args.compact){const list=[...e.currentTarget.querySelectorAll("button,a[href]")];if(e.shiftKey && document.activeElement===list[0]){e.preventDefault();list.at(-1)?.focus();}else if(!e.shiftKey && document.activeElement===list.at(-1)){e.preventDefault();list[0]?.focus();}}}
   @action download() {
     const code=this.code, scale=Math.max(4, Math.floor(800/code.size));
     const canvas=document.createElement("canvas");
@@ -39,9 +41,11 @@ export default class TournamentQR extends Component {
     link.click();
   }
   <template>
-    {{#unless @always}}<button class={{if @live "sl-btn" "btn"}} type="button" {{on "click" this.toggle}}>{{this.buttonLabel}}</button>{{/unless}}
+    {{#unless @always}}<button class={{if @compact "sl-btn sl-icon-btn" (if @live "sl-btn" "btn")}} type="button" aria-label={{this.buttonLabel}} title={{this.buttonLabel}} aria-expanded={{this.opened}} {{on "click" this.toggle}}>{{if @compact "▦" this.buttonLabel}}</button>{{/unless}}
     {{#if this.visible}}
-      <div class="sorae-qr-card">
+      <div class={{if @compact "sorae-qr-overlay" ""}} {{on "keydown" this.keydown}}>
+      <div class={{if @compact "sorae-qr-card sorae-qr-modal" "sorae-qr-card"}} role={{if @compact "dialog" "group"}} aria-label="Mã QR giải đấu" aria-modal={{if @compact "true" "false"}}>
+        {{#if @compact}}<button type="button" class="sl-btn" {{on "click" this.toggle}}>✕ Đóng</button>{{/if}}
         <strong>Quét mã để xem {{this.label}}</strong>
         <svg class="sorae-qr-image" xmlns="http://www.w3.org/2000/svg" viewBox={{this.viewBox}} shape-rendering="crispEdges" role="img" aria-label="Mã QR đường dẫn công khai của giải">
           <rect width={{this.code.size}} height={{this.code.size}} fill="#fff"/>
@@ -49,6 +53,7 @@ export default class TournamentQR extends Component {
         </svg>
         <a href={{this.url}}>Mở trang {{this.label}}</a>
         {{#unless @always}}<button class={{if @live "sl-btn" "btn"}} type="button" {{on "click" this.download}}>Tải mã QR (PNG)</button>{{/unless}}
+      </div>
       </div>
     {{/if}}
   </template>

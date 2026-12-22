@@ -1,3 +1,4 @@
+import { draftForm, scopeFor, clearDraft, visibleEditor } from "../lib/sorae-drafts";
 import Component from "@glimmer/component";
 import { tracked } from "@glimmer/tracking";
 import { action } from "@ember/object";
@@ -16,6 +17,7 @@ import ChangeLog from "./sorae-change-log";
 const VND = new Intl.NumberFormat("vi-VN", { style: "currency", currency: "VND" });
 
 export default class TournamentBoard extends Component {
+  get draftScope(){return scopeFor(this,this.item?.id);}
   @tracked creating = false;
   @tracked editing = false;
   @tracked busy = false;
@@ -79,9 +81,10 @@ export default class TournamentBoard extends Component {
   @action toggleCopy() { this.copying = !this.copying; this.error = ""; }
   @action copyTournament(event) {
     event.preventDefault();
-    const data = Object.fromEntries(new FormData(event.currentTarget));
+    const form=event.currentTarget;
+    const data = Object.fromEntries(new FormData(form));
     if (!window.confirm("Công bố giải mới từ mẫu giải này? Không sao chép người tham gia, ô hay kết quả.")) { return; }
-    this.execute(`/giai-dau/${this.item.id}/copy.json`, data, "POST", (result) => window.location.assign(result.public_path));
+    this.execute(`/giai-dau/${this.item.id}/copy.json`, data, "POST", (result) => {clearDraft(form);window.location.assign(result.public_path);});
   }
 
   @action openCreate() {
@@ -89,7 +92,7 @@ export default class TournamentBoard extends Component {
     this.error = "";
   }
 
-  @action reloadMedia() { window.location.reload(); }
+  @action async reloadMedia() { if(!this.item?.id)return; const access=new URLSearchParams(window.location.search).get("access"); const data=await ajax(`/giai-dau/${this.item.id}.json`,{data:access?{access}:{}});if(!visibleEditor(document.querySelector(".sorae-giai-dau"),true))this.editSnapshot=data; }
   @action openEdit() {
     if (this.busy || !this.item?.id) { return; }
     // The LIVE child polls independently. Always fetch the current status and
@@ -118,7 +121,7 @@ export default class TournamentBoard extends Component {
 
   @action restoreTournament(id, title) {
     if (this.busy || !window.confirm(`Khôi phục giải “${title}” và hiển thị lại công khai?`)) { return; }
-    return this.execute(`/giai-dau/${id}/restore.json`, {});
+    return this.execute(`/giai-dau/${id}/restore.json`, {}, "POST", () => window.location.reload());
   }
 
   @action cancelForm() {
@@ -127,7 +130,7 @@ export default class TournamentBoard extends Component {
     this.error = "";
   }
 
-  async execute(url, data, method = "POST", onSuccess = () => window.location.reload()) {
+  async execute(url, data, method = "POST", onSuccess = () => this.reloadMedia()) {
     if (this.busy) {
       return;
     }
@@ -136,7 +139,7 @@ export default class TournamentBoard extends Component {
     try {
       const access = new URLSearchParams(window.location.search).get("access");
       const response = await ajax(url, { type: method, data: {...data, ...(access ? {access} : {})} });
-      onSuccess(response);
+      await onSuccess(response);
     } catch (error) {
       const details = error?.jqXHR?.responseJSON || error?.responseJSON;
       this.error = details?.errors?.join(". ") || "Không thực hiện được thao tác. Vui lòng thử lại hoặc kiểm tra quyền quản lý.";
@@ -147,17 +150,18 @@ export default class TournamentBoard extends Component {
 
   @action save(event) {
     event.preventDefault();
-    const tournament = Object.fromEntries(new FormData(event.currentTarget));
+    const form=event.currentTarget;
+    const tournament = Object.fromEntries(new FormData(form));
     if (tournament.mode === "live") {
       tournament.one_award_per_seat = tournament.one_award_per_seat || "false";
       tournament.photo_required = tournament.photo_required || "false";
     }
     if (this.editing) {
       const suffix = this.item.can_edit_full ? "" : "/info";
-      this.execute(`/giai-dau/${this.item.id}${suffix}.json`, { tournament }, "PUT");
+      this.execute(`/giai-dau/${this.item.id}${suffix}.json`, { tournament }, "PUT", async()=>{clearDraft(form);try{await this.reloadMedia();}finally{this.editing=false;}});
     } else {
       this.execute("/giai-dau/create.json", { tournament }, "POST", (data) => {
-        window.location.assign(data.public_path || `/giai-dau?id=${data.id}`);
+        clearDraft(form); window.location.assign(data.public_path || `/giai-dau?id=${data.id}`);
       });
     }
   }
@@ -199,8 +203,9 @@ export default class TournamentBoard extends Component {
 
   @action score(registrationId, event) {
     event.preventDefault();
-    const data = Object.fromEntries(new FormData(event.currentTarget));
-    this.execute(`/giai-dau/${this.item.id}/registrations/${registrationId}/result.json`, data);
+    const form=event.currentTarget;
+    const data=Object.fromEntries(new FormData(form));
+    this.execute(`/giai-dau/${this.item.id}/registrations/${registrationId}/result.json`, data,"POST",async()=>{clearDraft(form);await this.reloadMedia();});
   }
 
   <template>
@@ -234,9 +239,9 @@ export default class TournamentBoard extends Component {
         <div class="sorae-error" role="alert">{{this.error}}</div>
       {{/if}}
 
-      {{#if this.item.can_manage}}{{#unless @model.tv}}{{#unless this.editing}}<Privacy @item={{this.item}} />{{/unless}}{{/unless}}{{/if}}
+      {{#unless this.item.is_live}}{{#if this.item.can_manage}}{{#unless @model.tv}}{{#unless this.editing}}<Privacy @item={{this.item}} @onRefresh={{this.reloadMedia}} />{{/unless}}{{/unless}}{{/if}}{{/unless}}
       {{#if this.copying}}
-        <form class="sorae-form" {{on "submit" this.copyTournament}}>
+        <form class="sorae-form" {{draftForm this.draftScope "copy" true}} {{on "submit" this.copyTournament}}>
           <h2>Sao chép giải đấu</h2>
           <p>Giữ điều lệ, logo, giá ca, ảnh phần thưởng và thể thức. Giải mới không có đăng ký, ô nhận, cân cá hay ảnh trao giải.</p>
           <label>Tên giải mới<input name="title" required maxlength="140" value={{this.item.title}} /></label>
@@ -326,7 +331,7 @@ export default class TournamentBoard extends Component {
                             <button class="btn" disabled={{this.busy}} type="button" {{on "click" (fn this.decide r.id "rejected")}}>Từ chối</button>
                           </div>
                         {{else if r.can_score}}
-                          <form class="sorae-score-form" {{on "submit" (fn this.score r.id)}}>
+                          <form class="sorae-score-form" {{draftForm this.draftScope r.id}} {{on "submit" (fn this.score r.id)}}>
                             <label>Gram<input name="weight_grams" type="number" required min="0" max="1000000" step="1" value={{r.weight_grams}} /></label>
                             <label>Số cá<input name="fish_count" type="number" required min="0" max="100000" step="1" value={{r.fish_count}} /></label>
                             {{#if r.needs_reason}}<label>Lý do chỉnh sửa<input name="reason" required minlength="3" maxlength="200" /></label>{{/if}}

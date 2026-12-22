@@ -1,3 +1,4 @@
+import { draftForm, scopeFor, clearDraft } from "../lib/sorae-drafts";
 import Component from "@glimmer/component";
 import { tracked } from "@glimmer/tracking";
 import { action } from "@ember/object";
@@ -7,19 +8,20 @@ import { compressPhoto } from "../lib/sorae-photo";
 import { ajax } from "discourse/lib/ajax";
 
 export default class Gifts extends Component {
+  get draftScope() { return scopeFor(this,this.args.data.id); }
   @tracked editing = false;
   @tracked busy = false;
   @tracked error = "";
   get gifts() {
     return (this.args.data?.gifts || []).map((gift) => ({
-      ...gift,
+      ...gift, draftKey: "gift-stock-"+gift.id,
       limitedStock: gift.stock !== null && gift.stock !== undefined,
       hasStockBar: Number(gift.stock) > 0,
     }));
   }
 
   get days() { return (this.args.data.recurrence_days || []).join(","); }
-  @action saveDays(event) { event.preventDefault(); return this.send("recurrence", {days: new FormData(event.currentTarget).get("days"), auto: new FormData(event.currentTarget).get("auto") || "false"}); }
+  @action saveDays(event) { event.preventDefault(); return this.send("recurrence", {days: new FormData(event.currentTarget).get("days"), auto: new FormData(event.currentTarget).get("auto") || "false"},event.currentTarget); }
   @action async nextOccurrence() {
     if (this.busy || !window.confirm("Tạo chương trình lần kế tiếp theo lịch đã lưu?")) { return; }
     this.busy = true; this.error = "";
@@ -28,13 +30,14 @@ export default class Gifts extends Component {
     finally { this.busy = false; }
   }
   @action toggle() { this.editing = !this.editing; }
-  async send(path, data) {
+  async send(path, data, form) {
     if (this.busy) { return; }
     this.busy = true; this.error = "";
     try {
       await ajax(`/giai-dau/${this.args.data.id}/${path}.json`, { type: "POST", data });
+      if(form) clearDraft(form);
+      if(path==="gift-program" && !data.operation) this.editing=false;
       await this.args.onRefresh();
-      this.editing = false;
     } catch (e) { this.error = e.jqXHR?.responseJSON?.errors?.join(" ") || "Không lưu được. Hãy thử lại."; }
     finally { this.busy = false; }
   }
@@ -42,11 +45,11 @@ export default class Gifts extends Component {
     event.preventDefault();
     const data = Object.fromEntries(new FormData(event.currentTarget));
     data.stackable ||= "false";
-    return this.send("gift-program", data);
+    return this.send("gift-program", data,event.currentTarget);
   }
   @action stock(id, event) {
     event.preventDefault();
-    return this.send("gift-program", { gift_id: id, operation: "stock", stock: new FormData(event.currentTarget).get("stock") });
+    return this.send("gift-program", { gift_id: id, operation: "stock", stock: new FormData(event.currentTarget).get("stock") },event.currentTarget);
   }
   @action stop(id) {
     if (window.confirm("Dừng phát sinh quà mới? Quà đã ghi nhận vẫn được giữ.")) {
@@ -66,12 +69,12 @@ export default class Gifts extends Component {
   <template>
     <section class="sl-panel sl-gifts" id="sorae-gift-section" data-tv-section="awards">
       <div class="sl-section-head"><h2>Rung &amp; tặng quà</h2>
-        {{#if @manage}}<button type="button" class="sl-btn sl-primary" {{on "click" this.toggle}}>+ Tạo chương trình quà</button>{{/if}}
+        {{#if @manage}}<button type="button" class="sl-btn sl-primary" {{on "click" this.toggle}}>{{if this.editing "Đóng biểu mẫu" "+ Tạo chương trình quà"}}</button>{{/if}}
       </div>
       {{#if this.error}}<p class="sl-warning" role="alert">{{this.error}}</p>{{/if}}
       {{#if @manage}}
         <details class="sl-gift-admin"><summary>Lịch lặp chương trình</summary>
-          <form class="sl-inline-form" {{on "submit" this.saveDays}}>
+          <form class="sl-inline-form" {{draftForm this.draftScope "recurrence"}} {{on "submit" this.saveDays}}>
             <label>Ngày lặp (0 = Chủ nhật, 1 = Thứ hai … 6 = Thứ bảy)<input name="days" value={{this.days}} placeholder="6 hoặc 0,6" /></label>
             <label><input type="checkbox" name="auto" value="true" checked={{@data.recurrence_auto}} /> Tự tạo phiên trong ngày lặp</label>
             <button class="sl-btn" type="submit" disabled={{this.busy}}>Lưu lịch</button>
@@ -80,7 +83,7 @@ export default class Gifts extends Component {
         </details>
       {{/if}}
       {{#if this.editing}}
-        <form class="sl-gift-form" {{on "submit" this.save}}>
+        <form class="sl-gift-form" {{draftForm this.draftScope "gift-create" true}} {{on "submit" this.save}}>
           <label>Tên chương trình<input name="title" required maxlength="100" placeholder="Rung sáng / Lên cá tặng gà" /></label>
           <label>Quà tặng (mô tả)<input name="reward" required maxlength="200" placeholder="1 con gà" /></label>
           <label>Bắt đầu (giờ Việt Nam)<input type="datetime-local" name="starts_at" required value={{@data.starts_at}} /></label>
@@ -96,7 +99,7 @@ export default class Gifts extends Component {
         </form>
       {{/if}}
       <div class="sl-gift-grid">
-        {{#each this.gifts as |gift|}}
+        {{#each this.gifts key="id" as |gift|}}
           <article class="sl-gift-card">
             <div class="sl-section-head"><h3>{{gift.title}}</h3><span>{{gift.status}}</span></div>
             <p><strong>{{gift.reward}}</strong></p>
@@ -124,7 +127,7 @@ export default class Gifts extends Component {
             {{/if}}
             {{#if @manage}}
               <details class="sl-gift-admin"><summary>Quản lý số lượng và trao quà</summary>
-              <form class="sl-inline-form" {{on "submit" (fn this.stock gift.id)}}>
+              <form class="sl-inline-form" {{draftForm this.draftScope gift.draftKey}} {{on "submit" (fn this.stock gift.id)}}>
                 <label>Tổng số quà<input name="stock" type="number" min={{gift.delivered}} max="10000" value={{gift.stock}} /></label>
                 <button class="sl-btn" type="submit" disabled={{this.busy}}>Cập nhật</button>
               </form>

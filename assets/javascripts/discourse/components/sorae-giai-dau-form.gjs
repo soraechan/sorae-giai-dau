@@ -1,3 +1,4 @@
+import { draftForm, scopeFor, clearDraft } from "../lib/sorae-drafts";
 import Component from "@glimmer/component";
 import { tracked } from "@glimmer/tracking";
 import { action } from "@ember/object";
@@ -7,6 +8,14 @@ import DEditor from "discourse/components/d-editor";
 import RulesEditor from "./sorae-rules-editor";
 
 export default class TournamentForm extends Component {
+  get draftScope(){return scopeFor(this,this.args.item?.id);}
+  @tracked restoredAwards=null;
+  @tracked restoredRules=null;
+  @tracked restoreVersion=0;
+  get editorKeys(){return [this.restoreVersion];}
+  get awardConfig(){return this.restoredAwards || this.item.award_categories;}
+  get ruleConfig(){return this.restoredRules || this.item.rules_blocks;}
+  @action restoreDraft(e){const f=e.detail;if(!this.limited){if(f.mode)this.mode=f.mode;if(f.program_kind)this.programKind=f.program_kind;}if(typeof f.rules==="string")this.markdown=f.rules;try{if(f.award_categories_json)this.restoredAwards=JSON.parse(f.award_categories_json);if(f.rules_editor_json){this.restoredRules=JSON.parse(f.rules_editor_json);this.useLegacy=true;}this.restoreVersion++;}catch{ /* malformed draft */ }}
   @tracked mode = "live";
   @tracked ruleBusy = false;
   @tracked programKind = "tournament";
@@ -48,7 +57,7 @@ export default class TournamentForm extends Component {
   @action chooseMode(event) { this.mode = event.target.value; }
 
   <template>
-    <form class="sorae-form" {{on "submit" @onSave}}>
+    <form class="sorae-form" {{draftForm this.draftScope "event-edit" true}} {{on "sorae-restore" this.restoreDraft}} {{on "submit" @onSave}}>
       <h2>{{if @item "Chỉnh sửa giải đấu" "Tạo giải đấu mới"}}</h2>
       {{#if this.limited}}
         <p class="sorae-note">Bạn có thể sửa tên, thông tin hiển thị, giải thưởng và điều lệ có định dạng và ảnh. Thể thức đã khóa không thay đổi.</p>
@@ -112,7 +121,7 @@ export default class TournamentForm extends Component {
           </label>
           {{/unless}}
         </div>
-        <AwardEditor @categories={{this.item.award_categories}} @locked={{this.limited}} />
+        {{#each this.editorKeys key="@identity" as |version|}}<AwardEditor @categories={{this.awardConfig}} @locked={{this.limited}} />{{/each}}
         {{#unless this.limited}}
         <label class="sorae-checkbox"><input name="one_award_per_seat" type="checkbox" value="true" checked={{this.oneAward}} /> Mỗi ô chỉ nhận một giải (ưu tiên cá to → cá nhỏ → nhiều cá → tổng trọng lượng → cá lên đầu → cá lên cuối → gần mục tiêu → thủ công)</label>
         <label class="sorae-checkbox"><input name="photo_required" type="checkbox" value="true" checked={{this.item.photo_required}} /> Bắt buộc có ảnh xác nhận mỗi lần cân</label>
@@ -124,7 +133,7 @@ export default class TournamentForm extends Component {
       {{/if}}
       {{#unless this.item.rules_blocks.length}}<button class="btn" type="button" {{on "click" this.toggleLegacy}} disabled={{this.ruleBusy}}>{{if this.useLegacy "Dùng trình soạn Discourse" "Dùng trình soạn ảnh và màu chữ"}}</button>{{/unless}}
       {{#if this.legacyRules}}
-        <RulesEditor @plain={{this.markdown}} @blocks={{this.item.rules_blocks}} @onBusy={{this.setRuleBusy}} />
+        {{#each this.editorKeys key="@identity" as |version|}}<RulesEditor @plain={{this.markdown}} @blocks={{this.ruleConfig}} @onBusy={{this.setRuleBusy}} />{{/each}}
       {{else}}
         <section class="sorae-native-rules">
           <h3>Điều lệ / nội dung chương trình</h3>

@@ -27,7 +27,7 @@ export default class ShareTournament extends Component {
   }
 
   <template>
-    <button type="button" class={{if @live "sl-btn" "btn"}} {{on "click" this.share}}>{{if this.copied "✓ Đã sao chép liên kết" "Chia sẻ giải câu"}}</button>
-    <TournamentQR @path={{@path}} @id={{@id}} @live={{@live}} />
+    <button type="button" class={{if @compact "sl-btn sl-icon-btn" (if @live "sl-btn" "btn")}} aria-label="Chia sẻ giải câu" title={{if this.copied "Đã sao chép liên kết" "Chia sẻ giải câu"}} {{on "click" this.share}}>{{if @compact (if this.copied "✓" "🔗") (if this.copied "✓ Đã sao chép liên kết" "Chia sẻ giải câu")}}</button>
+    <TournamentQR @path={{@path}} @id={{@id}} @live={{@live}} @compact={{@compact}} />
   </template>
 }

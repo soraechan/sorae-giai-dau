@@ -1,3 +1,4 @@
+import { draftForm, scopeFor, clearDraft } from "../lib/sorae-drafts";
 import Component from "@glimmer/component";
 import { tracked } from "@glimmer/tracking";
 import { action } from "@ember/object";
@@ -7,6 +8,7 @@ import { ajax } from "discourse/lib/ajax";
 import { compressPhoto } from "../lib/sorae-photo";
 
 export default class TournamentMedia extends Component {
+  get draftScope(){return scopeFor(this,this.args.data.id);}
   @tracked kind = "event_logo";
   @tracked data = "";
   @tracked preview = "";
@@ -59,12 +61,13 @@ export default class TournamentMedia extends Component {
   @action async add(e) {
     e.preventDefault();
     if (this.disabled) { return; }
+    const form=e.currentTarget;
     this.busy = true; this.error = ""; this.success = "";
     try {
       await ajax("/giai-dau/" + this.args.data.id + "/media.json", {
         type: "POST", data: { kind: this.kind, photo_data: this.data, caption: this.caption }
       });
-      this.data = ""; this.preview = ""; this.caption = ""; this.success = "Đã lưu hình ảnh.";
+      clearDraft(form); this.data = ""; this.preview = ""; this.caption = ""; this.success = "Đã lưu hình ảnh.";
       await this.args.onRefresh?.();
     } catch (error) {
       this.error = error?.jqXHR?.responseJSON?.errors?.join(". ") || error?.responseJSON?.errors?.join(". ") || "Không tải được ảnh.";
@@ -96,9 +99,9 @@ export default class TournamentMedia extends Component {
                 <div><img src={{m.url}} alt={{m.label}} /><span>{{m.label}}</span><button class={{if @live "sl-btn" "btn"}} type="button" disabled={{this.busy}} {{on "click" (fn this.remove m.id)}}>Gỡ</button></div>
               {{/each}}
             </div>
-            <form class="sorae-media-form" {{on "submit" this.add}}>
+            <form class="sorae-media-form" {{draftForm this.draftScope "media" true}} {{on "submit" this.add}}>
               <label>Loại hình ảnh
-                <select disabled={{this.busy}} {{on "change" this.chooseKind}}>
+                <select name="kind" disabled={{this.busy}} {{on "change" this.chooseKind}}>
                   <option value="event_logo" selected={{this.isEventLogo}}>Logo giải câu</option>
                   <option value="pond_logo" selected={{this.isPondLogo}}>Logo hồ câu</option>
                   <option value="award_photo" selected={{this.isAward}}>Ảnh trao giải</option>
@@ -112,7 +115,7 @@ export default class TournamentMedia extends Component {
                   <input type="file" accept="image/*" capture="environment" disabled={{this.busy}} {{on "change" this.selectPhoto}} />
                 </label>
                 <label>Chú thích (không bắt buộc)
-                  <input maxlength="200" value={{this.caption}} {{on "input" this.changeCaption}} />
+                  <input name="caption" maxlength="200" value={{this.caption}} {{on "input" this.changeCaption}} />
                 </label>
               {{/if}}
               {{#if this.data}}<div class="sorae-media-preview"><img src={{this.data}} alt="Xem trước ảnh" /><span>{{this.preview}}</span></div>{{/if}}

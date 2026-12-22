@@ -1,3 +1,4 @@
+import { draftForm, scopeFor, clearDraft } from "../lib/sorae-drafts";
 import Component from "@glimmer/component";
 import { tracked } from "@glimmer/tracking";
 import { action } from "@ember/object";
@@ -5,6 +6,8 @@ import { fn } from "@ember/helper";
 import { on } from "@ember/modifier";
 import { ajax } from "discourse/lib/ajax";
 export default class SpontaneousGifts extends Component {
+  get draftScope(){return scopeFor(this,this.args.data.id);}
+  get draftKey(){return "spontaneous-"+(this.draft?.id || this.args.seat?.number || "global");}
   @tracked draft = null;
   @tracked busy = false;
   @tracked error = "";
@@ -29,18 +32,18 @@ export default class SpontaneousGifts extends Component {
     e.preventDefault();
     const d=Object.fromEntries(new FormData(e.currentTarget));
     const data={...d,kind:this.draft.kind,seat:this.args.seat?.number,gift_id:this.draft.id,public_value:d.public_value||"false",delivered:d.delivered||"false"};
-    await this.send(data);
+    await this.send(data,e.currentTarget);
   }
   @action cancel(g) {
     const reason=window.prompt("Lý do hủy phần quà (3–200 ký tự):");
     if(reason?.trim().length>=3){return this.send({gift_id:g.id,operation:"cancel",reason});}
   }
-  async send(data) {
+  async send(data,form) {
     if(this.busy)return;
     this.busy=true;this.error="";
     try{
       await ajax(`/giai-dau/${this.args.data.id}/spontaneous-gift.json`,{type:"POST",data});
-      this.draft=null; await this.args.onRefresh();
+      if(form) clearDraft(form); this.draft=null; await this.args.onRefresh();
     }catch(e){this.error=e?.jqXHR?.responseJSON?.errors?.join(" ")||"Không lưu được phần quà.";}
     finally{this.busy=false;}
   }
@@ -48,11 +51,11 @@ export default class SpontaneousGifts extends Component {
     {{#if this.canAdd}}<button type="button" class="sl-btn sl-gift-action" {{on "click" this.add}}>🎁 Tặng Rung / Quà</button>{{/if}}
     {{#if this.error}}<p class="sl-warning" role="alert">{{this.error}}</p>{{/if}}
     {{#if this.draft}}
-      <form class="sl-gift-form" {{on "submit" this.submit}}>
+      <form class="sl-gift-form" {{draftForm this.draftScope this.draftKey true}} {{on "submit" this.submit}}>
         <h3>{{if this.draft.id "Sửa Rung" "Tặng Rung đột xuất"}}</h3>
         {{#unless this.draft.id}}{{#unless @seat.occupied}}<label>Người nhận<input name="recipient" required maxlength="50" /></label>{{/unless}}{{/unless}}
         <label>Tên phần thưởng<input name="title" required maxlength="100" value={{this.draft.title}} /></label>
-        <label>Hình thức<select {{on "change" this.kindChange}} value={{this.draft.kind}}>
+        <label>Hình thức<select name="kind" {{on "change" this.kindChange}} value={{this.draft.kind}}>
           <option value="pending" selected={{this.pending}}>Chưa xác định giá trị</option><option value="cash" selected={{this.cash}}>Tiền mặt (mô tả)</option><option value="gift" selected={{this.gift}}>Hiện vật / dịch vụ</option><option value="secret" selected={{this.secret}}>Bí mật</option>
         </select></label>
         {{#unless this.pending}}<label>Giá trị / mô tả<input name="value" maxlength="200" required={{this.valueRequired}} value={{this.draft.value}} /></label>{{/unless}}
