@@ -31,7 +31,7 @@ module ::SoraeTournaments
       data[:visibility_mode] = t.visibility_mode
       data[:share_path] = share_path(t)
       data[:public_path] = data[:share_path] if t.visibility_mode == "link" || !f["identity"]
-      data.delete(:owner) unless f["identity"]
+      data.except!(:owner, :owner_info) unless f["identity"]
       unless f["identity"]
         data[:pond_name] = nil
         data[:pond_path] = data[:pond_slug] = nil
@@ -39,6 +39,7 @@ module ::SoraeTournaments
         data[:media] = Array(data[:media]).reject { |m| %w[pond_logo event_logo].include?(m[:kind]) }
       end
       data.except!(:address, :fee_text, :fee_vnd, :fishing_type) unless f["location"]
+      data[:status_label] = "Đang thi đấu" if !f["schedule"] && data[:status] == "running"
       data.except!(:starts_at, :ends_at, :starts_label, :ends_label, :starts_at_iso, :ends_at_iso, :actual_started_at, :stopped_at, :finished_at) unless f["schedule"]
       data.delete(:capacity) unless f["capacity"]
       data.except!(:approved_count, :manual_count, :occupied_count, :reserved_count, :booked_count) unless f["booked"]
@@ -58,7 +59,9 @@ module ::SoraeTournaments
         data.delete(:award_photos)
         data[:media] = Array(data[:media]).reject { |m| %w[award_photo prize_photo].include?(m[:kind]) }
       end
-      data.except!(:gifts, :spontaneous_gifts) unless f["gifts"]
+      data.except!(:gifts, :spontaneous_gifts, :preview_gift) unless f["gifts"]
+      data.delete(:preview_awards) unless f["awards"]
+      data[:preview_gift]&.except!(:remaining, :limited, :delivered) unless f["gift_stock"]
       data.except!(:seats, :participants) unless f["seats"]
       data.except!(:seat_events, :operations, :change_logs, :registrations, :recurrence_days, :recurrence_auto)
       # Omit cross-section indicators which could disclose disabled data.

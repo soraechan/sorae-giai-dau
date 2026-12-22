@@ -61,28 +61,88 @@ module ::SoraeTournaments
           public_scope
         end
       end
+      # Every filter and aggregate operates on the same authorized relation.
+      # Hidden identity/location/schedule must not be discoverable via search,
+      # author filters, counts, or page totals.
+      identity = list_field_sql("identity")
+      location = list_field_sql("location")
+      schedule = list_field_sql("schedule")
+      pond = nil
       if params[:pond].present?
-        scope = scope.where("visibility_fields IS NULL OR visibility_fields ->> 'identity' = 'true' OR owner_id = ?", current_user&.id) unless site_admin?
+        scope = scope.where(identity)
         pond = Pond.find_by!(slug: params[:pond])
         scope = scope.where(pond_id: pond.id).or(scope.where(pond_id: nil, owner_id: pond.owner_id, pond_name: pond.name))
       end
       if params[:day].present?
-        scope = scope.where("visibility_fields IS NULL OR visibility_fields ->> 'schedule' = 'true' OR owner_id = ?", current_user&.id) unless site_admin?
+        scope = scope.where(schedule)
         check!(/\A\d{4}-\d{2}-\d{2}\z/.match?(params[:day].to_s), "Ngày không hợp lệ.")
-        day = Date.iso8601(params[:day])
-        from = Time.iso8601("#{day}T00:00:00+07:00")
+        begin
+          day = Date.iso8601(params[:day])
+          from = Time.iso8601("#{day}T00:00:00+07:00")
+        rescue ArgumentError
+          raise RuleViolation, "Ngày không hợp lệ."
+        end
         scope = scope.where("starts_at < ? AND ends_at >= ?", from + 1.day, from)
       end
+      owner_filter = params[:owner].to_s.strip[0, 100]
+      if owner_filter.present?
+        owner_user = User.find_by(username_lower: owner_filter.delete_prefix("@").downcase)
+        scope = owner_user ? scope.where(identity).where(owner_id: owner_user.id) : scope.none
+      end
+      mine = params[:mine] == "true"
+      if mine
+        require_active_user
+        scope = scope.where(owner_id: current_user.id)
+      end
+      query = params[:q].to_s.strip[0, 120]
+      if query.present?
+        pattern = "%#{ActiveRecord::Base.sanitize_sql_like(query.downcase)}%"
+        matching_users = User.where("username_lower LIKE ?", pattern).select(:id)
+        title_matches = scope.where("LOWER(title) LIKE ?", pattern)
+        pond_matches = scope.where(identity).where("LOWER(pond_name) LIKE ?", pattern)
+        author_matches = scope.where(identity).where(owner_id: matching_users)
+        address_matches = scope.where(location).where("LOWER(address) LIKE ?", pattern)
+        scope = title_matches.or(pond_matches).or(author_matches).or(address_matches)
+      end
       scope = scope.where(program_kind: params[:kind]) if %w[tournament event daily].include?(params[:kind])
+      # A hidden schedule must not be inferred from a time-dependent bucket.
+      list_now = Time.current
+      now_sql = Tournament.connection.quote(list_now)
+      bucket = "CASE WHEN status = 'running' AND (#{schedule}) AND ends_at <= #{now_sql} THEN 'settling' WHEN status = 'running' THEN 'running' WHEN status = 'settling' THEN 'settling' WHEN status IN ('open','closed') THEN 'upcoming' WHEN status = 'finished' THEN 'finished' ELSE 'cancelled' END"
+      totals = scope.except(:order, :includes).group(Arel.sql(bucket)).count
+      status_filter = params[:status].to_s
+      scope = scope.where("#{bucket} = ?", status_filter) if %w[running settling upcoming finished cancelled].include?(status_filter)
+      unless trash
+        order = "CASE (#{bucket}) WHEN 'running' THEN 0 WHEN 'settling' THEN 1 WHEN 'upcoming' THEN 2 WHEN 'finished' THEN 3 ELSE 4 END"
+        scope = scope.reorder(Arel.sql(order), created_at: :desc, id: :desc)
+      end
       items = scope.offset((page - 1) * 30).limit(31).to_a
       counts = Registration.where(tournament_id: items.map(&:id), status: "approved").group(:tournament_id).count
       rows = items.first(30).map do |t|
+        manage = manager?(t)
         row = summary(t, counts.fetch(t.id, 0))
-        row = manager?(t) ? row.merge(display: Visibility::FIELDS.index_with { true }, visibility_mode: t.visibility_mode) : Visibility.filter(row, t)
-        trash ? row.merge(deleted_label: datetime_display(t.deleted_at)) : row
+        unless trash
+          row.merge!(list_preview(t, manage))
+          row[:list_bucket] = case t.status
+          when "running"
+            (manage || Visibility.flags(t)["schedule"]) && t.ends_at <= list_now ? "settling" : "running"
+          when "settling", "finished", "cancelled"
+            t.status
+          else
+            "upcoming"
+          end
+        end
+        row = manage ? row.merge(display: Visibility::FIELDS.index_with { true }, visibility_mode: t.visibility_mode, share_path: Visibility.share_path(t)) : Visibility.filter(row, t)
+        if trash
+          row.merge(deleted_label: datetime_display(t.deleted_at))
+        else
+          row
+        end
       end
+      # Only expose author metadata if an authorized result with visible identity exists.
+      author = rows.find { |r| r[:owner_info].present? }&.dig(:owner_info) if owner_filter.present?
       render json: {
-        items: rows,
+        items: rows, totals: totals, server_now: list_now.iso8601, author: author, owner: (owner_filter if owner_filter.present?), mine: mine, q: query, status: status_filter,
         pond: params[:pond], pond_name: (pond.name if pond && items.any? { |t| manager?(t) || Visibility.flags(t)["identity"] }), pond_address: (pond.address if pond && items.any? { |t| manager?(t) || Visibility.flags(t)["location"] }), day: params[:day], kind: params[:kind],
         can_create: !trash && can_create?,
         can_manage_trash: can_create?,
@@ -1293,12 +1353,68 @@ module ::SoraeTournaments
       "/giai-dau/#{t.public_slug}"
     end
 
+    def list_field_sql(field)
+      raise ArgumentError unless %w[identity location schedule].include?(field)
+      return "TRUE" if site_admin?
+      owner = can_create? ? Tournament.connection.quote(current_user.id) : "NULL"
+      "(visibility_fields IS NULL OR visibility_fields ->> '#{field}' = 'true' OR owner_id = #{owner})"
+    end
+
+    def owner_info(user)
+      return nil unless user
+      avatar = user.respond_to?(:avatar_template) ? user.avatar_template.to_s.gsub("{size}", "48") : nil
+      { username: user.username, avatar_url: avatar.presence,
+        path: "/giai-dau?owner=#{ERB::Util.url_encode(user.username)}",
+        profile_path: "/u/#{ERB::Util.url_encode(user.username)}" }
+    end
+
+    # Bounded card data; never return full detail, private grants, notes or sessions.
+    # Use the same award algorithm as the detail board so preview winners agree.
+    def list_preview(t, manage)
+      flags = manage ? Visibility::FIELDS.index_with { true } : Visibility.flags(t)
+      data = {}
+      if flags["identity"]
+        media = media_detail(t)
+        data[:event_logo] = media[:event_logo]
+        data[:pond_logo] = media[:pond_logo]
+      end
+      return data unless t.live?
+      valid = t.weighings.valid_records
+      data[:occupied_count] = t.seat_assignments.occupied.count if flags["booked"]
+      data[:weigh_count] = valid.count if flags["fish_count"]
+      if flags["awards"] && t.competition?
+        categories = AwardConfiguration.effective(t)
+        auto = automatic_awards(t, categories)
+        data[:preview_awards] = categories.filter_map do |c|
+          next unless %w[biggest smallest most total].include?(c["kind"])
+          r = auto[:results][c["key"]]
+          next unless r
+          # Strict allowlist; no images, names, times, notes or internal identifiers.
+          { title: c["title"], kind: c["kind"], seat: r[:seat],
+            weight_grams: (r[:weight_grams] unless c["kind"] == "most"),
+            fish_count: (r[:fish_count] if c["kind"] == "most") }.compact
+        end.first(3)
+      end
+      if flags["gifts"]
+        program = t.gift_programs.order(:id).first
+        if program
+          data[:preview_gift] = { title: program.title, reward: program.reward }
+          if flags["gift_stock"]
+            allocated = program.grants.count
+            data[:preview_gift].merge!(remaining: program.stock && [program.stock - allocated, 0].max,
+              limited: !program.stock.nil?, delivered: program.grants.where.not(delivered_at: nil).count)
+          end
+        end
+      end
+      data
+    end
+
     def summary(t, count = nil)
       count = t.live? ? t.manual_count : (count || t.approved.count)
       {
         id: t.id, title: t.title, pond_name: t.pond_name, address: t.address,
         public_path: tournament_path(t), can_delete: manager?(t),
-        fishing_type: t.fishing_type, owner: t.owner&.username || "Tài khoản đã xóa",
+        fishing_type: t.fishing_type, owner: t.owner&.username || "Tài khoản đã xóa", owner_info: owner_info(t.owner),
         starts_at: datetime_local(t.starts_at), ends_at: datetime_local(t.ends_at),
         starts_label: datetime_display(t.starts_at), ends_label: datetime_display(t.ends_at),
         fee_vnd: t.fee_vnd, fee_text: t.fee_text, capacity: t.capacity, approved_count: count,

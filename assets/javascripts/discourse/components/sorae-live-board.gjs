@@ -59,17 +59,14 @@ export default class LiveBoard extends Component {
   get mainSeatCount(){return this.closedEvent?this.data.manual_count:this.data.occupied_count;}
   get tvAwards(){return this.awards.slice(0,4);}
   get tvMoreAwards(){return Math.max(0,this.awards.length-4);}
-  get tvSeats(){return this.seats.slice(0,150);}
-  get tvMoreSeats(){return Math.max(0,this.seats.length-150);}
-  get tvSeatDensity(){return this.seats.length>120?"dense":this.seats.length>90?"medium":"normal";}
   get tvRanking(){return this.ranking.slice(0,this.showMost?3:5);}
   get tvCountRanking(){return this.countRanking.slice(0,3);}
-  get tvRecent(){return this.history.slice(0,2);}
+  get tvRecent(){return this.history.slice(0,4);}
   get tvGifts(){return (this.data.gifts||[]).slice(0,2).map(g=>({...g,limited:g.stock!==null&&g.stock!==undefined}));}
   get tvMoreGifts(){return Math.max(0,(this.data.gifts||[]).length-2);}
   get tvSpontaneous(){return (this.data.spontaneous_gifts||[]).filter(g=>!g.cancelled).slice(-1);}
   get tvHasGift(){return this.tvGifts.length||this.tvSpontaneous.length;}
-  get tvHasSide(){return this.showRanking||this.showHistory||this.tvHasGift;}
+  get tvHasResults(){return this.showRanking||this.showHistory;}
   get tvRankingHeading(){return this.showMost?"Xếp hạng & số cá":"Xếp hạng";}
   get tvExit(){const u=new URL(window.location.href);u.searchParams.delete("tv");return u.pathname+u.search;}
   get seatStartLabel(){return (this.currentSeat?.session_starts_at||"").replace("T"," · ").replace(/^(\d{4})-(\d{2})-(\d{2})/,"$3/$2/$1");}
@@ -683,29 +680,15 @@ export default class LiveBoard extends Component {
             {{/each}}
             {{#if this.tvMoreAwards}}<small class="sl-tv-more">+{{this.tvMoreAwards}} hạng mục khác trên trang giải</small>{{/if}}
           </div>{{/if}}
-          <div class="sl-tv-body" data-side={{if this.tvHasSide "yes" "no"}} data-seats={{if this.showSeats "yes" "no"}}>
-            {{#if this.showSeats}}
-              <section class="sl-tv-map"><h2>Sơ đồ ô câu {{#if this.tvMoreSeats}}· 150 ô đầu{{/if}}</h2>
-                <div class="sl-tv-seat-grid" data-density={{this.tvSeatDensity}}>
-                  {{#each this.tvSeats key="number" as |s|}}
-                    <div class="sl-tv-seat" data-occupied={{if s.occupied "yes" "no"}} data-reserved={{if s.reserved "yes" "no"}} data-fish={{if s.count "yes" "no"}} data-rank={{s.top_rank}} data-min={{if s.min_label "yes" "no"}} data-latest={{if s.latest "yes" "no"}}>
-                      <strong>{{s.number}}{{#if s.rank_badge}}<small> {{s.rank_badge}}</small>{{/if}}{{#if s.min_label}}<small> ↓</small>{{/if}}</strong>
-                      {{#if s.weight_label}}<span>{{s.weight_label}}</span>{{else if s.count}}<span>{{s.count}} cá</span>{{/if}}
-                      {{#if s.min_label}}<span>↓ {{s.min_label}}</span>{{/if}}
-                    </div>
-                  {{/each}}
-                </div>
-                <div class="sl-tv-legend">{{#if this.display.booked}}<span>● Đang câu · ◇ Giữ trước</span>{{/if}}{{#if this.display.fish_count}}<span>● Đã cân</span>{{/if}}{{#if this.showBiggest}}<span>🥇 Top cá lớn</span>{{/if}}{{#if this.showSmallest}}<span>↓ Cá nhỏ</span>{{/if}}{{#if this.tvMoreSeats}}<span>+{{this.tvMoreSeats}} ô trên trang giải</span>{{/if}}</div>
-              </section>
-            {{/if}}
-            {{#if this.tvHasSide}}<aside class="sl-tv-side">
+          <div class="sl-tv-body" data-results={{if this.tvHasResults "yes" "no"}} data-gifts={{if this.tvHasGift "yes" "no"}}>
+            {{#if this.tvHasResults}}<div class="sl-tv-side">
               {{#if this.showRanking}}<section class="sl-tv-ranking"><h2>{{this.tvRankingHeading}}</h2>
                 {{#each this.tvRanking as |r|}}<div><span>#{{r.rank}} · Ô {{r.seat}}</span><strong>{{r.weight_label}}</strong><small>{{r.clock}}</small></div>{{else}}<p>Chưa có lượt cân hợp lệ.</p>{{/each}}
                 {{#if this.showMost}}{{#each this.tvCountRanking as |r|}}<div class="sl-tv-count-rank"><span>#{{r.rank}} · Ô {{r.seat}}</span><strong>{{r.fish_count}} con</strong></div>{{/each}}{{/if}}
               </section>{{/if}}
               {{#if this.showHistory}}<section class="sl-tv-recent"><h2>Cá vừa lên</h2>{{#each this.tvRecent key="id" as |r|}}<div data-latest={{if r.latest "yes" "no"}}>{{#if r.photo_url}}<img src={{r.photo_url}} alt="Ảnh cân" />{{/if}}<span>Ô {{r.seat}} · {{r.species}}<br/><strong>{{r.weight_label}} · {{r.clock}}</strong></span></div>{{else}}<p>Chưa có lượt cân.</p>{{/each}}</section>{{/if}}
+            </div>{{/if}}
               {{#if this.tvHasGift}}<section class="sl-tv-gifts"><h2>Rung &amp; quà</h2>{{#each this.tvGifts key="id" as |g|}}<div><span>{{g.title}} · {{g.reward}}</span>{{#if this.display.gift_stock}}<strong>{{if g.limited g.remaining "Không giới hạn"}}</strong>{{/if}}</div>{{/each}}{{#each this.tvSpontaneous key="id" as |g|}}<div><span>Ô {{g.seat}} · {{g.title}}</span>{{#if g.value}}<strong>{{g.value}}</strong>{{/if}}</div>{{/each}}{{#if this.tvMoreGifts}}<small>+{{this.tvMoreGifts}} chương trình khác</small>{{/if}}</section>{{/if}}
-            </aside>{{/if}}
           </div>
           <footer class="sl-tv-footer"><span>SORAE TRỰC TIẾP · {{if this.isFinished "Kết quả chính thức" "Kết quả tạm thời"}}</span><span>{{if this.sync_error "Mất kết nối · Đang thử lại" "Tự đồng bộ khoảng 10 giây"}}</span></footer>
         </div>
@@ -719,6 +702,7 @@ export default class LiveBoard extends Component {
           <div class="sl-live-status" data-status={{this.data.status}}><span class="sl-status-dot" aria-hidden="true"></span>{{this.data.status_label}}</div>
           <h1>{{this.data.title}}</h1>
           <p>{{#if this.data.pond_path}}<a href={{this.data.pond_path}}>{{this.data.pond_name}}</a>{{else}}{{this.data.pond_name}}{{/if}} · {{this.data.address}}</p>
+          {{#if this.data.owner_info}}<a class="sorae-owner" href={{this.data.owner_info.path}}>{{#if this.data.owner_info.avatar_url}}<img src={{this.data.owner_info.avatar_url}} alt="" loading="lazy"/>{{/if}}@{{this.data.owner_info.username}}</a>{{/if}}
           </div>
         </div>
         <div class="sl-header-actions">
