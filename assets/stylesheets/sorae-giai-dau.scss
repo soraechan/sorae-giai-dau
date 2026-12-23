@@ -1456,3 +1456,147 @@ body:has(.sorae-live[data-view="public"] .sl-seat-overlay) { overflow:hidden; }
   .sl-gift-log-state[data-delivered="true"] { color: var(--success, var(--sl-teal)); }
   @media(max-width: 360px) { .sl-gift-owner-metrics { grid-template-columns: repeat(2,minmax(0,1fr)); } }
 }
+
+/* 0.1.21 — colour only. Derive palettes from Discourse's active colours,
+   not the OS preference, so the site's light/dark toggle stays authoritative.
+   Scope all presentation to create/edit and regular public/owner views. */
+.sorae-giai-dau {
+  --sr-page: color-mix(in srgb, var(--secondary) 97%, #1769aa);
+  --sr-panel: color-mix(in srgb, var(--secondary) 86%, #527da4);
+  --sr-input: color-mix(in srgb, var(--secondary) 98%, #1769aa);
+  --sr-line: color-mix(in srgb, var(--secondary) 68%, #55738f);
+  --sr-text: var(--primary);
+  --sr-muted: color-mix(in srgb, var(--primary) 72%, var(--secondary));
+  --sr-blue: color-mix(in srgb, var(--primary) 52%, #237fc4);
+  --sr-teal: color-mix(in srgb, var(--primary) 50%, #129a91);
+  --sr-green: color-mix(in srgb, var(--primary) 50%, #219662);
+  --sr-gold: color-mix(in srgb, var(--primary) 50%, #c18a25);
+  --sr-orange: color-mix(in srgb, var(--primary) 50%, #d77a25);
+  --sr-red: color-mix(in srgb, var(--primary) 50%, #d83e49);
+  --sr-blue-fill: #1769aa;
+  --sr-teal-fill: #08786e;
+  --sr-green-fill: #216849;
+  --sr-gold-fill: #876117;
+  --sr-red-fill: #98383b;
+  --sr-blue-soft: color-mix(in srgb, var(--sr-panel) 87%, #237fc4);
+  --sr-teal-soft: color-mix(in srgb, var(--sr-panel) 87%, #129a91);
+  --sr-gold-soft: color-mix(in srgb, var(--sr-panel) 87%, #d5a53f);
+  --sr-red-soft: color-mix(in srgb, var(--sr-panel) 90%, #d83e49);
+
+  .sorae-view-switch {
+    background: var(--sr-panel); border-color: var(--sr-line);
+    .btn { background: var(--sr-input); color: var(--sr-text); }
+    .btn[aria-pressed="true"] { background: var(--sr-blue-fill); color: #fff; }
+  }
+  .sorae-one-page-form {
+    background: var(--sr-page); border-color: var(--sr-line); color: var(--sr-text);
+    .sorae-create-title { color: var(--sr-blue); }
+    .sorae-create-section { background: var(--sr-panel); border-color: var(--sr-line); }
+    .sorae-create-section > h3 { color: var(--sr-blue); }
+    .sorae-create-section:has(.sorae-recording-choices) > h3 { color: var(--sr-teal); }
+    .sorae-create-section:has(.sorae-award-editor) > h3,
+    .sorae-award-editor legend { color: var(--sr-gold); }
+    .sorae-create-section h4, .sorae-choice-field legend { color: var(--sr-blue); }
+    .sorae-note, .sorae-create-section label small { color: var(--sr-muted); }
+    .sorae-create-advanced, .sorae-unit-field > span { background: var(--sr-input); border-color: var(--sr-line); color: var(--sr-text); }
+    :is(input:not([type="checkbox"]):not([type="radio"]):not([type="file"]):not([type="hidden"]), select, textarea) {
+      background: var(--sr-input); border-color: var(--sr-line); color: var(--sr-text);
+    }
+    input:is([type="checkbox"],[type="radio"]) { accent-color: var(--sr-blue-fill); }
+    .sorae-choice-field label.sorae-choice { background: var(--sr-input); border-color: var(--sr-line); }
+    .sorae-choice-field label.sorae-choice[data-selected="true"] { background: var(--sr-blue-soft); border-color: var(--sr-blue); }
+    .sorae-choice-field label.sorae-choice:focus-within { outline-color: var(--sr-blue); }
+    .sorae-warning-choices .btn, .sorae-publish-actions .btn:not(.btn-primary) { background: var(--sr-input); color: var(--sr-text); border-color: var(--sr-line); }
+    .sorae-warning-choices .btn[aria-pressed="true"], .sorae-publish-actions .btn-primary, .sorae-award-add .btn-primary {
+      background: var(--sr-blue-fill); border-color: var(--sr-blue-fill); color: #fff;
+    }
+    .sorae-award-edit-row { background: var(--sr-gold-soft); border-color: var(--sr-line); }
+    .sorae-award-order { background: var(--sr-gold-fill); color: #fff; }
+    .sorae-award-row-title > span { color: var(--sr-muted); }
+    .sorae-award-row-actions > .btn { background: var(--sr-input); color: var(--sr-text); border-color: var(--sr-line); }
+    .sorae-award-row-actions > .sorae-award-remove { color: var(--sr-red); }
+    .sorae-award-add-button { background: var(--sr-gold-soft); border-color: var(--sr-gold); color: var(--sr-gold); }
+    .sorae-native-editor-box, .sorae-native-editor-box .d-editor-textarea-wrapper { background: var(--sr-input); border-color: var(--sr-line); }
+    .sorae-editor-image-pick { color: var(--sr-blue); border-color: var(--sr-line); }
+  }
+}
+
+.sorae-giai-dau .sorae-live:not(.sorae-live-tv) {
+  --sl-bg: var(--sr-page);
+  --sl-panel: var(--sr-panel);
+  --sl-border: var(--sr-line);
+  --sl-text: var(--sr-text);
+  --sl-muted: var(--sr-muted);
+  --sl-teal: var(--sr-blue);
+  --sl-soft: var(--sr-blue-soft);
+  --sl-row: var(--sr-input);
+
+  .sl-scoreboard-hero { background: var(--sr-panel); border-color: var(--sr-line); border-top-color: var(--sr-blue); }
+  .sl-header a:not(.sl-btn) { color: var(--sr-blue); }
+  .sl-time, .sl-primary-stats > div { background: var(--sr-input); border-color: var(--sr-line); }
+  .sl-countdown strong { color: var(--sr-blue); }
+  .sl-live-status[data-status="running"] { color: var(--sr-green); }
+  .sl-live-status[data-status="settling"] { color: var(--sr-orange); border-color: var(--sr-orange); }
+  .sl-live-status[data-status="settling"] .sl-status-dot { background: var(--sr-orange); }
+  .sl-live-status[data-status="finished"] { color: var(--sr-gold); border-color: var(--sr-gold); }
+  .sl-live-status[data-status="cancelled"] { color: var(--sr-red); border-color: var(--sr-red); }
+  .sl-section-nav { background: var(--sr-panel); }
+  .sl-section-nav a[aria-current="location"] { background: var(--sr-blue-soft); color: var(--sr-blue); border-color: var(--sr-blue); }
+  .sl-section-head h2, .sl-section-head h3 { color: var(--sr-blue); }
+  .sl-award-section > .sl-section-head h2,
+  .sl-gifts > .sl-section-head h2 { color: var(--sr-gold); }
+  .sl-award { background: var(--sr-panel); }
+  .sl-award[data-kind="most"] { --sl-award-accent: var(--sr-green); border-top-color: var(--sr-green); }
+  .sl-award[data-kind="most"] .sl-award-head span:first-child { color: var(--sr-green); background: var(--sr-teal-soft); }
+  .sl-award[data-kind="total"] { border-top-color: var(--sr-teal); }
+  .sl-award[data-kind="total"] .sl-award-head span:first-child { color: var(--sr-teal); }
+  .sl-award[data-kind="custom"], .sl-award[data-kind="encouragement"] { border-top-color: var(--sr-gold); }
+  .sl-prize { background: var(--sr-input); }
+  .sl-award[data-kind="biggest"] .sl-prize { background: #f0d18b; color: #382709; }
+  .sl-award[data-kind="smallest"] .sl-prize { background: #f3ae91; color: #432316; }
+  .sl-ranking-panel .sl-table tr:first-child td,
+  [data-tv-section="ranking"] .sl-table tr:first-child td { color: var(--sl-text); }
+  .sl-ranking-panel .sl-table tr[data-latest="true"] td,
+  .sl-history-item[data-latest="true"] { background: var(--sr-teal-soft); }
+  .sl-history-item .sl-verified, .sl-journal-status[data-tone="verified"] { color: var(--sr-green); }
+  .sl-journal-status[data-tone="pending"] { background: var(--sr-gold-soft); color: var(--sr-orange); border-left-color: var(--sr-orange); }
+  .sl-journal-status[data-tone="invalid"], .sl-invalid { color: var(--sr-red); }
+  .sl-management-drawer { background: var(--sr-blue-soft); }
+  .sl-gift-card { background: var(--sr-input); }
+  .sl-gift-card h3 { color: var(--sr-gold); }
+  .sl-gift-metrics strong.sl-gift-remaining, .sl-gift-stock-panel > strong,
+  .sl-gift-log-state[data-delivered="true"] { color: var(--sr-green); }
+  .sl-gift-owner-metrics > div:nth-child(2) strong,
+  .sl-gift-owner-metrics > div:nth-child(3) strong { border-bottom-color: var(--sr-gold); }
+  .sl-seat-legend i[data-state="empty"] { background: var(--sr-input); }
+  .sl-seats-compact .sl-seat-tile[data-state="active"], .sl-seat-legend i[data-state="active"] { background: var(--sr-green-fill); }
+  .sl-seats-compact .sl-seat-tile[data-state="reserved"], .sl-seat-legend i[data-state="reserved"] { background: var(--sr-gold-fill); }
+  .sl-seats-compact .sl-seat-tile[data-state="late"], .sl-seat-legend i[data-state="late"] { background: var(--sr-red-fill); }
+  .sl-seats-compact .sl-seat-tile[data-state="empty"] { background: var(--sr-input); }
+  .sl-seat-person b[data-session="expired"], .sl-alert-metrics [data-level="expired"] strong { color: var(--sr-red); }
+  .sl-seat-person b[data-session="urgent"], .sl-seat-person b[data-session="soon"], .sl-alert-metrics [data-level="soon"] strong { color: var(--sr-orange); }
+  .sl-seat-person b[data-session="normal"] { color: var(--sr-green); }
+  .sl-alert-metrics > div:not([data-level]) strong { color: var(--sr-green); }
+  .sl-btn, a.sl-btn { background: var(--sr-input); color: var(--sr-text); border-color: var(--sr-line); }
+  .sl-btn.sl-primary, a.sl-btn.sl-primary,
+  .sl-quick-hours > button[aria-pressed="true"], .sl-seat-modes > button[aria-pressed="true"] {
+    background: var(--sr-blue-fill); color: #fff; border-color: var(--sr-blue-fill);
+  }
+  .sl-seat-actions > .sl-primary, .sl-weigh-modal .sl-weight-form .sl-submit,
+  .sl-success > .sl-primary, .sl-fab {
+    background: var(--sr-teal-fill); color: #fff; border-color: var(--sr-teal-fill);
+  }
+  .sl-btn.sl-danger-action,
+  .sl-btn.sl-gift-stop { color: var(--sr-red); border-color: var(--sr-red); background: var(--sr-red-soft); }
+  .sl-seat-actions > .sl-gift-action { background: var(--sr-gold-fill); color: #fff; border-color: var(--sr-gold-fill); }
+  .sl-btn:hover:not(:disabled) { border-color: var(--sr-blue); }
+  .sl-warning { color: var(--sr-red); background: var(--sr-red-soft); border-color: var(--sr-red); }
+  .sl-modal, .sl-seat-detail { background: var(--sr-panel); border-color: var(--sr-line); }
+  :is(input:not([type="checkbox"]):not([type="radio"]):not([type="file"]):not([type="hidden"]), select, textarea) {
+    background: var(--sr-input); color: var(--sr-text); border-color: var(--sr-line);
+  }
+  input:is([type="checkbox"],[type="radio"]) { accent-color: var(--sr-blue-fill); }
+  .sl-success > h2 { color: var(--sr-green); }
+  .sl-gift-progress { accent-color: var(--sr-gold-fill); }
+  .sl-upload-progress progress { accent-color: var(--sr-teal-fill); }
+}
