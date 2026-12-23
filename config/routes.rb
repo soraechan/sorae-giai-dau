@@ -8,6 +8,10 @@ SoraeTournaments::Engine.routes.draw do
   get "/:id" => "tournaments#show", defaults: { format: :json }, constraints: { id: /\d+/ }
   put "/:id" => "tournaments#update", defaults: { format: :json }
   delete "/:id" => "tournaments#destroy", defaults: { format: :json }, constraints: { id: /\d+/ }
+  get "/:id/operators" => "tournaments#operators", defaults: { format: :json }
+  get "/:id/operator-search" => "tournaments#operator_search", defaults: { format: :json }
+  post "/:id/operators" => "tournaments#grant_operator", defaults: { format: :json }
+  delete "/:id/operators/:user_id" => "tournaments#revoke_operator", defaults: { format: :json }
   post "/:id/privacy" => "tournaments#privacy", defaults: { format: :json }
   post "/:id/spontaneous-gift" => "tournaments#spontaneous_gift", defaults: { format: :json }
   post "/:id/gift-program" => "tournaments#gift_program", defaults: { format: :json }

@@ -118,10 +118,10 @@ export default class Gifts extends Component {
   <template>
     <section class="sl-panel sl-gifts" id={{if @preview "sorae-public-gift-section" "sorae-gift-section"}} data-tv-section="awards">
       <div class="sl-section-head"><h2>Rung &amp; tặng quà</h2>
-        {{#if @manage}}<div class="sl-gift-tools"><button type="button" class="sl-btn" title="Lịch lặp chương trình" aria-label="Lịch lặp chương trình" aria-expanded={{this.scheduleOpen}} {{on "click" this.toggleSchedule}}>▦</button><button type="button" class="sl-btn sl-primary" title={{if this.editing "Đóng biểu mẫu" "Tạo chương trình quà"}} aria-label={{if this.editing "Đóng biểu mẫu" "Tạo chương trình quà"}} {{on "click" this.toggle}}>{{if this.editing "×" "+"}}</button></div>{{/if}}
+        {{#if @manage}}<div class="sl-gift-tools">{{#if @data.can_delete}}<button type="button" class="sl-btn" title="Lịch lặp chương trình" aria-label="Lịch lặp chương trình" aria-expanded={{this.scheduleOpen}} {{on "click" this.toggleSchedule}}>▦</button>{{/if}}<button type="button" class="sl-btn sl-primary" title={{if this.editing "Đóng biểu mẫu" "Tạo chương trình quà"}} aria-label={{if this.editing "Đóng biểu mẫu" "Tạo chương trình quà"}} {{on "click" this.toggle}}>{{if this.editing "×" "+"}}</button></div>{{/if}}
       </div>
       {{#if this.error}}<p class="sl-warning" role="alert">{{this.error}}</p>{{/if}}
-      {{#if @manage}}{{#if this.scheduleOpen}}
+      {{#if @data.can_delete}}{{#if this.scheduleOpen}}
         <div class="sl-gift-editor-panel"><h3>Lịch lặp chương trình</h3>
           <form class="sl-inline-form" {{draftForm this.draftScope "recurrence"}} {{on "submit" this.saveDays}}>
             <label>Ngày lặp (0 = Chủ nhật, 1 = Thứ hai … 6 = Thứ bảy)<input name="days" value={{this.days}} {{on "input" (fn this.setRecurrence "days")}} placeholder="6 hoặc 0,6" /></label>

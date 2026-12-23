@@ -14,6 +14,7 @@ module ::SoraeTournaments
     before_action :privacy_headers
     before_action :load_tournament, except: [:index, :create, :slug_show, :restore, :editor_image]
     before_action :require_manager, only: [:destroy, :update, :update_info, :add_media, :remove_media, :decision, :result, :transition, :draw, :live_count, :weigh, :void_weighing, :correct_weighing, :requalify, :seat_status, :manual_award, :copy, :gift_program, :gift_deliver, :report, :recurrence, :privacy, :spontaneous_gift]
+    before_action :require_owner, only: [:destroy, :privacy, :copy, :recurrence, :operators, :operator_search, :grant_operator, :revoke_operator]
     before_action :require_registered_mode, only: [:register, :withdraw, :decision, :result, :draw]
     before_action :require_live_mode, only: [:live_count, :weigh, :void_weighing, :correct_weighing, :requalify, :seat_status, :manual_award, :gift_program, :gift_deliver, :report, :recurrence, :spontaneous_gift]
     before_action :require_active_user, except: [:index, :show, :slug_show, :pond_tournament]
@@ -55,8 +56,8 @@ module ::SoraeTournaments
         public_scope = scope.where(visibility_mode: "public")
         scope = if site_admin?
           scope
-        elsif can_create?
-          public_scope.or(scope.where(owner_id: current_user.id))
+        elsif active_member?
+          public_scope.or(managed_scope(scope))
         else
           public_scope
         end
@@ -92,7 +93,7 @@ module ::SoraeTournaments
       mine = params[:mine] == "true"
       if mine
         require_active_user
-        scope = scope.where(owner_id: current_user.id)
+        scope = managed_scope(scope)
       end
       query = params[:q].to_s.strip[0, 120]
       if query.present?
@@ -184,8 +185,19 @@ module ::SoraeTournaments
     # Native editor image upload, including before a program has been created.
     # Uses the same validated Discourse storage pipeline as catch photos.
     def editor_image
-      raise Discourse::InvalidAccess unless can_create?
-      upload = receive_photo(params[:photo_data])
+      upload = nil
+      if params[:event_id].present?
+        t = Tournament.visible.find_by(id: params[:event_id])
+        raise Discourse::InvalidAccess unless t && manager?(t)
+        t.with_lock do
+          raise Discourse::InvalidAccess unless t.deleted_at.nil? && manager?(t)
+          upload = receive_photo(params[:photo_data])
+          check!(upload.present?, "Chọn ảnh để tải lên.")
+        end
+      else
+        raise Discourse::InvalidAccess unless can_create?
+        upload = receive_photo(params[:photo_data])
+      end
       check!(upload.present?, "Chọn ảnh để tải lên.")
       render json: { success: true, url: Discourse.store.cdn_url(upload.url) }
     end
@@ -285,8 +297,9 @@ module ::SoraeTournaments
     def restore
       t = Tournament.trashed.find_by(id: params[:id])
       raise Discourse::NotFound unless t
-      raise Discourse::InvalidAccess unless manager?(t)
+      raise Discourse::InvalidAccess unless owner_manager?(t)
       t.with_lock do
+        raise Discourse::InvalidAccess unless owner_manager?(t)
         raise Discourse::NotFound if t.deleted_at.nil?
         deleted = t.deleted_at.iso8601
         t.update!(deleted_at: nil, deleted_by_id: nil)
@@ -469,7 +482,7 @@ module ::SoraeTournaments
     # Serialize all state transitions with the same tournament row lock as bookings/weighing.
     def seat_status
       with_visible_tournament_lock do
-        check!(%w[open running].include?(@tournament.status), "Giải đã kết thúc hoặc đã hủy.")
+        check!(%w[open running].include?(@tournament.status) || (@tournament.status == "settling" && params[:seat_action] == "check_in"), "Giải đã kết thúc hoặc đã hủy.")
         seat = parse_number(params[:seat])
         check!(seat.between?(1, @tournament.capacity), "Ô câu không tồn tại.")
         action = params[:seat_action]
@@ -510,6 +523,7 @@ module ::SoraeTournaments
           session_start = params[:session_starts_at].present? ? parse_datetime(params[:session_starts_at]) : now
           session_end = params[:session_ends_at].present? ? parse_datetime(params[:session_ends_at]) : nil
           validate_session!(session_start, session_end) if session_end
+          validate_check_in_window!(@tournament, session_start)
           row.update!(occupied: true, reserved: false, reservation_name: nil, reservation_at: nil, reservation_note: nil, angler_label: label, checked_in_at: now, checked_out_at: nil, updated_by_id: actor,
             session_starts_at: session_start, session_ends_at: session_end)
           occupied_count = @tournament.seat_assignments.booked.count
@@ -609,6 +623,7 @@ module ::SoraeTournaments
         note = qualification_note(@tournament, species, grams, caught_at)
         photo = receive_photo(params[:photo_data])
         check!(!@tournament.photo_required || photo.present?, "Giải này yêu cầu ảnh xác nhận khi cân cá.")
+        quick_check_in!(@tournament, seat) if params[:quick_receive] == "true"
         quantity.times do |index|
           @tournament.weighings.create!(
             seat: seat, weight_grams: grams, species: species, weighed_at: weighed_at, caught_at: caught_at,
@@ -619,6 +634,7 @@ module ::SoraeTournaments
         end
         reconcile_manual_awards!(@tournament)
         GiftAllocation.refresh!(@tournament)
+        log_change!(@tournament, "Báo cá / cân cá", {}, { seat: seat, fish_count: quantity, request_key: key, operation_at: Time.current.iso8601(6) })
       end
       success
     end
@@ -883,6 +899,64 @@ module ::SoraeTournaments
       raise RuleViolation, e.message
     end
 
+    def operators
+      render json: { operators: operator_rows(@tournament) }
+    end
+
+    def operator_search
+      q = params[:q].to_s.strip.delete_prefix("@")[0, 60].downcase
+      return render json: { users: [] } if q.length < 2
+      pattern = "#{ActiveRecord::Base.sanitize_sql_like(q)}%"
+      users = User.where(active: true, staged: false).where("suspended_till IS NULL OR suspended_till <= ?", Time.current)
+        .where("username_lower LIKE ?", pattern).where.not(id: [@tournament.owner_id, current_user.id])
+        .where.not(id: @tournament.operators.select(:user_id)).where("id > 0").order(:username_lower).limit(10)
+      render json: { users: users.map { |u| operator_identity(u) } }
+    end
+
+    def grant_operator
+      granted = nil
+      with_visible_tournament_lock do
+        username = params[:username].to_s.strip.delete_prefix("@")[0, 100].downcase
+        user = User.find_by(username_lower: username)
+        check!(user && user.id.positive? && user.active? && !user.staged? && !user.suspended?, "Tài khoản không hợp lệ hoặc đang bị khóa.")
+        check!(user.id != @tournament.owner_id && user.id != current_user.id, "Tài khoản này đã có quyền điều hành.")
+        unless @tournament.operators.exists?(user_id: user.id)
+          check!(@tournament.operators.count < 50, "Tối đa 50 người đồng điều hành.")
+          @tournament.operators.create!(user: user, granted_by_id: current_user.id)
+          log_change!(@tournament, "Cấp quyền đồng điều hành", {}, { username: user.username })
+          granted = user
+        end
+      end
+      # Notification is best-effort and outside the grant transaction. A retry does
+      # not send a second message if the membership was already created.
+      notified = nil
+      if granted
+        begin
+          post = PostCreator.create!(Discourse.system_user,
+            title: "SORAE TRỰC TIẾP: Bạn được cấp quyền đồng điều hành",
+            raw: "Bạn đã được cấp quyền đồng điều hành chương trình trên Sorae.vn.\n\n[Đi tới bảng điều hành](/giai-dau?id=#{@tournament.id}&manage=true)",
+            archetype: Archetype.private_message, target_users: granted.username)
+          notified = post.present? && post.persisted?
+        rescue StandardError => e
+          Rails.logger.warn("Sorae operator notification failed: #{e.class}")
+          notified = false
+        end
+      end
+      render json: { operators: operator_rows(@tournament), notified: notified }
+    end
+
+    def revoke_operator
+      with_visible_tournament_lock do
+        row = @tournament.operators.find_by(user_id: params[:user_id])
+        if row
+          username = row.user&.username || row.user_id.to_s
+          row.destroy!
+          log_change!(@tournament, "Gỡ quyền đồng điều hành", { username: username }, {})
+        end
+      end
+      render json: { operators: operator_rows(@tournament) }
+    end
+
     def privacy
       with_visible_tournament_lock do
         t = @tournament
@@ -1009,6 +1083,7 @@ module ::SoraeTournaments
       when "running"
         check!(@tournament.status == "open", "Giải đã được bắt đầu hoặc đã kết thúc.")
         @tournament.update!(status: "running", actual_started_at: Time.current)
+        log_change!(@tournament, "Bắt đầu giờ thi đấu", { status: "open" }, { status: "running" })
       when "settling"
         check!(@tournament.status == "running", "Giải chưa bắt đầu hoặc đang tổng kết.")
         if Time.current < @tournament.ends_at
@@ -1049,6 +1124,32 @@ module ::SoraeTournaments
 
     def catch_cutoff(t)
       t.stopped_at ? [t.stopped_at, t.ends_at].min : t.ends_at
+    end
+
+    def validate_check_in_window!(t, start_at)
+      if t.status == "settling" || (t.status == "running" && Time.current >= catch_cutoff(t))
+        check!(start_at >= t.starts_at && start_at <= catch_cutoff(t), "Hãy nhập giờ nhận ô thực tế trong thời gian thi đấu.")
+      end
+    end
+
+    def quick_check_in!(t, seat)
+      row = t.seat_assignments.find_or_initialize_by(seat: seat)
+      # Don't overwrite a different operator's check-in/reservation change.
+      check!(!row.occupied?, "Ô vừa được nhận bởi người khác. Đóng tùy chọn nhận ô nhanh và kiểm tra lại.")
+      check!(row.reserved? == (params[:quick_reserved] == "true"), "Trạng thái đặt ô đã thay đổi. Kiểm tra lại trước khi nhận ô.")
+      start_at = parse_datetime(params[:quick_start])
+      check!(start_at <= Time.current + 60, "Giờ nhận ô thực tế không thể ở tương lai.")
+      end_at = params[:quick_end].present? ? parse_datetime(params[:quick_end]) : nil
+      label = AwardConfiguration.field(params[:quick_name], 50)
+      validate_session!(start_at, end_at) if end_at
+      validate_check_in_window!(t, start_at)
+      row.update!(occupied: true, reserved: false, reservation_name: nil, reservation_at: nil, reservation_note: nil,
+        angler_label: label, checked_in_at: Time.current, checked_out_at: nil, updated_by_id: current_user.id,
+        session_starts_at: start_at, session_ends_at: end_at)
+      count = t.seat_assignments.booked.count
+      t.update!(manual_count: count) if count > t.manual_count
+      t.seat_events.create!(action: "check_in", seat: seat, angler_label: label, actor_id: current_user.id,
+        session_starts_at: start_at, session_ends_at: end_at)
     end
 
     def recording_weight!(t, raw)
@@ -1116,24 +1217,57 @@ module ::SoraeTournaments
     end
 
     def can_create?
-      return false unless current_user
+      return false unless active_member?
       return true if current_user.admin?
       group = Group.find_by(name: SiteSetting.sorae_giai_dau_nhom_chu_ho)
       group.present? && GroupUser.exists?(group_id: group.id, user_id: current_user.id)
     end
 
+    def active_member?
+      current_user.present? && current_user.active? && !current_user.staged? && !current_user.suspended?
+    end
+
+    def owner_manager?(t)
+      active_member? && (current_user.admin? || (t.owner_id == current_user.id && can_create?))
+    end
+
     def manager?(t)
-      current_user.present? && (current_user.admin? || (t.owner_id == current_user.id && can_create?))
+      owner_manager?(t) || (active_member? && t.operators.exists?(user_id: current_user.id))
+    end
+
+    def managed_scope(scope)
+      return scope.none unless active_member?
+      owned = can_create? ? scope.where(owner_id: current_user.id) : scope.none
+      owned.or(scope.where(id: Operator.where(user_id: current_user.id).select(:tournament_id)))
+    end
+
+    def operator_identity(user)
+      { id: user.id, username: user.username, avatar_url: owner_info(user)[:avatar_url] }
+    end
+
+    def operator_rows(t)
+      t.operators.includes(:user).order(:id).filter_map { |row| operator_identity(row.user) if row.user }
+    end
+
+    def require_owner
+      raise Discourse::InvalidAccess unless owner_manager?(@tournament)
     end
 
     def site_admin?
-      current_user.present? && current_user.admin?
+      active_member? && current_user.admin?
     end
 
     def with_visible_tournament_lock
       @tournament.with_lock do
         raise Discourse::NotFound if @tournament.deleted_at.present?
+        # Recheck after the lock: another manager may have revoked the grant.
+        raise Discourse::InvalidAccess unless manager?(@tournament)
+        require_owner if %w[destroy privacy copy recurrence grant_operator revoke_operator].include?(action_name)
         yield
+        if %w[live_count gift_program gift_deliver recurrence add_media remove_media decision draw].include?(action_name)
+          action_labels = { "live_count" => "Cập nhật số ô đặt", "gift_program" => "Quản lý chương trình quà", "gift_deliver" => "Trao / duyệt quà", "recurrence" => "Cập nhật lịch lặp", "add_media" => "Thêm ảnh", "remove_media" => "Gỡ ảnh", "decision" => "Duyệt đăng ký", "draw" => "Bốc thăm" }
+          log_change!(@tournament, action_labels.fetch(action_name), {}, { seat: params[:seat], gift_id: params[:gift_id], operation: params[:operation], operation_at: Time.current.iso8601(6) }.compact)
+        end
       end
     end
 
@@ -1430,7 +1564,7 @@ module ::SoraeTournaments
       categories.reject { |c| AwardConfiguration.manual?(c) }.sort_by { |c| [c["priority"] || priority.index(c["kind"]) + 1, categories.index(c)] }.each do |category|
         kind = category["kind"]
         species = category["species"].to_s
-        source = category["min_weight_grams"].nil? ? records : all_records.select { |r| record_qualification_note(t, r, minimum: category["min_weight_grams"]).nil? }
+        source = category["min_weight_grams"].nil? && kind != "most" ? records : all_records.select { |r| record_qualification_note(t, r, minimum: category["min_weight_grams"] || t.min_weight_grams).nil? }
         pool = source.select { |r| SpeciesMatch.allowed?(species, r.species) }
         pool = pool.reject(&:confirmed_window?) if %w[first last].include?(kind)
         pool = pool.select { |r| r.weight_grams.present? } if %w[biggest smallest total nearest].include?(kind)
@@ -1464,7 +1598,7 @@ module ::SoraeTournaments
       # When a most-fish category exists, its criteria govern the count ranking.
       counts = if categories.any? { |c| c["kind"] == "most" } || t.recording_mode != "weight"
         primary = categories.find { |c| c["kind"] == "most" }
-        count_records = if primary && (!primary["min_weight_grams"].nil? || primary["species"].present?)
+        count_records = if primary
           all_records.select { |r| record_qualification_note(t, r, minimum: primary["min_weight_grams"] || t.min_weight_grams).nil? && SpeciesMatch.allowed?(primary["species"], r.species) }
         else
           records
@@ -1494,7 +1628,8 @@ module ::SoraeTournaments
       raise ArgumentError unless %w[identity location schedule].include?(field)
       return "TRUE" if site_admin?
       owner = can_create? ? Tournament.connection.quote(current_user.id) : "NULL"
-      "(visibility_fields IS NULL OR visibility_fields ->> '#{field}' = 'true' OR owner_id = #{owner})"
+      operator = active_member? ? " OR sorae_tournaments.id IN (SELECT tournament_id FROM sorae_tournament_operators WHERE user_id = #{Tournament.connection.quote(current_user.id)})" : ""
+      "(visibility_fields IS NULL OR visibility_fields ->> '#{field}' = 'true' OR owner_id = #{owner}#{operator})"
     end
 
     def owner_info(user)
@@ -1551,7 +1686,7 @@ module ::SoraeTournaments
       count = t.live? ? t.manual_count : (count || t.approved.count)
       {
         id: t.id, title: t.title, pond_name: t.pond_name, address: t.address,
-        public_path: tournament_path(t), can_delete: manager?(t),
+        public_path: tournament_path(t), can_delete: owner_manager?(t), can_manage: manager?(t),
         fishing_type: t.fishing_type, owner: t.owner&.username || "Tài khoản đã xóa", owner_info: owner_info(t.owner),
         starts_at: datetime_local(t.starts_at), ends_at: datetime_local(t.ends_at),
         starts_label: datetime_display(t.starts_at), ends_label: datetime_display(t.ends_at),
@@ -1604,6 +1739,8 @@ module ::SoraeTournaments
       data = raw_detail(t, manage)
       data[:can_delete] = false unless manage
       if manage
+        data[:can_manage_operators] = owner_manager?(t)
+        data[:can_manage_privacy] = owner_manager?(t)
         data.merge(display: Visibility::FIELDS.index_with { true }, visibility_mode: t.visibility_mode,
           visibility_fields: Visibility.flags(t), share_path: Visibility.share_path(t))
       else
@@ -1765,7 +1902,7 @@ module ::SoraeTournaments
             weight_grams: best_by_seat[n]&.weight_grams,
             seat_max_weight_grams: seat_max_weights[n], seat_min_weight_grams: seat_min_weights[n],
             top_rank: top_ranks[n],
-            eligible_fish_count: count_by_seat[n]&.dig(:fish_count),
+            eligible_fish_count: count_by_seat[n]&.dig(:fish_count) || 0, count_rank: count_by_seat[n]&.dig(:rank),
             most_winner: most&.dig(:seat) == n,
             manual_awards: awards.filter_map { |award| award["title"] if award["manual"] && award["result"]&.dig("seat") == n },
             auto_awards: awards.filter_map { |award| award["title"] if !award["manual"] && award["result"]&.dig(:seat) == n },
@@ -1780,8 +1917,8 @@ module ::SoraeTournaments
           end
           row
         end,
-        seat_events: manage ? (params[:seat].present? ? t.seat_events.where("seat = ? OR target_seat = ?", seat, seat) : t.seat_events).order(created_at: :desc, id: :desc).limit(20).map { |e|
-          { action: e.action, seat: e.seat, target_seat: e.target_seat, angler_label: e.angler_label, time_label: datetime_display(e.created_at),
+        seat_events: manage ? (params[:seat].present? ? t.seat_events.where("seat = ? OR target_seat = ?", seat, seat) : t.seat_events).order(created_at: :desc, id: :desc).limit(20).includes(:actor).map { |e|
+          { actor: e.actor&.username, action: e.action, seat: e.seat, target_seat: e.target_seat, angler_label: e.angler_label, time_label: datetime_display(e.created_at),
             session_start_label: e.session_starts_at && datetime_display(e.session_starts_at),
             session_end_label: e.session_ends_at && datetime_display(e.session_ends_at) }
         } : [],

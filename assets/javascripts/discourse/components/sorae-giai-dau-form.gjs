@@ -196,9 +196,9 @@ export default class TournamentForm extends Component {
         <h3>Điều lệ và nội dung hiển thị</h3>
         {{#if this.keepLegacy}}<details><summary>Điều lệ cũ (giữ nguyên định dạng và ảnh nếu không sửa)</summary><RulesContent @blocks={{this.item.rules_blocks}} @plain={{this.item.rules}} /></details>{{/if}}
         {{#each this.editorKeys key="@identity" as |version|}}
-          <NativeEditor @title="Điều lệ / nội dung chương trình" @value={{this.markdown}} @onChange={{this.changeMarkdown}} @onBusy={{this.setRuleBusy}} @disabled={{@busy}} @maxLength={{10000}} />
+          <NativeEditor @eventId={{this.item.id}} @title="Điều lệ / nội dung chương trình" @value={{this.markdown}} @onChange={{this.changeMarkdown}} @onBusy={{this.setRuleBusy}} @disabled={{@busy}} @maxLength={{10000}} />
           {{#if this.competition}}
-            <NativeEditor @title="Thông tin giải thưởng khác" @name="prizes" @value={{this.prizes}} @onChange={{this.changePrizes}} @onBusy={{this.setPrizesBusy}} @disabled={{@busy}} @maxLength={{5000}} />
+            <NativeEditor @eventId={{this.item.id}} @title="Thông tin giải thưởng khác" @name="prizes" @value={{this.prizes}} @onChange={{this.changePrizes}} @onBusy={{this.setPrizesBusy}} @disabled={{@busy}} @maxLength={{5000}} />
             <input type="hidden" name="prizes_markdown" value={{this.prizesMarkdownFlag}} />
           {{else}}
             <input type="hidden" name="prizes" value={{this.prizes}} />

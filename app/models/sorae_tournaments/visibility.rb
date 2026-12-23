@@ -28,6 +28,9 @@ module ::SoraeTournaments
     def self.filter(data, t)
       f = flags(t)
       data[:display] = f
+      data.except!(:operators, :can_manage_operators, :can_manage_privacy)
+      data[:can_manage] = false
+      data[:can_delete] = false
       data[:visibility_mode] = t.visibility_mode
       data[:share_path] = share_path(t)
       data[:public_path] = data[:share_path] if t.visibility_mode == "link" || !f["identity"]
@@ -95,7 +98,8 @@ module ::SoraeTournaments
         s.except!(:session_starts_at, :session_ends_at, :session_starts_iso, :session_ends_iso) unless f["sessions"]
         s.delete(:delivered_gifts) unless f["gifts"] && f["gift_history"] && f["gift_stock"]
         s.delete(:session_fish_count)
-        s.except!(:count, :eligible_fish_count) unless f["fish_count"]
+        s.except!(:count, :eligible_fish_count, :count_rank) unless f["fish_count"]
+        s.except!(:eligible_fish_count, :count_rank) unless f["ranking"]
         s.except!(:weight_grams, :min_weight_grams) unless f["history"] || f["ranking"] || f["awards"]
         s.except!(:seat_max_weight_grams, :seat_min_weight_grams) unless f["history"] || f["ranking"]
         s.except!(:most_winner, :auto_awards, :manual_awards, :min_weight_grams) unless f["awards"]

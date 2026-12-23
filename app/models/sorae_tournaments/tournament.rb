@@ -13,6 +13,7 @@ module ::SoraeTournaments
     end
     belongs_to :pond, class_name: "SoraeTournaments::Pond", optional: true
     belongs_to :owner, class_name: "::User", optional: true
+    has_many :operators, class_name: "SoraeTournaments::Operator", foreign_key: :tournament_id, dependent: :destroy
     has_many :registrations, class_name: "SoraeTournaments::Registration", foreign_key: :tournament_id, dependent: :destroy
 
     has_many :weighings, class_name: "SoraeTournaments::Weighing", foreign_key: :tournament_id, dependent: :destroy

@@ -47,7 +47,7 @@ export default class SoraeNativeEditor extends Component {
       for (const [i,file] of files.entries()) {
         this.progress = `Ảnh ${i+1}/${files.length}: đang chuẩn bị…`;
         const photo = await compressPhoto(file);
-        const result = await uploadWeighing("/giai-dau/editor-image.json", {photo_data:photo.data}, p => {
+        const result = await uploadWeighing("/giai-dau/editor-image.json", {photo_data:photo.data,...(this.args.eventId?{event_id:this.args.eventId}:{})}, p => {
           if (this.isDestroying || this.isDestroyed) return;
           this.progress = p.stage === "upload" && p.total ? `Đang tải ảnh ${i+1}/${files.length}: ${Math.round(p.loaded/p.total*100)}%` : "Máy chủ đang xử lý ảnh…";
         });

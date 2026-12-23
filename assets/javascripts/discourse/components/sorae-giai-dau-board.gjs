@@ -13,6 +13,7 @@ import RulesContent from "./sorae-rules-content";
 import TournamentQR from "./sorae-tournament-qr";
 import Privacy from "./sorae-privacy";
 import ChangeLog from "./sorae-change-log";
+import Operators from "./sorae-operators";
 
 const VND = new Intl.NumberFormat("vi-VN", { style: "currency", currency: "VND" });
 
@@ -128,7 +129,7 @@ export default class TournamentBoard extends Component {
       scheduleTime:this.cardTime(t,false),
       isLiveCard:t.mode==="live",
       manageLink: (t.public_path || `/giai-dau?id=${t.id}`)+((t.public_path || "").includes("?") || !t.public_path?"&":"?")+"manage=true",
-      hasActions: Boolean(t.share_path || t.can_delete),
+      hasActions: Boolean(t.share_path || t.can_delete || t.can_manage),
       statusBucket: t.list_bucket || (t.status === "settling" ? "settling" : t.status === "running" ? "running" : t.status === "finished" ? "finished" : t.status === "cancelled" ? "cancelled" : "upcoming"),
       kindLabel: ({tournament:"Giải đấu",event:"Sự kiện Rung / quà",daily:"Hoạt động hồ câu"})[t.program_kind] || "Giải đấu",
       privateLabel: t.visibility_mode === "private" ? "Riêng tư" : t.visibility_mode === "link" ? "Chỉ qua liên kết" : "",
@@ -357,7 +358,8 @@ export default class TournamentBoard extends Component {
         <div class="sorae-error" role="alert">{{this.error}}</div>
       {{/if}}
 
-      {{#unless this.item.is_live}}{{#if this.item.can_manage}}{{#unless @model.tv}}{{#unless this.editing}}<Privacy @item={{this.item}} @onRefresh={{this.reloadMedia}} />{{/unless}}{{/unless}}{{/if}}{{/unless}}
+      {{#unless this.item.is_live}}{{#if this.item.can_manage_privacy}}{{#unless @model.tv}}{{#unless this.editing}}<Privacy @item={{this.item}} @onRefresh={{this.reloadMedia}} />{{/unless}}{{/unless}}{{/if}}{{/unless}}
+      {{#if this.item.can_manage_operators}}{{#unless @model.tv}}{{#unless this.editing}}<Operators @item={{this.item}} />{{/unless}}{{/unless}}{{/if}}
       {{#if this.copying}}
         <form id="sorae-copy-form" class="sorae-form" {{draftForm this.copyScope "copy" true}} {{on "submit" this.copyTournament}}>
           <h2>Sao chép giải đấu</h2>
@@ -539,8 +541,8 @@ export default class TournamentBoard extends Component {
                       <summary aria-label="Thao tác chương trình" title="Thao tác chương trình">⋯</summary>
                       <div class="sorae-directory-menu-panel" {{on "click" this.closeDirectoryMenu}}>
                         {{#if t.share_path}}<button class="btn" type="button" {{on "click" (fn this.shareCard t.share_path t.title)}}>Chia sẻ</button>{{/if}}
+                        {{#if t.can_manage}}{{#if t.isLiveCard}}<a class="btn" href={{t.manageLink}}>Điều hành</a>{{/if}}{{/if}}
                         {{#if t.can_delete}}
-                          {{#if t.isLiveCard}}<a class="btn" href={{t.manageLink}}>Điều hành</a>{{/if}}
                           <button type="button" class="btn" disabled={{this.busy}} {{on "click" (fn this.openCopyFromList t)}}>Sao chép</button>
                           <button type="button" class="btn btn-danger" disabled={{this.busy}} {{on "click" (fn this.deleteTournament t.id t.title)}}>Xóa</button>
                         {{/if}}
