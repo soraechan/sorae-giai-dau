@@ -73,11 +73,12 @@ RSpec.describe SoraeTournaments::TournamentsController, type: :request do
     expect(response.status).to eq(403)
   end
 
-  it "requires exact time for first/last fish awards and rejects catches outside the interval" do
+  it "accepts late confirmation for manual first/last awards and rejects catches outside the interval" do
     t = create_program(kind: "tournament", categories: [{ key: "last", kind: "last" }])
     start(t)
     post "/giai-dau/#{t.id}/weighings.json", params: { seat: "5", late_confirm: "true" }
-    expect(response.status).to eq(422)
+    expect(response.status).to eq(200)
+    expect(t.weighings.last.confirmed_window?).to eq(true)
     post "/giai-dau/#{t.id}/weighings.json", params: { seat: "5", late_confirm: "true", caught_at: local(t.ends_at + 1.minute) }
     expect(response.status).to eq(422)
     post "/giai-dau/#{t.id}/weighings.json", params: { seat: "5", late_confirm: "true", caught_at: local(t.ends_at - 2.minutes) }

@@ -16,9 +16,9 @@ for(const [minutes,label,state] of [[-417,"Quá giờ 6 giờ 57 phút","expired
   assert.equal(session(minutes).session_label,label);assert.equal(session(minutes).session_state,state);
 }
 assert.equal(b.sessionInfo({occupied:true}).session_label,"Chưa có giờ hết ca");
-b.weighWhen="2026-12-23T21:30";assert.equal(b.lateWeigh,true);assert.equal(b.showWeighTime,false);assert.equal(b.exactCatchRequired,false);
-b.data.award_categories=[{kind:"last"}];assert.equal(b.exactCatchRequired,true);
-b.confirmLate({target:{checked:true}});assert.equal(b.weighTime,true);
+b.weighWhen="2026-12-23T21:30";assert.equal(b.lateWeigh,true);assert.equal(b.showWeighTime,false);
+b.data.award_categories=[{kind:"last"}];
+b.confirmLate({target:{checked:true}});assert.equal(b.weighTime,false);
 b.data.award_categories=[];b.catchGift="2";b.confirmLate({target:{checked:false}});assert.equal(b.catchGift,"");
 b.weighWhen="";b.weighQuantity="3";assert.equal(b.showWeighWeight,false);b.weighQuantity="1";assert.equal(b.showWeighWeight,true);
 b.setWeighField("weighNote",{target:{value:"Cá lên trước giờ hết chương trình"}});b.now+=60000;assert.equal(b.weighNote,"Cá lên trước giờ hết chương trình");
@@ -46,4 +46,4 @@ assert.ok(visibility.includes(':prizes_html')&&visibility.includes('data.delete(
 assert.ok(css.includes('.sl-weigh-modal')&&css.includes('.sl-weight-form .sl-submit { position: static')&&css.includes('repeat(4,minmax(0,1fr))'));
 assert.ok(!source("sorae-giai-dau-form.gjs").includes("Dùng trình soạn ảnh và màu chữ"));
 assert.ok(source("sorae-native-editor.gjs").includes('uploadWeighing("/giai-dau/editor-image.json"'));
-console.log("PASS 019: ca labels/states, late confirmation, exact-time awards, note isolation, batch weight, gift success, create/edit defaults, legacy rules, prize markdown, award priority, editor callback, upload and privacy source guards.");
+console.log("PASS 019: ca labels/states, late confirmation with manual time awards, note isolation, batch weight, gift success, create/edit defaults, legacy rules, prize markdown, award priority, editor callback, upload and privacy source guards.");

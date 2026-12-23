@@ -13,11 +13,20 @@ module ::SoraeTournaments
       "nearest" => "Cá gần trọng lượng quy định",
     }.freeze
     MANUAL = %w[encouragement custom].freeze
+    MANUAL_CONFIRM = %w[total first last].freeze
     KINDS = (AUTOMATIC.keys + MANUAL).freeze
     MAX_CATEGORIES = 20
 
     def self.effective(tournament)
-      return tournament.award_categories.map { |row| normalize(row) } if tournament.award_categories.present?
+      if tournament.award_categories.present?
+        return tournament.award_categories.map do |row|
+          normalized = normalize(row)
+          if MANUAL_CONFIRM.include?(row["kind"])
+            normalized["decision_mode"] = row["decision_mode"] || (tournament.status == "finished" ? "automatic" : "manual")
+          end
+          normalized
+        end
+      end
 
       rows = []
       if tournament.award_mode != "smallest"
@@ -54,7 +63,7 @@ module ::SoraeTournaments
         end
         keys << key
         species = AUTOMATIC.key?(kind) ? field(item["species"], 80) : ""
-        scope = kind == "most" ? (item["species_scope"] || "common") : nil
+        scope = kind == "most" ? (item["species_scope"] || (species.present? ? "common" : "all")) : nil
         if scope
           raise ArgumentError, "Phạm vi loại cá không hợp lệ." unless %w[all common specific].include?(scope)
           species = "" if scope == "all"
@@ -66,7 +75,7 @@ module ::SoraeTournaments
           raise ArgumentError, "Nhập trọng lượng mục tiêu từ 0,001 đến 1.000 kg." unless raw_target.is_a?(Integer) && raw_target.between?(1, 1_000_000)
           target = raw_target
         end
-        minimum = AUTOMATIC.key?(kind) ? item["min_weight_grams"] : nil
+        minimum = AUTOMATIC.key?(kind) ? item.fetch("min_weight_grams", kind == "most" ? 0 : nil) : nil
         priority = AUTOMATIC.key?(kind) ? item["priority"] : nil
         tie = AUTOMATIC.key?(kind) ? (item["tie_break"] || "earliest") : "earliest"
         raise ArgumentError, "Trọng lượng tối thiểu không hợp lệ." unless minimum.nil? || (minimum.is_a?(Integer) && minimum.between?(0, 1_000_000))
@@ -83,6 +92,7 @@ module ::SoraeTournaments
           "criteria" => field(item["criteria"], 500), "species" => species, "target_grams" => target,
           "min_weight_grams" => minimum, "priority" => priority, "tie_break" => tie }
         row["species_scope"] = scope if scope
+        row["decision_mode"] = item["decision_mode"] == "automatic" ? "automatic" : "manual" if MANUAL_CONFIRM.include?(kind)
         row
       end
     rescue JSON::ParserError
@@ -98,7 +108,7 @@ module ::SoraeTournaments
     end
 
     def self.manual?(category)
-      MANUAL.include?(category["kind"])
+      MANUAL.include?(category["kind"]) || (MANUAL_CONFIRM.include?(category["kind"]) && category["decision_mode"] != "automatic")
     end
   end
 end

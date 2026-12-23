@@ -1,3 +1,4 @@
+import DateTime from "./sorae-datetime";
 import { draftForm, scopeFor, clearDraft } from "../lib/sorae-drafts";
 import Component from "@glimmer/component";
 import { tracked } from "@glimmer/tracking";
@@ -100,6 +101,9 @@ export default class Gifts extends Component {
     event.preventDefault();
     return this.send("gift-program", { gift_id: id, operation: "stock", stock: new FormData(event.currentTarget).get("stock") },event.currentTarget);
   }
+  @action pauseGift(id,operation) {
+    if(window.confirm(operation==="pause"?"Tạm dừng tính quà cho cá lên từ bây giờ? Quà đã ghi nhận vẫn được giữ.":"Tiếp tục chương trình quà từ bây giờ? Không truy tính cá lên trong thời gian tạm dừng.")) return this.send("gift-program",{gift_id:id,operation});
+  }
   @action stop(id) {
     if (window.confirm("Dừng phát sinh quà mới? Quà đã ghi nhận vẫn được giữ.")) {
       return this.send("gift-program", { gift_id: id, operation: "stop" });
@@ -136,8 +140,8 @@ export default class Gifts extends Component {
           <h3>{{if this.editingGift "Chỉnh sửa chương trình quà" "Tạo chương trình quà"}}</h3>
           <label>Tên chương trình<input name="title" required maxlength="100" value={{this.giftForm.title}} placeholder="Rung sáng / Lên cá tặng gà" /></label>
           <label>Quà tặng (mô tả)<input name="reward" required maxlength="200" value={{this.giftForm.reward}} placeholder="1 con gà" /></label>
-          <label>Bắt đầu (giờ Việt Nam)<input type="datetime-local" name="starts_at" required value={{this.dates.start}} {{on "input" (fn this.setDate "start")}} /></label>
-          <label>Kết thúc (giờ Việt Nam)<input type="datetime-local" name="ends_at" required value={{this.dates.end}} {{on "input" (fn this.setDate "end")}} /></label>
+          <label>Bắt đầu (giờ Việt Nam)<DateTime @name="starts_at" @value={{this.dates.start}} @required={{true}} @onChange={{fn this.setDate "start"}} /></label>
+          <label>Kết thúc (giờ Việt Nam)<DateTime @name="ends_at" @value={{this.dates.end}} @required={{true}} @onChange={{fn this.setDate "end"}} /></label>
           <label>Số phần quà (trống = không giới hạn)<input name="stock" type="number" min="0" max="10000" value={{this.giftForm.stock}} /></label>
           <label>Loại cá (trống = mọi loại)<input name="species" maxlength="80" value={{this.giftForm.species}} placeholder="Các loại cách nhau bằng dấu phẩy" /></label>
           <label>Trọng lượng tối thiểu (kg, 0 = không cần cân)<input name="min_weight_kg" type="number" min="0" max="1000" step="0.001" value={{if this.editingGift this.giftForm.min_weight_kg "0"}} /></label>
@@ -174,7 +178,8 @@ export default class Gifts extends Component {
               <button class="sl-btn sl-primary" type="button" disabled={{this.busy}} aria-expanded={{gift.showDelivery}} {{on "click" (fn this.togglePanel gift.id "deliver")}}>Trao quà ({{gift.pendingTotal}})</button>
               <button class="sl-btn" type="button" disabled={{this.busy}} aria-expanded={{gift.showPhoto}} {{on "click" (fn this.togglePanel gift.id "photo")}}>▧ Ảnh quà</button>
               <button class="sl-btn" type="button" disabled={{if gift.can_edit this.busy true}} title={{if gift.can_edit "Chỉnh sửa chương trình" "Đã có lượt quà; bảo toàn điều kiện và phần thưởng"}} {{on "click" (fn this.edit gift)}}>✎ Chỉnh sửa</button>
-              {{#unless gift.stopped}}<button class="sl-btn sl-gift-stop" type="button" disabled={{this.busy}} {{on "click" (fn this.stop gift.id)}}>■ Dừng tặng quà</button>{{/unless}}
+              {{#if gift.can_pause}}<button class="sl-btn sl-gift-stop" type="button" disabled={{this.busy}} {{on "click" (fn this.pauseGift gift.id "pause")}}>Ⅱ Tạm dừng</button>{{/if}}
+              {{#if gift.can_resume}}<button class="sl-btn sl-primary" type="button" disabled={{this.busy}} {{on "click" (fn this.pauseGift gift.id "resume")}}>▶ Tiếp tục tặng quà</button>{{/if}}
             </div>
             {{#unless gift.can_edit}}<small class="sl-muted">Đã ghi nhận quà; chỉ chỉnh số lượng hoặc ảnh.</small>{{/unless}}
             {{#if gift.showStock}}

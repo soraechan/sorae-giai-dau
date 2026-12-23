@@ -16,6 +16,8 @@ const titles = {
   custom: "",
 };
 const autoKinds = ["biggest", "smallest", "most", "total", "first", "last", "nearest"];
+const manualKinds = ["total","first","last"];
+const isAuto = row => autoKinds.includes(row.kind) && (!manualKinds.includes(row.kind) || row.decision_mode==="automatic");
 
 export default class SoraeAwardEditor extends Component {
   @tracked items = [];
@@ -31,20 +33,20 @@ export default class SoraeAwardEditor extends Component {
       ["biggest", "smallest"].map((kind) => ({ key: kind, kind, title: titles[kind], prize: "", criteria: "" }));
   }
 
-  get payload() { return JSON.stringify(this.items.map(({target_kg, min_kg, ...row}) => ({...row, target_grams: row.kind === "nearest" ? Math.round(Number(target_kg) * 1000) : null, min_weight_grams: min_kg == null || min_kg === "" ? null : Math.round(Number(min_kg)*1000), priority: row.priority ? Number(row.priority) : null, tie_break: row.tie_break || "earliest"}))); }
+  get payload() { return JSON.stringify(this.items.map(({target_kg, min_kg, ...row}) => ({...row, ...(manualKinds.includes(row.kind)?{decision_mode:row.decision_mode||"manual"}:{}), target_grams: row.kind === "nearest" ? Math.round(Number(target_kg) * 1000) : null, min_weight_grams: min_kg == null || min_kg === "" ? null : Math.round(Number(min_kg)*1000), priority: row.priority ? Number(row.priority) : null, tie_break: row.tie_break || "earliest"}))); }
   get full() { return this.items.length >= 20; }
   get last() { return this.items.length <= 1; }
   get orderedItems() {
     return [...this.items].sort((a,b)=>{
-      const priority=r=>autoKinds.includes(r.kind)?(Number(r.priority)||autoKinds.indexOf(r.kind)+1):100;
+      const priority=r=>isAuto(r)?(Number(r.priority)||autoKinds.indexOf(r.kind)+1):100;
       return priority(a)-priority(b);
     });
   }
   get rows() {
     const ordered=this.orderedItems;
-    const autoCount=ordered.filter(r=>autoKinds.includes(r.kind)).length;
+    const autoCount=ordered.filter(r=>isAuto(r)).length;
     return ordered.map((row,i) => ({ ...row, number:i+1, open:this.expandedKeys.includes(row.key),
-      noUp:i===0||i>=autoCount, noDown:i>=autoCount-1, manual: !autoKinds.includes(row.kind), isMost: row.kind==="most", scopeAll:row.species_scope==="all", scopeCommon:row.species_scope==="common", scopeSpecific:row.species_scope==="specific", nearest: row.kind === "nearest", tieLatest: row.tie_break === "latest", tieEarliest: row.tie_break !== "latest" }));
+      noUp:i===0||i>=autoCount, noDown:i>=autoCount-1, manual: !isAuto(row), isMost: row.kind==="most", scopeAll:row.species_scope==="all", scopeCommon:row.species_scope==="common", scopeSpecific:row.species_scope==="specific", nearest: row.kind === "nearest", tieLatest: row.tie_break === "latest", tieEarliest: row.tie_break !== "latest" }));
   }
   @action toggleAdd(){this.addOpen=!this.addOpen;}
   @action selectKind(e){this.selectedKind=e.target.value;}
@@ -54,10 +56,10 @@ export default class SoraeAwardEditor extends Component {
   @action move(key,direction){
     if(this.args.locked)return;
     const rows=this.orderedItems, i=rows.findIndex(r=>r.key===key), j=i+direction;
-    if(i<0||j<0||j>=rows.length||!autoKinds.includes(rows[i].kind)||!autoKinds.includes(rows[j].kind))return;
+    if(i<0||j<0||j>=rows.length||!isAuto(rows[i])||!isAuto(rows[j]))return;
     [rows[i],rows[j]]=[rows[j],rows[i]];
     // Keep persisted array order stable; explicit priority changes only when requested.
-    const priorities=new Map(rows.filter(r=>autoKinds.includes(r.kind)).map((r,index)=>[r.key,index+1]));
+    const priorities=new Map(rows.filter(r=>isAuto(r)).map((r,index)=>[r.key,index+1]));
     this.items=this.items.map(r=>priorities.has(r.key)?{...r,priority:priorities.get(r.key)}:r);
   }
   get choices() {
@@ -73,7 +75,7 @@ export default class SoraeAwardEditor extends Component {
     if (!autoKinds.includes(kind) || this.items.some((r) => r.key === kind)) {
       do { key = (autoKinds.includes(kind) ? kind + "-" : "manual-") + (++this.nextId); } while (this.items.some((r) => r.key === key));
     }
-    this.items = [...this.items, { key, kind, title: titles[kind], prize: "", criteria: "", species: "", target_kg: "", ...(kind==="most"?{species_scope:"all",min_kg:"0"}:{}) }];
+    this.items = [...this.items, { key, kind, title: titles[kind], prize: "", criteria: "", species: "", target_kg: "", ...(kind==="most"?{species_scope:"all",min_kg:"0"}:{}), ...(manualKinds.includes(kind)?{decision_mode:"manual"}:{}) }];
     this.expandedKeys=[...this.expandedKeys,key];
   }
 

@@ -1,0 +1,43 @@
+// Offline view-model and source contracts. Request specs require a Discourse host.
+const fs=require("node:fs"),path=require("node:path"),assert=require("node:assert/strict");
+const root=path.resolve(__dirname,".."),read=p=>fs.readFileSync(path.join(root,p),"utf8");
+const components="assets/javascripts/discourse/components/";
+function model(file,klass){
+  const code=read(components+file).replace(/^import .*$/gm,"").replace(/<template>[\s\S]*?<\/template>/g,"").replace(/@(tracked|action)\s+/g,"").replace("export default class","class").replace("export function","function");
+  return new Function("Component",code+";return "+klass+";")(class {constructor(args){this.args=args;}});
+}
+const Award=model("sorae-award-editor.gjs","SoraeAwardEditor"), a=new Award({});
+a.add("most");a.add("total");a.add("first");a.add("last");
+const config=JSON.parse(a.payload);
+assert.equal(config.find(r=>r.kind==="most").min_weight_grams,0);
+assert.equal(config.find(r=>r.kind==="most").species_scope,"all");
+assert.ok(a.rows.filter(r=>["total","first","last"].includes(r.kind)).every(r=>r.manual));
+assert.ok(config.filter(r=>["total","first","last"].includes(r.kind)).every(r=>r.decision_mode==="manual"));
+const legacy=new Award({categories:[{key:"t",kind:"total",decision_mode:"automatic"},{key:"m",kind:"most",species_scope:"common",min_weight_grams:1000}]});
+assert.equal(legacy.rows.find(r=>r.key==="t").manual,false);
+assert.equal(JSON.parse(legacy.payload)[1].min_weight_grams,1000);
+const DateTime=model("sorae-datetime.gjs","SoraeDateTime"), d=new DateTime({value:"2026-12-23T18:00"});
+assert.equal(d.date,"2026-12-23");assert.equal(d.hour,"18");assert.equal(d.hours.length,24);assert.equal(d.hours[23].value,"23");assert.equal(d.minutes[59].value,"59");
+let hidden={value:""};d.change("minute",{target:{value:"30"},currentTarget:{closest(){return {querySelector(){return hidden}}}}});
+assert.equal(d.value,"2026-12-23T18:30");assert.equal(hidden.value,d.value);
+d.restore({target:{value:"2026-12-24T02:15"}});assert.equal(d.hour,"02");assert.equal(d.minute,"15");
+const Native=model("sorae-native-editor.gjs","SoraeNativeEditor");
+const original="**Điều lệ**\n\n* Nội dung 1\n* Nội dung 2";
+let changes=[];const editor=new Native({value:original,onChange:x=>changes.push(x)});
+editor.change("Điều lệ Nội dung 1 Nội dung 2");assert.equal(changes.length,0);
+editor.editorIntent();editor.change(original.replace(/\n/g,""));assert.equal(changes.length,0);
+editor.change({raw:original+"\n* Nội dung 3",value:{}});assert.equal(changes[0],original+"\n* Nội dung 3");
+const Live=model("sorae-live-board.gjs","LiveBoard"), b=Object.create(Live.prototype);
+Object.assign(b,{data:{can_manage:true,can_delete:true,status:"running"},args:{},busy:false});
+b.openMost({key:"m",species_scope:"all",minKg:"0",species:""});
+b.setMost("min_kg",{target:{value:"2.5"}});b.setMost("reason",{target:{value:"Thể thức mới"}});
+assert.equal(b.canApplyRefresh(false),false);assert.equal(b.canApplyRefresh(true),false);assert.equal(b.mostDraft.min_kg,"2.5");
+b.restoreMost({detail:{min_kg:"0",species_scope:"specific",species:"Cá chép"}});assert.equal(b.mostDraft.species,"Cá chép");
+const ctrl=read("app/controllers/sorae_tournaments/tournaments_controller.rb"), gift=read("app/models/sorae_tournaments/gift_program.rb"), allocation=read("app/models/sorae_tournaments/gift_allocation.rb");
+assert.ok(ctrl.includes("award_change_confirm")&&ctrl.includes("award_change_reason")&&ctrl.includes("require_owner"));
+assert.ok(ctrl.includes('p.update!(pause_windows: windows, stopped_at: nil)')&&gift.includes("def allows_catch?")&&allocation.includes("p.allows_catch?(r)"));
+assert.ok(!ctrl.includes("Giải có hạng mục cá lên đầu/cuối. Hãy nhập giờ lên cá chính xác."));
+assert.ok(ctrl.includes('result["weight_grams"] = weight')&&ctrl.includes('result["caught_at"] = caught.iso8601'));
+assert.ok(read(components+"sorae-giai-dau-board.gjs").includes('delete tournament[field]'));
+for(const name of fs.readdirSync(path.join(root,components)).filter(x=>x.endsWith(".gjs")))assert.ok(!read(components+name).includes('type="datetime-local"'),name);
+console.log("PASS 024: default count threshold, manual categories, legacy config, 24h date controls, raw Markdown, draft stability, award change/pause/late-confirmation contracts.");

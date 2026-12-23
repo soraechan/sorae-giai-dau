@@ -50,7 +50,11 @@ RSpec.describe SoraeTournaments::TournamentsController, type: :request do
     expect(response.status).to eq(422)
     get "/giai-dau/#{t.id}.json"
     expect(response.parsed_body).to include("total_grams" => 26_500, "fish_count" => 8, "weighed_count" => 2, "bulk_only_count" => 6)
-    expect(response.parsed_body["awards"].find { |c| c["kind"] == "total" }["result"]).to include("weight_grams" => 26_500, "fish_count" => 8)
+    expect(response.parsed_body["awards"].find { |c| c["kind"] == "total" }["result"]).to be_nil
+    post "/giai-dau/#{t.id}/manual-award.json", params: { award_key: "total", seat: "5", weight_kg: "26.5" }
+    expect(response.status).to eq(200)
+    get "/giai-dau/#{t.id}.json"
+    expect(response.parsed_body["awards"].find { |c| c["kind"] == "total" }["result"]).to include("weight_grams" => 26_500, "seat" => 5)
     expect(response.parsed_body["biggest"]["weight_grams"]).to eq(4000)
     fish = t.weighings.where(weight_grams: nil).first
     put "/giai-dau/#{t.id}/weighings/#{fish.id}.json", params: { seat: "5", weight_kg: "9", species: fish.species,
@@ -71,7 +75,7 @@ RSpec.describe SoraeTournaments::TournamentsController, type: :request do
   end
 
   it "leaves earlier event criteria intact until owner explicitly changes head-count rules" do
-    t = create_live([{ key: "most", kind: "most" }])
+    t = create_live([{ key: "most", kind: "most", species_scope: "common", min_weight_grams: nil }])
     catch_fish(t, species: "", fish_quantity: "3")
     get "/giai-dau/#{t.id}.json"
     expect(response.parsed_body["count_ranking"]).to be_empty

@@ -118,6 +118,10 @@ module ::SoraeTournaments
       Array(data[:awards]).each do |a|
         r = a["result"]
         r&.delete("recipient") unless f["names"]
+        if a["manual"] && r
+          r.delete("caught_at") unless f["schedule"]
+          r.delete("confirmed_at") unless f["schedule"]
+        end
         unless f["photos"]
           a.delete("prize_photo")
           r&.delete(:photo_url)

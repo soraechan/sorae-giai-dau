@@ -42,6 +42,6 @@ assert.ok(ctrl.includes("SpeciesMatch.allowed?(t.qualifying_species, species)")&
 assert.ok(matcher.includes("unicode_normalize(:nfc)")&&matcher.includes("list.include?(names(species).first)")&&allocation.includes("SpeciesMatch.allowed?(p.species, r.species)"));
 assert.ok(ctrl.includes(":correct_weighing, :requalify")&&ctrl.includes('t.weighings.valid_records.find_each')&&ctrl.includes('params[:confirm] == "true"'));
 assert.ok(ctrl.includes('stock >= p.grants.count')&&ctrl.includes("p.stock + delta <= 10000")&&ctrl.includes("previous.after_data[\"stock_delta\"] == delta"));
-assert.ok(ctrl.includes('}.merge(manage ? {\n          can_edit: grants.empty?')&&visibility.includes('r.except!(:qualified, :qualification_note)'));
+assert.ok(ctrl.includes('}.merge(manage ? {\n          can_pause:')&&ctrl.includes('can_edit: grants.empty?')&&visibility.includes('r.except!(:qualified, :qualification_note)'));
 assert.ok(source("sorae-gifts.gjs").includes("{{#if @manage}}")&&source("sorae-gifts.gjs").includes("gift.latestGrants"));
 console.log("PASS 020: recording/award radio + draft restoration, mode preservation, count controls, species suggestions, journal states, gift view model, stock/repair and privacy source guards.");

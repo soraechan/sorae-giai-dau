@@ -9,7 +9,7 @@ import { uploadWeighing } from "../lib/sorae-upload-progress";
 // DEditor callbacks vary across Discourse versions; never stringify an object.
 export function editorText(value) {
   if (typeof value === "string") return value;
-  for (const candidate of [value?.value, value?.target?.value, value?.raw, value?.markdown]) {
+  for (const candidate of [value?.raw, value?.markdown, value?.target?.value, value?.value]) {
     if (typeof candidate === "string") return candidate;
   }
   return null;
@@ -19,9 +19,18 @@ export default class SoraeNativeEditor extends Component {
   @tracked busy = false;
   @tracked error = "";
   @tracked progress = "";
+  @tracked sourceMode = false;
+  editorTouched = false;
+  @action editorIntent(){this.editorTouched=true;}
+  @action toggleSource(){this.editorTouched=false;this.sourceMode=!this.sourceMode;}
+  @action changeSource(e){this.args.onChange(e.target.value);}
   @action change(value) {
     const raw = editorText(value);
-    if (raw !== null) this.args.onChange(raw);
+    const original=this.args.value||"";
+    // Rich-text initialization can serialize Markdown without paragraph breaks.
+    // Never replace the authoritative raw value with a whitespace-only rewrite.
+    if(!this.editorTouched || raw===null || raw===original || (original.includes("\n") && raw.replace(/\s+/g,"")===original.replace(/\s+/g,"") && raw.split("\n").length<original.split("\n").length))return;
+    this.args.onChange(raw);
   }
   @action choose(e) {
     const files = Array.from(e.target.files || []);
@@ -65,7 +74,8 @@ export default class SoraeNativeEditor extends Component {
     <section class="sorae-native-rules" {{on "dragover" this.drag}} {{on "drop" this.drop capture=true}} {{on "paste" this.paste capture=true}}>
       <h3>{{@title}}</h3>
       <div class="sorae-native-editor-box">
-        <DEditor @value={{@value}} @change={{this.change}} />
+        <button type="button" class="btn btn-small" {{on "click" this.toggleSource}} disabled={{this.busy}}>{{if this.sourceMode "Soạn thảo Discourse" "Markdown gốc"}}</button>
+        {{#if this.sourceMode}}<textarea class="sorae-raw-editor" aria-label={{@title}} rows="9" maxlength={{@maxLength}} value={{@value}} {{on "input" this.changeSource}} disabled={{@disabled}}></textarea>{{else}}<div {{on "beforeinput" this.editorIntent capture=true}} {{on "input" this.editorIntent capture=true}} {{on "click" this.editorIntent capture=true}} {{on "keydown" this.editorIntent capture=true}}><DEditor @value={{@value}} @change={{this.change}} /></div>{{/if}}
         <div class="sorae-native-upload">
           <label class="sorae-editor-image-pick">📎 Tải ảnh lên
             <input type="file" accept="image/*" multiple disabled={{this.busy}} {{on "change" this.choose}} />

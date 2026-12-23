@@ -1,3 +1,4 @@
+import DateTime from "./sorae-datetime";
 import { draftForm, scopeFor, clearDraft } from "../lib/sorae-drafts";
 import Component from "@glimmer/component";
 import { tracked } from "@glimmer/tracking";
@@ -19,8 +20,8 @@ export default class TournamentForm extends Component {
     if(!this.limited){if(f.mode)this.mode=f.mode;if(f.recording_mode)this.recordingMode=f.recording_mode;if(f.program_kind)this.programKind=f.program_kind;}
     if(typeof f.rules==="string")this.markdown=this.legacyRules&&f.rules_markdown!=="true"?this.legacyMarkdown(this.item.rules_blocks):f.rules;
     if(typeof f.prizes==="string")this.prizes=f.prizes;
-    this.rulesEdited=f.rules_markdown==="true";
-    this.prizesEdited=f.prizes_markdown==="true";
+    this.rulesEdited=this.markdown!==(this.legacyRules?this.legacyMarkdown(this.item.rules_blocks):(this.item.rules||""));
+    this.prizesEdited=this.prizes!==(this.item.prizes||"");
     if(typeof f.seat_warning_minutes==="string")this.warningMinutes=f.seat_warning_minutes;
     if(typeof f.one_award_per_seat==="string")this.oneAwardChoice=f.one_award_per_seat!=="false";
     else if(typeof f.one_award_per_seat==="boolean")this.oneAwardChoice=f.one_award_per_seat;
@@ -73,7 +74,10 @@ export default class TournamentForm extends Component {
   get eventKind() { return this.programKind === "event"; }
   get dailyKind() { return this.programKind === "daily"; }
   get savingDisabled() { return this.rulesBusy || this.prizesBusy || this.args.busy; }
-  @action submitForm(e){if(this.savingDisabled){e.preventDefault();return;}this.args.onSave(e);}
+  @action submitForm(e){if(this.savingDisabled){e.preventDefault();return;}this.args.onSave(e,{
+    rules: this.rulesValue, rules_markdown:this.rulesMarkdownFlag, prizes:this.prizes, prizes_markdown:this.prizesMarkdownFlag,
+    omitRules: Boolean(this.args.item&&!this.rulesEdited), omitPrizes:Boolean(this.args.item&&!this.prizesEdited)
+  });}
   @action setRuleBusy(value) { this.rulesBusy = value; }
   @action setPrizesBusy(value) { this.prizesBusy = value; }
 
@@ -93,6 +97,7 @@ export default class TournamentForm extends Component {
   }
 
   get limited() { return Boolean(this.args.item && !this.args.item.can_edit_full); }
+  get awardLocked(){return this.limited && !(this.item.can_delete && ["open","running","settling"].includes(this.item.status));}
   get canEditSchedule() { return !this.args.item || this.args.item.can_edit_schedule || this.args.item.can_edit_full; }
 
   get isLive() { return this.mode === "live"; }
@@ -110,7 +115,7 @@ export default class TournamentForm extends Component {
       <h2 class="sorae-create-title">{{this.pageTitle}}</h2>
       <section class="sorae-create-section sorae-create-general">
       {{#if this.limited}}
-        <p class="sorae-note">Bạn có thể sửa tên, thông tin hiển thị, giải thưởng và điều lệ có định dạng và ảnh. Thể thức đã khóa không thay đổi.</p>
+        <p class="sorae-note">Bạn có thể sửa tên, thông tin hiển thị, giải thưởng và điều lệ có định dạng và ảnh. Có thể thay đổi hạng mục trao giải trước khi công bố kết quả nếu có quyền chủ hồ.</p>
         {{#if this.canEditSchedule}}
           <p class="sorae-note">Có thể điều chỉnh giờ thi đấu và tổng số ô kể cả sau khi kết thúc. Lượt cân ngoài khoảng thời gian mới không tính giải nhưng vẫn lưu nhật ký. Không giảm số ô dưới vị trí đã có dữ liệu.</p>
         {{else}}
@@ -151,10 +156,10 @@ export default class TournamentForm extends Component {
       <section class="sorae-create-section"><h3>Thời gian và giá ca</h3>
       {{#if this.canEditSchedule}}<div class="sorae-form-grid">
         <label>Bắt đầu (giờ Việt Nam)
-          <input type="datetime-local" name="starts_at" value={{this.item.starts_at}} required />
+          <DateTime @name="starts_at" @value={{this.item.starts_at}} @required={{true}} />
         </label>
         <label>Kết thúc (giờ Việt Nam)
-          <input type="datetime-local" name="ends_at" value={{this.item.ends_at}} required />
+          <DateTime @name="ends_at" @value={{this.item.ends_at}} @required={{true}} />
         </label>
       </div>{{/if}}
       <label>Lệ phí / Giá ca câu (tùy chọn)
@@ -186,7 +191,7 @@ export default class TournamentForm extends Component {
           <label class="sorae-choice" data-selected={{this.singleAward}}><input type="radio" name="one_award_per_seat" value="true" checked={{this.singleAward}} {{on "change" this.setOneAward}} />Mỗi ô chỉ nhận một giải chính</label>
           <label class="sorae-choice" data-selected={{this.multipleAwards}}><input type="radio" name="one_award_per_seat" value="false" checked={{this.multipleAwards}} {{on "change" this.setOneAward}} />Một ô có thể nhận nhiều giải</label>
         </fieldset>{{/unless}}
-        {{#each this.editorKeys key="@identity" as |version|}}<AwardEditor @categories={{this.awardConfig}} @locked={{this.limited}} @singleAward={{this.singleAward}} />{{/each}}
+        {{#each this.editorKeys key="@identity" as |version|}}<AwardEditor @categories={{this.awardConfig}} @locked={{this.awardLocked}} @singleAward={{this.singleAward}} />{{/each}}
         <p class="sorae-note">Rung và quà tặng xét riêng.</p>
         </section>{{/if}}
       {{else}}

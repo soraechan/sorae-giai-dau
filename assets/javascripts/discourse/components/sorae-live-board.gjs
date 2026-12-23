@@ -1,3 +1,4 @@
+import DateTime from "./sorae-datetime";
 import { draftForm, scopeFor, clearDraft, visibleEditor } from "../lib/sorae-drafts";
 import { sectionNav } from "../lib/sorae-section-nav";
 import Privacy from "./sorae-privacy";
@@ -9,7 +10,7 @@ import { fn } from "@ember/helper";
 import { ajax } from "discourse/lib/ajax";
 
 const formatKg = (g) => g == null ? "—" : (g / 1000).toLocaleString("vi-VN", { maximumFractionDigits: 3 }) + " kg";
-const formatTime = (iso) => iso ? new Date(iso).toLocaleTimeString("vi-VN", { timeZone: "Asia/Ho_Chi_Minh", hour: "2-digit", minute: "2-digit" }) : "";
+const formatTime = (iso) => iso ? new Date(iso).toLocaleTimeString("vi-VN", { timeZone: "Asia/Ho_Chi_Minh", hour: "2-digit", minute: "2-digit", hourCycle: "h23" }) : "";
 
 import { compressPhoto } from "../lib/sorae-photo";
 import TournamentMedia from "./sorae-tournament-media";
@@ -112,11 +113,10 @@ export default class LiveBoard extends Component {
   get weighStep(){return this.weightUnitGrams?1:0.001;}
   get lateWeigh(){const cutoff=Date.parse(this.data.catch_cutoff_iso||this.data.ends_at_iso);return ((this.weighWhen?Date.parse(this.weighWhen+"+07:00"):this.now+this.offset)>cutoff);}
   get showWeighTime(){return this.weighTime;}
-  get exactCatchRequired(){return (this.data.award_categories||[]).some(a=>["first","last"].includes(a.kind))&&(this.lateWeigh||Boolean(this.catchGift));}
   get confirmationRequired(){return this.lateWeigh||Boolean(this.catchGift);}
   get giftWindows(){return (this.data.gifts||[]).map(g=>({...g,selected:String(g.id)===this.catchGift}));}
-  @action chooseCatchGift(e){this.catchGift=e.target.value;if(this.exactCatchRequired)this.weighTime=true;}
-  @action confirmLate(e){this.lateConfirmed=e.target.checked;if(!this.lateConfirmed)this.catchGift="";if(this.lateConfirmed&&this.exactCatchRequired)this.weighTime=true;}
+  @action chooseCatchGift(e){this.catchGift=e.target.value;}
+  @action confirmLate(e){this.lateConfirmed=e.target.checked;if(!this.lateConfirmed)this.catchGift="";}
   @action setWeighField(field,e){this[field]=e.target.value;}
   get weighWhenLabel(){return this.weighWhen?this.weighWhen.replace("T"," · ").replace(/^(\d{4})-(\d{2})-(\d{2})/,"$3/$2/$1"):"Hiện tại";}
 
@@ -171,7 +171,7 @@ export default class LiveBoard extends Component {
   get tvRanking(){return this.ranking.slice(0,this.showMost?3:5);}
   get tvCountRanking(){return this.countRanking.slice(0,3);}
   get tvRecent(){return this.history.slice(0,4);}
-  get tvGifts(){return (this.data.gifts||[]).slice(0,2).map(g=>({...g,limited:g.stock!==null&&g.stock!==undefined}));}
+  get tvGifts(){return (this.data.gifts||[]).slice(0,2).map(g=>({...g,limited:g.stock!==null&&g.stock!==undefined,paused:g.status==="Tạm dừng"}));}
   get tvMoreGifts(){return Math.max(0,(this.data.gifts||[]).length-2);}
   get tvSpontaneous(){return (this.data.spontaneous_gifts||[]).filter(g=>!g.cancelled).slice(-1);}
   get tvHasGift(){return this.tvGifts.length||this.tvSpontaneous.length;}
@@ -189,8 +189,8 @@ export default class LiveBoard extends Component {
   get tvExit(){const u=new URL(window.location.href);u.searchParams.delete("tv");return u.pathname+u.search;}
   get seatStartLabel(){return (this.currentSeat?.session_starts_at||"").replace("T"," · ").replace(/^(\d{4})-(\d{2})-(\d{2})/,"$3/$2/$1");}
   get seatEndLabel(){return (this.currentSeat?.session_ends_at||"").replace("T"," · ").replace(/^(\d{4})-(\d{2})-(\d{2})/,"$3/$2/$1");}
-  get hasOpenEditor(){return this.showManage && (this.showWeigh||this.weighSuccess||this.activeAwardKey||this.correction||this.activeSeat||visibleEditor(document.querySelector(".sorae-mode-panel:not([hidden])")));}
-  canApplyRefresh(force){return !(this.showManage && (force?visibleEditor(document.querySelector(".sorae-mode-panel:not([hidden])"),true):this.hasOpenEditor));}
+  get hasOpenEditor(){return this.showManage && (this.showWeigh||this.weighSuccess||this.activeAwardKey||this.mostCriteriaKey||this.correction||this.activeSeat||visibleEditor(document.querySelector(".sorae-mode-panel:not([hidden])")));}
+  canApplyRefresh(force){return !(this.showManage && (this.mostCriteriaKey || (force?visibleEditor(document.querySelector(".sorae-mode-panel:not([hidden])"),true):this.hasOpenEditor)));}
   @action refreshPrivacy(){return this.refresh(true);}
   @tracked showReservation = false;
   @tracked seatSearch = "";
@@ -323,11 +323,22 @@ export default class LiveBoard extends Component {
   get canConfirmAwards() { return this.showManage && (this.isSettling || this.isFinished); }
   get hasManualAwards() { return (this.data.awards || []).some((a) => a.manual); }
   get canEditMost(){return this.showManage && this.data.can_delete === true && (this.isOpen || this.isRunning || this.isSettling);}
+  @tracked mostCriteriaKey = null;
+  @tracked mostDraft = {};
+  @action openMost(award) {
+    if (this.busy) return;
+    this.mostDraft={species_scope:award.species_scope||"common",species:award.species||"",min_kg:award.minKg,reason:""};
+    this.mostCriteriaKey=award.key;
+    this.error="";
+  }
+  @action setMost(field,e){this.mostDraft={...this.mostDraft,[field]:e.target.value};}
+  @action restoreMost(e){this.mostDraft={...this.mostDraft,...e.detail};}
+  @action cancelMost(){if(!this.busy){this.mostCriteriaKey=null;this.error="";this.refresh();}}
   @action saveMostCriteria(key,event){
     event.preventDefault();
     if(!this.canEditMost||!window.confirm("Áp dụng tiêu chí mới và tính lại xếp hạng đầu cá? Kết quả tạm thời có thể thay đổi; không đổi lượt cá hay quà đã trao."))return;
     const form=event.currentTarget, data=Object.fromEntries(new FormData(form));
-    this.perform(async()=>{await ajax(`/giai-dau/${this.data.id}/most-criteria.json`,{type:"POST",data:{...data,award_key:key,confirm:"true"}});clearDraft(form);form.closest("details").open=false;});
+    this.perform(async()=>{await ajax(`/giai-dau/${this.data.id}/most-criteria.json`,{type:"POST",data:{...data,award_key:key,confirm:"true"}});clearDraft(form);this.mostCriteriaKey=null;});
   }
   get bulkHistory(){return (this.showManage||this.activeSeat||this.showAllHistory?(this.data.bulk_weights||[]):(this.data.bulk_weights||[]).slice(0,5)).map(g=>({...g,weightLabel:formatKg(g.weight_grams),residualLabel:formatKg(g.residual_grams)}));}
   get awards() {
@@ -337,7 +348,12 @@ export default class LiveBoard extends Component {
       scopeAll: a.species_scope === "all", scopeSpecific:a.species_scope==="specific",scopeCommon:!a.species_scope||a.species_scope==="common",
       minKg: a.min_weight_grams==null?"":String(a.min_weight_grams/1000),
       countRule: a.kind==="most" ? ((a.species_scope==="all"?"Mọi loại cá":a.species_scope==="specific"?"Loại cá riêng":"Theo loại cá chung") + (a.min_weight_grams===0?" · Không yêu cầu cân":a.min_weight_grams==null?" · Ngưỡng cân theo chung":" · Từ "+formatKg(a.min_weight_grams))) : "",
-      isWeight: !a.manual && a.kind !== "most",
+      isWeight: (!a.manual && a.kind !== "most") || (a.manual && a.kind === "total"),
+      isManualTime: a.manual && ["first","last"].includes(a.kind),
+      canConfirm: this.canConfirmAwards || (this.showManage && this.isRunning && a.manual && ["total","first","last"].includes(a.kind)),
+      editingMost: this.mostCriteriaKey===a.key,
+      mostScopeAll: this.mostDraft.species_scope==="all", mostScopeCommon: this.mostDraft.species_scope==="common", mostScopeSpecific: this.mostDraft.species_scope==="specific",
+      mostError: this.mostCriteriaKey===a.key ? this.error : "",
       isTotal: a.kind === "total", targetLabel: a.target_grams ? formatKg(a.target_grams) : "",
       result: a.result ? { ...a.result, weight_label: a.result.weight_grams == null ? "Chưa cân" : formatKg(a.result.weight_grams), clock: a.result.catch_time_confirmed?"Đã xác nhận đúng giờ":formatTime(a.result.caught_at || a.result.weighed_at),
         confirmed_label: a.result.confirmed_at ? new Date(a.result.confirmed_at).toLocaleString("vi-VN", { timeZone: "Asia/Ho_Chi_Minh" }) : "" } : null,
@@ -349,11 +365,13 @@ export default class LiveBoard extends Component {
     const rows = this.data.count_ranking || [];
     return this.tv ? rows.slice(0, 10) : rows;
   }
+  localTime(iso){return new Date(Date.parse(iso)+7*3600000).toISOString().slice(0,16);}
+  @action restoreManual(e){this.awardDraft={...this.awardDraft,...e.detail};}
   @action openManualAward(key) {
     const opening=this.activeAwardKey!==key;
     if(opening){
       const result=(this.data.awards||[]).find(a=>a.key===key)?.result;
-      this.awardDraft={seat:result?.seat==null?"":String(result.seat),recipient:result?.recipient||"",note:result?.note||""};
+      this.awardDraft={seat:result?.seat==null?"":String(result.seat),recipient:result?.recipient||"",note:result?.note||"",weight_kg:result?.weight_grams==null?"":String(result.weight_grams/1000),caught_at:result?.caught_at?this.localTime(result.caught_at):""};
     }
     this.activeAwardKey=opening?key:null;
     this.error = "";
@@ -361,7 +379,7 @@ export default class LiveBoard extends Component {
   @action confirmManualAward(key, event) {
     event.preventDefault();
     const draftElement=event.currentTarget;
-    if (!this.canConfirmAwards || !window.confirm("Xác nhận công bố ô nhận hạng mục này?")) { return; }
+    if (!this.awards.find(a=>a.key===key)?.canConfirm || !window.confirm("Xác nhận công bố ô nhận hạng mục này?")) { return; }
     const payload = Object.fromEntries(new FormData(event.currentTarget));
     payload.award_key = key;
     this.perform(async () => {
@@ -370,7 +388,7 @@ export default class LiveBoard extends Component {
     });
   }
   @action removeManualAward(key) {
-    if (!this.canConfirmAwards || !window.confirm("Gỡ kết quả của hạng mục này?")) { return; }
+    if (!this.awards.find(a=>a.key===key)?.canConfirm || !window.confirm("Gỡ kết quả của hạng mục này?")) { return; }
     this.activeAwardKey = key;
     this.perform(async () => {
       await ajax(`/giai-dau/${this.data.id}/manual-award.json`, { type: "POST", data: { award_key: key, remove: "true" } });
@@ -754,7 +772,6 @@ export default class LiveBoard extends Component {
     if (this.data.photo_required && !this.photoData) { this.error = "Giải này yêu cầu ảnh xác nhận."; return; }
     if (!this.draftSeat) { this.error = "Hãy chọn ô câu."; return; }
     if (!this.pendingWeighPayload && this.confirmationRequired && !this.lateConfirmed) {this.error="Hãy xác nhận cá lên đúng thời gian quy định.";return;}
-    if (!this.pendingWeighPayload && this.exactCatchRequired && !this.weighCaught) {this.weighTime=true;this.error="Hãy nhập giờ lên cá chính xác cho hạng mục cá đầu/cuối.";return;}
     const fd = new FormData(event.currentTarget);
     fd.delete("camera_photo");
     fd.delete("library_photo");
@@ -947,7 +964,7 @@ export default class LiveBoard extends Component {
                 </div>
               </section>{{/if}}
             </div>{{/if}}
-              {{#if this.tvHasGift}}<section class="sl-tv-gifts" data-fresh={{if this.freshGift this.fresh false}}><h2>Rung &amp; quà</h2>{{#each this.tvGifts key="id" as |g|}}<div><span>{{g.title}} · {{g.reward}}</span>{{#if this.display.gift_stock}}<strong>{{if g.limited g.remaining "Không giới hạn"}}</strong>{{/if}}</div>{{/each}}{{#each this.tvSpontaneous key="id" as |g|}}<div><span>Ô {{g.seat}} · {{g.title}}</span>{{#if g.value}}<strong>{{g.value}}</strong>{{/if}}</div>{{/each}}{{#if this.tvMoreGifts}}<small>+{{this.tvMoreGifts}} chương trình khác</small>{{/if}}</section>{{/if}}
+              {{#if this.tvHasGift}}<section class="sl-tv-gifts" data-fresh={{if this.freshGift this.fresh false}}><h2>Rung &amp; quà</h2>{{#each this.tvGifts key="id" as |g|}}<div><span>{{g.title}} · {{g.reward}}{{#if g.paused}} · Tạm dừng{{/if}}</span>{{#if this.display.gift_stock}}<strong>{{if g.limited g.remaining "Không giới hạn"}}</strong>{{/if}}</div>{{/each}}{{#each this.tvSpontaneous key="id" as |g|}}<div><span>Ô {{g.seat}} · {{g.title}}</span>{{#if g.value}}<strong>{{g.value}}</strong>{{/if}}</div>{{/each}}{{#if this.tvMoreGifts}}<small>+{{this.tvMoreGifts}} chương trình khác</small>{{/if}}</section>{{/if}}
           </div>
           <footer class="sl-tv-footer"><span>SORAE TRỰC TIẾP · {{if this.isFinished "Kết quả chính thức" "Kết quả tạm thời"}}</span><span>{{if this.sync_error "Mất kết nối · Đang thử lại" "Tự đồng bộ khoảng 20 giây"}}</span></footer>
         </div>
@@ -1020,11 +1037,11 @@ export default class LiveBoard extends Component {
       {{#if this.showAwards}}
       <section class="sl-award-section" id={{if @preview "sorae-public-award-section" "sorae-award-section"}} data-tv-section="awards">
         <div class="sl-section-head"><h2>Hạng mục trao giải</h2><span class="sl-muted">{{if this.isFinished "Kết quả chung cuộc" "Kết quả tạm thời"}}</span></div>
-        {{#if this.data.one_award_per_seat}}<p class="sl-muted">Mỗi ô chỉ nhận một giải. Ưu tiên: cá to → cá nhỏ → nhiều cá → tổng trọng lượng → lên đầu → lên cuối → gần mục tiêu → thủ công.</p>{{/if}}
+        {{#if this.data.one_award_per_seat}}<p class="sl-muted">Mỗi ô chỉ nhận một giải. Giải tự động theo ưu tiên; kết quả tổng cân, cá đầu/cuối đã xác nhận được giữ riêng.</p>{{/if}}
         <div class="sl-awards">
           {{#each this.awards key="key" as |award|}}
             <article class="sl-award" data-kind={{award.kind}}>
-              <div class="sl-award-head"><span>{{award.title}}</span><span>{{if award.manual "Chủ hồ xác nhận" (if this.isFinished "Chung cuộc" "Đang dẫn đầu")}}</span></div>
+              <div class="sl-award-head"><span>{{award.title}}</span><span>{{if award.manual (if award.result "Đã công bố" "Chờ chủ hồ xác nhận") (if this.isFinished "Chung cuộc" "Đang dẫn đầu")}}</span></div>
               {{#if award.criteria}}<p class="sl-muted">{{award.criteria}}</p>{{/if}}
               {{#if award.countRule}}<p class="sl-muted">{{award.countRule}}</p>{{/if}}
               {{#if award.species}}<p class="sl-muted">Loại cá: {{award.species}}</p>{{/if}}
@@ -1034,11 +1051,11 @@ export default class LiveBoard extends Component {
                   <div><span>Ô câu</span><strong>{{award.result.seat}}</strong></div>
                   <div>
                     {{#if award.isWeight}}
-                      <span>{{if award.isTotal "Tổng trọng lượng" "Trọng lượng"}}</span><strong>{{award.result.weight_label}}</strong>{{#if award.isTotal}}<small>{{award.result.fish_count}} con</small>{{else}}<small>{{award.result.clock}} · {{award.result.species}}</small>{{/if}}
+                      <span>{{if award.isTotal "Tổng trọng lượng" "Trọng lượng"}}</span><strong>{{award.result.weight_label}}</strong>{{#if award.isTotal}}{{#if award.manual}}<small>Do nhà hồ công bố</small>{{else}}<small>{{award.result.fish_count}} con</small>{{/if}}{{else}}<small>{{award.result.clock}} · {{award.result.species}}</small>{{/if}}
                     {{else if award.isCount}}
                       <span>Cá đủ điều kiện</span><strong>{{award.result.fish_count}} con</strong>
                     {{else}}
-                      {{#if award.result.recipient}}<span>Cần thủ</span><b>{{award.result.recipient}}</b>{{/if}}
+                      {{#if award.isManualTime}}{{#if award.result.clock}}<span>Giờ lên cá</span><strong>{{award.result.clock}}</strong>{{/if}}{{/if}}{{#if award.result.recipient}}<span>Cần thủ</span><b>{{award.result.recipient}}</b>{{/if}}
                       {{#if award.result.note}}<small>{{award.result.note}}</small>{{/if}}
                       <small>Đã xác nhận {{award.result.confirmed_label}}</small>
                     {{/if}}
@@ -1048,27 +1065,31 @@ export default class LiveBoard extends Component {
                 <p class="sl-no-result">{{if award.manual "Chờ nhà hồ xác nhận" "Chưa có ô đủ điều kiện"}}</p>{{#if this.showManage}}{{#if award.isCount}}<small class="sl-muted">Kiểm tra loại cá, ngưỡng cân, giờ lên cá và ưu tiên mỗi ô một giải. Số đầu cá tổng không phải số cá tính giải.</small>{{/if}}{{/if}}
               {{/if}}
               <div class="sl-prize">{{if award.prize award.prize "Chưa công bố phần thưởng"}}</div>
-              {{#if this.canEditMost}}{{#if award.isCount}}<details class="sl-most-criteria">
-                <summary>Điều chỉnh tiêu chí đầu cá</summary>
-                <form {{draftForm this.draftScope award.draftKey true}} {{on "submit" (fn this.saveMostCriteria award.key)}}>
-                  <label>Loại cá<select name="species_scope"><option value="all" selected={{award.scopeAll}}>Mọi loại cá</option><option value="common" selected={{award.scopeCommon}}>Theo loại cá chung</option><option value="specific" selected={{award.scopeSpecific}}>Loại cá riêng</option></select></label>
-                  <label>Loại cá riêng (khi chọn loại cá riêng)<input name="species" maxlength="80" value={{award.species}} /></label>
-                  <label>Ngưỡng cân (kg; 0 = không cần cân, trống = theo chung)<input name="min_kg" type="number" min="0" max="1000" step="0.001" value={{award.minKg}} /></label>
-                  <label>Lý do điều chỉnh<input name="reason" minlength="3" maxlength="200" required /></label>
-                  <button class="sl-btn sl-primary" type="submit" disabled={{this.busy}}>Áp dụng tiêu chí</button>
-                </form>
-              </details>{{/if}}{{/if}}
+              {{#if this.canEditMost}}{{#if award.isCount}}
+                {{#if award.editingMost}}<div class="sl-most-criteria">
+                  {{#if award.mostError}}<p role="alert" class="sl-warning">{{award.mostError}}</p>{{/if}}
+                  <form {{draftForm this.draftScope award.draftKey true}} {{on "sorae-restore" this.restoreMost}} {{on "submit" (fn this.saveMostCriteria award.key)}}>
+                    <label>Loại cá<select name="species_scope" {{on "change" (fn this.setMost "species_scope")}}><option value="all" selected={{award.mostScopeAll}}>Mọi loại cá</option><option value="common" selected={{award.mostScopeCommon}}>Theo loại cá chung</option><option value="specific" selected={{award.mostScopeSpecific}}>Loại cá riêng</option></select></label>
+                    {{#unless award.mostScopeAll}}<label>Loại cá riêng<input name="species" maxlength="80" value={{this.mostDraft.species}} required={{award.mostScopeSpecific}} {{on "input" (fn this.setMost "species")}} /></label>{{/unless}}
+                    <label>Ngưỡng cân (kg; 0 = không cần cân, trống = theo chung)<input name="min_kg" type="number" min="0" max="1000" step="0.001" value={{this.mostDraft.min_kg}} {{on "input" (fn this.setMost "min_kg")}} /></label>
+                    <label>Lý do điều chỉnh<input name="reason" minlength="3" maxlength="200" required value={{this.mostDraft.reason}} {{on "input" (fn this.setMost "reason")}} /></label>
+                    <div class="sl-header-actions"><button class="sl-btn sl-primary" type="submit" disabled={{this.busy}}>Áp dụng tiêu chí</button><button class="sl-btn" type="button" disabled={{this.busy}} {{on "click" this.cancelMost}}>Đóng</button></div>
+                  </form>
+                </div>{{else}}<button class="sl-btn" type="button" {{on "click" (fn this.openMost award)}}>Điều chỉnh tiêu chí đầu cá</button>{{/if}}
+              {{/if}}{{/if}}
               <PrizePhoto @award={{award}} @eventId={{this.data.id}} @manage={{this.showManage}} @onRefresh={{this.refreshMedia}} />
               {{#if award.manual}}
-                {{#if this.canConfirmAwards}}
+                {{#if award.canConfirm}}
                   <div class="sl-header-actions">
                     <button class="sl-btn sl-primary" type="button" disabled={{this.busy}} {{on "click" (fn this.openManualAward award.key)}}>{{if award.result "Sửa kết quả" "Xác nhận nhận giải"}}</button>
                     {{#if award.result}}<button class="sl-btn" type="button" disabled={{this.busy}} {{on "click" (fn this.removeManualAward award.key)}}>Gỡ kết quả</button>{{/if}}
                   </div>
                   {{#if award.editing}}
                     {{#if award.activeError}}<p class="sl-warning" role="alert">{{award.activeError}}</p>{{/if}}
-                    <form class="sl-manual-award-form" {{draftForm this.draftScope award.draftKey true}} {{on "submit" (fn this.confirmManualAward award.key)}}>
+                    <form class="sl-manual-award-form" {{draftForm this.draftScope award.draftKey true}} {{on "sorae-restore" this.restoreManual}} {{on "submit" (fn this.confirmManualAward award.key)}}>
                       <label>Ô nhận giải<input name="seat" type="number" min="1" max={{this.data.capacity}} step="1" required value={{this.awardDraft.seat}} {{on "input" (fn this.setAwardField "seat")}} /></label>
+                      {{#if award.isTotal}}<label>Tổng trọng lượng (kg)<input name="weight_kg" type="number" min="0.001" max="1000" step="0.001" required value={{this.awardDraft.weight_kg}} {{on "input" (fn this.setAwardField "weight_kg")}} /></label>{{/if}}
+                      {{#if award.isManualTime}}<label>Giờ lên cá (tùy chọn)<DateTime @name="caught_at" @value={{this.awardDraft.caught_at}} @onChange={{fn this.setAwardField "caught_at"}} /></label>{{/if}}
                       <label>Tên cần thủ công khai (không bắt buộc)<input name="recipient" maxlength="100" value={{this.awardDraft.recipient}} {{on "input" (fn this.setAwardField "recipient")}} /></label>
                       <label>Thành tích / lý do trao giải<textarea name="note" maxlength="500" rows="2" value={{this.awardDraft.note}} {{on "input" (fn this.setAwardField "note")}}></textarea></label>
                       <button class="sl-btn sl-primary" type="submit" disabled={{this.busy}}>Lưu và công bố</button>
@@ -1079,7 +1100,7 @@ export default class LiveBoard extends Component {
             </article>
           {{/each}}
         </div>
-        {{#if this.hasManualAwards}}{{#unless this.isFinished}}<p class="sl-muted">Giải thủ công do nhà hồ xác nhận khi tổng kết hoặc sau trao giải.</p>{{/unless}}{{/if}}
+        {{#if this.hasManualAwards}}{{#unless this.isFinished}}<p class="sl-muted">Tổng trọng lượng, cá đầu và cá cuối do nhà hồ công bố; các giải thủ công khác xác nhận khi tổng kết.</p>{{/unless}}{{/if}}
       </section>
       {{/if}}
       {{#unless this.data.competition}}
@@ -1117,7 +1138,7 @@ export default class LiveBoard extends Component {
                   <label class="sl-session-field sl-session-field-wide"><span>Tên cần thủ (công khai, tùy chọn)</span>
                     <input name="angler_label" maxlength="50" placeholder="Ví dụ: Anh Nam / Cần thủ A" value={{this.receiveName}} {{on "input" (fn this.setSeatField "receiveName")}} />
                   </label>
-                  <div class="sl-time-edit"><span>Bắt đầu · {{this.startText}}</span><button type="button" class="sl-btn" {{on "click" this.editStart}}>Sửa</button></div><label hidden={{if this.startEdit false true}} class="sl-session-field"><span>Giờ Việt Nam</span><input type="datetime-local" name="session_starts_at" required value={{this.sessionStart}} {{on "input" this.setSessionStart}} /></label>
+                  <div class="sl-time-edit"><span>Bắt đầu · {{this.startText}}</span><button type="button" class="sl-btn" {{on "click" this.editStart}}>Sửa</button></div><label hidden={{if this.startEdit false true}} class="sl-session-field"><span>Giờ Việt Nam</span><DateTime @name="session_starts_at" @value={{this.sessionStart}} @required={{true}} @onChange={{this.setSessionStart}} /></label>
                   
                   <div class="sl-header-actions">
                     <button class="sl-btn" type="button" data-draft-change="true" {{on "click" (fn this.quickHours 5)}}>5 giờ</button>
@@ -1125,13 +1146,13 @@ export default class LiveBoard extends Component {
                     <button class="sl-btn" type="button" data-draft-change="true" {{on "click" (fn this.quickHours 10)}}>10 giờ</button>
                     <button class="sl-btn" type="button" data-draft-change="true" {{on "click" (fn this.quickHours 12)}}>12 giờ</button>
                   </div>
-                  <label>Thời lượng khác (giờ)<input type="number" min="0.25" max="168" step="0.25" value={{this.durationInput}} {{on "input" this.setDurationInput}} {{on "change" this.customHours}} /></label><div class="sl-time-edit"><strong>Hết ca · {{this.endText}}</strong><button type="button" class="sl-btn" {{on "click" this.editEnd}}>Sửa</button></div><label hidden={{if this.endEdit false true}} class="sl-session-field"><span>Giờ hết ca</span><input type="datetime-local" name="session_ends_at" required value={{this.sessionEnd}} {{on "input" this.setSessionEnd}} /></label><div class="sl-session-submit-actions">
+                  <label>Thời lượng khác (giờ)<input type="number" min="0.25" max="168" step="0.25" value={{this.durationInput}} {{on "input" this.setDurationInput}} {{on "change" this.customHours}} /></label><div class="sl-time-edit"><strong>Hết ca · {{this.endText}}</strong><button type="button" class="sl-btn" {{on "click" this.editEnd}}>Sửa</button></div><label hidden={{if this.endEdit false true}} class="sl-session-field"><span>Giờ hết ca</span><DateTime @name="session_ends_at" @value={{this.sessionEnd}} @required={{true}} @onChange={{this.setSessionEnd}} /></label><div class="sl-session-submit-actions">
                     <button class="sl-btn sl-primary" type="submit" disabled={{this.busy}}>Xác nhận nhận ô</button>
                     
                   </div>
                 </form>{{else if this.showReservation}}<form class="sl-session-form" {{draftForm this.draftScope this.reserveKey true}} {{on "submit" this.reserveSeat}}>
                     <label class="sl-session-field"><span>Tên người đặt (riêng tư)</span><input name="reservation_name" maxlength="100" value={{this.seatDraft.reservationName}} {{on "input" (fn this.setSeatField "reservationName")}} /></label>
-                    <div class="sl-quick-hours"><button type="button" class="sl-btn" data-draft-change="true" {{on "click" (fn this.reservationDay 0)}}>Hôm nay</button><button type="button" class="sl-btn" data-draft-change="true" {{on "click" (fn this.reservationDay 1)}}>Ngày mai</button></div><label class="sl-session-field"><span>Giờ đến dự kiến</span><input type="datetime-local" name="reservation_at" value={{this.reservationDate}} {{on "input" this.changeReservation}} /></label>
+                    <div class="sl-quick-hours"><button type="button" class="sl-btn" data-draft-change="true" {{on "click" (fn this.reservationDay 0)}}>Hôm nay</button><button type="button" class="sl-btn" data-draft-change="true" {{on "click" (fn this.reservationDay 1)}}>Ngày mai</button></div><label class="sl-session-field"><span>Giờ đến dự kiến</span><DateTime @name="reservation_at" @value={{this.reservationDate}} @onChange={{this.changeReservation}} /></label>
                     <label class="sl-session-field sl-session-field-wide"><span>Ghi chú riêng</span><input name="reservation_note" maxlength="250" value={{this.seatDraft.reservationNote}} {{on "input" (fn this.setSeatField "reservationNote")}} /></label>
                     <div class="sl-header-actions"><button class="sl-btn sl-primary" type="submit" disabled={{this.busy}}>Lưu đặt trước</button></div>
                   </form>{{else if this.moveOpen}}<form class="sl-session-form" {{draftForm this.draftScope this.moveKey true}} {{on "submit" this.moveSeat}}><label>Ô đích<select name="target_seat" required><option value="">Chọn ô trống</option>{{#each this.vacantSeats key="number" as |s|}}<option value={{s.number}}>Ô {{s.number}}</option>{{/each}}</select></label><button class="sl-btn sl-primary" type="submit" disabled={{this.busy}}>Xác nhận đổi ô</button></form>{{else}}<form class="sl-session-form" {{draftForm this.draftScope this.activeSeatKey true}} {{on "submit" this.saveSession}}>
@@ -1144,8 +1165,8 @@ export default class LiveBoard extends Component {
                         </select>
                       </label>
                     {{/if}}
-                    {{#if this.sessionStartVisible}}<label class="sl-session-field"><span>Vào ca (giờ Việt Nam)</span><input type="datetime-local" name="session_starts_at" required value={{this.sessionStart}} {{on "input" this.setSessionStart}} /></label>{{/if}}
-                    <label class="sl-session-field"><span>Hết ca (giờ Việt Nam)</span><input type="datetime-local" name="session_ends_at" required value={{this.sessionEnd}} {{on "input" this.setSessionEnd}} /></label>
+                    {{#if this.sessionStartVisible}}<label class="sl-session-field"><span>Vào ca (giờ Việt Nam)</span><DateTime @name="session_starts_at" @value={{this.sessionStart}} @required={{true}} @onChange={{this.setSessionStart}} /></label>{{/if}}
+                    <label class="sl-session-field"><span>Hết ca (giờ Việt Nam)</span><DateTime @name="session_ends_at" @value={{this.sessionEnd}} @required={{true}} @onChange={{this.setSessionEnd}} /></label>
                     <div class="sl-header-actions">
                       <button class="sl-btn" type="button" data-draft-change="true" {{on "click" (fn this.quickHours 5)}}>+5 giờ</button>
                       <button class="sl-btn" type="button" data-draft-change="true" {{on "click" (fn this.quickHours 6)}}>+6 giờ</button>
@@ -1278,8 +1299,8 @@ export default class LiveBoard extends Component {
                 {{#unless this.countOnly}}<label>Trọng lượng (kg)<input name="weight_kg" type="number" min="0.001" max="1000" step="0.001" required={{if this.correction.addingWeight true this.weightRequired}} value={{this.correction.weight_kg}} {{on "input" (fn this.setCorrectionField "weight_kg")}} /></label>{{/unless}}
                 <label>Loại cá<input name="species" list="sorae-correction-species" required maxlength="80" value={{this.correction.species}} {{on "input" (fn this.setCorrectionField "species")}} /></label>
                 <datalist id="sorae-correction-species">{{#each this.speciesOptions as |name|}}<option value={{name}}></option>{{/each}}</datalist>
-                <label>Giờ ghi nhận / cân<input type="datetime-local" name="weighed_at" required value={{this.correction.weighed_local}} {{on "input" (fn this.setCorrectionField "weighed_local")}} /></label>
-                <label>Giờ lên cá{{#if this.correction.catch_time_confirmed}} (bỏ trống để giữ xác nhận đúng giờ){{/if}}<input type="datetime-local" name="caught_at" required={{if this.correction.catch_time_confirmed false true}} value={{this.correction.caught_local}} {{on "input" (fn this.setCorrectionField "caught_local")}} /></label>
+                <label>Giờ ghi nhận / cân<DateTime @name="weighed_at" @value={{this.correction.weighed_local}} @required={{true}} @onChange={{fn this.setCorrectionField "weighed_local"}} /></label>
+                <label>Giờ lên cá{{#if this.correction.catch_time_confirmed}} (bỏ trống để giữ xác nhận đúng giờ){{/if}}<DateTime @name="caught_at" @value={{this.correction.caught_local}} @required={{if this.correction.catch_time_confirmed false true}} @onChange={{fn this.setCorrectionField "caught_local"}} /></label>
               </div>
               <label>Ghi chú công khai<input name="weigh_note" maxlength="250" value={{this.correction.weigh_note}} {{on "input" (fn this.setCorrectionField "weigh_note")}} /></label>
               <label>Lý do đính chính<input name="reason" minlength="3" maxlength="200" required /></label>
@@ -1358,9 +1379,9 @@ export default class LiveBoard extends Component {
                     {{#if this.quickReceive}}
                       <input type="hidden" name="quick_receive" value="true" />
                       <label>Tên cần thủ (tùy chọn)<input name="quick_name" maxlength="50" value={{this.quickName}} {{on "input" (fn this.setQuickField "quickName")}} /></label>
-                      <label>Giờ nhận ô thực tế<input type="datetime-local" name="quick_start" required value={{this.quickStart}} {{on "input" (fn this.setQuickField "quickStart")}} /></label>
+                      <label>Giờ nhận ô thực tế<DateTime @name="quick_start" @value={{this.quickStart}} @required={{true}} @onChange={{fn this.setQuickField "quickStart"}} /></label>
                       <div class="sl-quick-hours"><button class="sl-btn" type="button" {{on "click" (fn this.quickReceiveHours 5)}}>5 giờ</button><button class="sl-btn" type="button" {{on "click" (fn this.quickReceiveHours 6)}}>6 giờ</button><button class="sl-btn" type="button" {{on "click" (fn this.quickReceiveHours 10)}}>10 giờ</button><button class="sl-btn" type="button" {{on "click" (fn this.quickReceiveHours 12)}}>12 giờ</button></div>
-                      <label>Giờ hết ca (tùy chọn)<input type="datetime-local" name="quick_end" value={{this.quickEnd}} {{on "input" (fn this.setQuickField "quickEnd")}} /></label>
+                      <label>Giờ hết ca (tùy chọn)<DateTime @name="quick_end" @value={{this.quickEnd}} @onChange={{fn this.setQuickField "quickEnd"}} /></label>
                       <small>Nhận ô và cá được lưu cùng nhau khi xác nhận. Không tự kéo dài thời gian thi đấu.</small>
                     {{/if}}
                   </div>
@@ -1372,15 +1393,14 @@ export default class LiveBoard extends Component {
               <datalist id="sorae-report-species">{{#each this.speciesOptions as |name|}}<option value={{name}}></option>{{/each}}</datalist>
               <div class="sl-weigh-time-box">
                 <div class="sl-time-edit"><span>Giờ ghi nhận · {{this.weighWhenLabel}}</span><button type="button" class="sl-btn" {{on "click" this.toggleWeighTime}}>Sửa giờ</button></div>
-                <div class="sl-weigh-extra" hidden={{if this.showWeighTime false true}}><label>Giờ ghi nhận / cân (trống = hiện tại)<input name="weighed_at" type="datetime-local" value={{this.weighWhen}} {{on "input" this.setWeighWhen}} /></label><label>Giờ lên cá (nếu khác)<input name="caught_at" type="datetime-local" value={{this.weighCaught}} {{on "input" (fn this.setWeighField "weighCaught")}} /></label></div>
+                <div class="sl-weigh-extra" hidden={{if this.showWeighTime false true}}><label>Giờ ghi nhận / cân (trống = hiện tại)<DateTime @name="weighed_at" @value={{this.weighWhen}} @onChange={{this.setWeighWhen}} /></label><label>Giờ lên cá (nếu khác)<DateTime @name="caught_at" @value={{this.weighCaught}} @onChange={{fn this.setWeighField "weighCaught"}} /></label></div>
                 <label class="sorae-late-confirm"><input type="checkbox" name="late_confirm" value="true" checked={{this.lateConfirmed}} {{on "change" this.confirmLate}} /> <span>Cá lên đúng thời gian quy định</span></label>
-                {{#if this.lateWeigh}}<small class="sl-muted">Đã hết giờ. Tích xác nhận nếu cá lên đúng giờ; không cần nhập giờ chính xác trừ giải cá đầu/cuối.</small>{{/if}}
+                {{#if this.lateWeigh}}<small class="sl-muted">Đã hết giờ. Tích xác nhận nếu cá lên đúng giờ; không cần nhập giờ chính xác.</small>{{/if}}
                 {{#if this.lateConfirmed}}{{#if this.giftWindows.length}}
                   <label>Khung giờ xác nhận (nếu báo muộn cho chương trình quà riêng)
                     <select name="catch_gift_id" {{on "change" this.chooseCatchGift}}><option value="">Theo thời gian chương trình chính</option>{{#each this.giftWindows as |g|}}<option value={{g.id}} selected={{g.selected}}>{{g.title}} · {{g.starts_label}} – {{g.confirmed_cutoff}}</option>{{/each}}</select>
-                  </label><small class="sl-muted">Quà chỉ tính trong khung giờ hợp lệ. Khi nhập giờ lên cá, hệ thống dùng giờ đó.</small>
+                  </label><small class="sl-muted">Quà chỉ tính trong khung giờ hợp lệ. Nếu chương trình từng tạm dừng, hãy nhập giờ lên cá để hệ thống xác định cá lên ngoài khoảng tạm dừng.</small>
                 {{/if}}{{/if}}
-                {{#if this.exactCatchRequired}}<small class="sl-warning">Hạng mục cá đầu/cuối cần giờ lên cá chính xác. Bấm Sửa giờ để nhập.</small>{{/if}}
               </div>
               <div class="sl-photo-chooser">
                 <label class="sl-photo-pick">📷 Chụp ảnh cân cá

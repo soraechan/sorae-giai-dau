@@ -1,3 +1,4 @@
+import DateTime from "./sorae-datetime";
 import { draftForm, scopeFor, clearDraft, visibleEditor } from "../lib/sorae-drafts";
 import Component from "@glimmer/component";
 import { tracked } from "@glimmer/tracking";
@@ -253,17 +254,33 @@ export default class TournamentBoard extends Component {
     }
   }
 
-  @action save(event) {
+  @action save(event, edited) {
     event.preventDefault();
     const form=event.currentTarget;
     const tournament = Object.fromEntries(new FormData(form));
+    if(edited){
+      for(const field of ["rules","prizes"]){
+        if(edited[field==="rules"?"omitRules":"omitPrizes"]){delete tournament[field];delete tournament[field+"_markdown"];}
+        else {tournament[field]=edited[field];tournament[field+"_markdown"]=edited[field+"_markdown"];}
+      }
+    }
+    let awardChange={};
+    if(this.editing && !this.item.can_edit_full && tournament.award_categories_json){
+      const comparable=rows=>rows.map(row=>[row.key,row.kind,row.title,row.criteria||"",row.species||"",row.target_grams??null,row.min_weight_grams??null,row.priority??null,row.tie_break||"earliest",row.kind==="most"?(row.species_scope||"common"):null,row.decision_mode||null]);
+      if(JSON.stringify(comparable(JSON.parse(tournament.award_categories_json)))!==JSON.stringify(comparable(this.item.award_categories||[]))){
+        if(!window.confirm("Thay đổi hạng mục trong giải đang diễn ra có thể đổi kết quả tạm thời. Đồng ý tiếp tục?"))return;
+        const reason=window.prompt("Lý do chỉnh sửa hạng mục (tối thiểu 3 ký tự):");
+        if(!reason || reason.trim().length<3)return;
+        awardChange={award_change_confirm:"true",award_change_reason:reason.trim()};
+      }
+    }
     if (tournament.mode === "live") {
       tournament.one_award_per_seat = tournament.one_award_per_seat || "false";
       tournament.photo_required = tournament.photo_required || "false";
     }
     if (this.editing) {
       const suffix = this.item.can_edit_full ? "" : "/info";
-      this.execute(`/giai-dau/${this.item.id}${suffix}.json`, { tournament }, "PUT", async()=>{clearDraft(form);try{await this.reloadMedia();}finally{this.editing=false;}});
+      this.execute(`/giai-dau/${this.item.id}${suffix}.json`, { tournament, ...awardChange }, "PUT", async()=>{clearDraft(form);try{await this.reloadMedia();}finally{this.editing=false;}});
     } else {
       this.execute("/giai-dau/create.json", { tournament }, "POST", (data) => {
         clearDraft(form); window.location.assign(data.public_path || `/giai-dau?id=${data.id}`);
@@ -366,8 +383,8 @@ export default class TournamentBoard extends Component {
           <p>Giữ điều lệ, logo, giá ca, ảnh phần thưởng và thể thức. Giải mới không có đăng ký, ô nhận, cân cá hay ảnh trao giải.</p>
           <label>Tên giải mới<input name="title" required maxlength="140" value={{this.copyItem.title}} /></label>
           <div class="sorae-form-grid">
-            <label>Bắt đầu (giờ Việt Nam)<input type="datetime-local" name="starts_at" required /></label>
-            <label>Kết thúc (giờ Việt Nam)<input type="datetime-local" name="ends_at" required /></label>
+            <label>Bắt đầu (giờ Việt Nam)<DateTime @name="starts_at" @required={{true}} /></label>
+            <label>Kết thúc (giờ Việt Nam)<DateTime @name="ends_at" @required={{true}} /></label>
           </div>
           <div class="sorae-actions"><button class="btn btn-primary" type="submit" disabled={{this.busy}}>Tạo giải từ mẫu</button><button class="btn" type="button" {{on "click" this.toggleCopy}}>Bỏ qua</button></div>
         </form>

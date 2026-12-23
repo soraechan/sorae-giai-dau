@@ -602,7 +602,7 @@ RSpec.describe SoraeTournaments::TournamentsController, type: :request do
     categories = [
       { key: "biggest", kind: "biggest", prize: "1 triệu" },
       { key: "smallest", kind: "smallest", prize: "500k" },
-      { key: "most", kind: "most", prize: "2 ca" },
+      { key: "most", kind: "most", prize: "2 ca", species_scope: "common", min_weight_grams: nil },
       { key: "encourage", kind: "encouragement", title: "Giải khuyến khích", prize: "1 ca", criteria: "Do chủ hồ xác nhận" },
       { key: "custom-1", kind: "custom", title: "Cá lên đầu tiên", prize: "Quà lưu niệm", criteria: "Trọng tài xác nhận" },
     ]
@@ -660,7 +660,7 @@ RSpec.describe SoraeTournaments::TournamentsController, type: :request do
 
   it "supports a count-only event, excludes voided catches and allows multiple wins when configured" do
     categories = [
-      { key: "most", kind: "most", prize: "2 ca" },
+      { key: "most", kind: "most", prize: "2 ca", species_scope: "common", min_weight_grams: nil },
       { key: "custom", kind: "custom", title: "Giải phụ", prize: "Quà" },
     ]
     id = create_live(award_categories_json: categories.to_json, one_award_per_seat: "false")
@@ -749,7 +749,7 @@ RSpec.describe SoraeTournaments::TournamentsController, type: :request do
     expect(response.parsed_body["rules"]).to eq(live_attrs[:rules])
   end
 
-  it "scores per species, total weight and nearest target separately with caught-time criteria" do
+  it "scores per species and nearest target separately, and publishes manual total and time awards" do
     categories = [
       { key: "carp", kind: "biggest", species: "Cá chép", title: "Chép lớn" },
       { key: "grass", kind: "biggest", species: "Cá trắm", title: "Trắm lớn" },
@@ -769,8 +769,15 @@ RSpec.describe SoraeTournaments::TournamentsController, type: :request do
     awards = response.parsed_body["awards"].index_by { |a| a["key"] }
     expect(awards["carp"]["result"]["seat"]).to eq(1)
     expect(awards["grass"]["result"]["seat"]).to eq(2)
-    expect(awards["total"]["result"]["weight_grams"]).to eq(12000)
     expect(awards["near"]["result"]["seat"]).to eq(3)
+    %w[total first last].each { |key| expect(awards[key]["result"]).to be_nil }
+    [{ award_key: "total", seat: "1", weight_kg: "12" }, { award_key: "first", seat: "1" }, { award_key: "last", seat: "3" }].each do |payload|
+      post "/giai-dau/#{id}/manual-award.json", params: payload
+      expect(response.status).to eq(200)
+    end
+    get "/giai-dau/#{id}.json"
+    awards = response.parsed_body["awards"].index_by { |a| a["key"] }
+    expect(awards["total"]["result"]["weight_grams"]).to eq(12000)
     expect(awards["first"]["result"]["seat"]).to eq(1)
     expect(awards["last"]["result"]["seat"]).to eq(3)
   end

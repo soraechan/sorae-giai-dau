@@ -1641,3 +1641,9 @@ body:has(.sorae-live[data-view="public"] .sl-seat-overlay) { overflow:hidden; }
 .sl-most-criteria { margin-top: .55rem; }
 .sl-most-criteria summary { cursor: pointer; padding: .35rem; }
 .sl-most-criteria form { padding: .5rem; }
+
+/* 0.1.24 — date and explicit 24-hour time */
+.sorae-datetime { display: grid; grid-template-columns: minmax(0,1fr) 3.7em auto 3.7em; gap: .35em; align-items: center; width: 100%; }
+.sorae-datetime input[type=date], .sorae-datetime select { min-width: 0; width: 100%; margin: 0; box-sizing: border-box; }
+.sorae-datetime select { padding-inline: .3em; }
+.sorae-raw-editor { width: 100%; box-sizing: border-box; white-space: pre-wrap; }

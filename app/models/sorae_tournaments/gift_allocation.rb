@@ -26,7 +26,7 @@ module ::SoraeTournaments
         wanted = []
         fish.each do |r|
           break if remaining.zero?
-          next unless r.within_catch_window?([p.starts_at, t.starts_at].max, cutoff)
+          next unless r.within_catch_window?([p.starts_at, t.starts_at].max, cutoff) && p.allows_catch?(r)
           next if own.include?(r.id) || (p.min_weight_grams.positive? && (r.weight_grams.nil? || r.weight_grams < p.min_weight_grams))
           next if !SpeciesMatch.allowed?(p.species, r.species)
           other = (used[r.id] || []) - [p.id]

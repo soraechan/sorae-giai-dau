@@ -80,7 +80,7 @@ export const draftForm = modifier((form,[scope,key,always=false])=>{
     form.dispatchEvent(new CustomEvent("sorae-restore",{detail:fields}));
     function apply() {
       for(const el of form.elements) {
-        if(!Object.hasOwn(fields,el.name)||el.dataset.noDraft||el.disabled||["hidden","file","submit","button","password"].includes(el.type))continue;
+        if(!Object.hasOwn(fields,el.name)||el.dataset.noDraft||el.disabled||(["hidden","file","submit","button","password"].includes(el.type)&&!el.dataset.soraeDatetime))continue;
         const value=fields[el.name];
         if(el.type==="checkbox")el.checked=value===true;
         else if(el.type==="radio")el.checked=el.value===value;
