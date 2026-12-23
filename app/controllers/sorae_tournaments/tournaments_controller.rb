@@ -6,6 +6,7 @@ require "bigdecimal"
 require "json"
 require "csv"
 require "securerandom"
+require "digest"
 
 module ::SoraeTournaments
   class TournamentsController < ::ApplicationController
@@ -14,7 +15,7 @@ module ::SoraeTournaments
     before_action :privacy_headers
     before_action :load_tournament, except: [:index, :create, :slug_show, :restore, :editor_image]
     before_action :require_manager, only: [:destroy, :update, :update_info, :add_media, :remove_media, :decision, :result, :transition, :draw, :live_count, :weigh, :void_weighing, :correct_weighing, :requalify, :bulk_weight_candidates, :bulk_weight, :void_bulk_weight, :most_criteria, :seat_status, :manual_award, :copy, :gift_program, :gift_deliver, :report, :recurrence, :privacy, :spontaneous_gift]
-    before_action :require_owner, only: [:destroy, :privacy, :copy, :recurrence, :operators, :operator_search, :grant_operator, :revoke_operator, :most_criteria]
+    before_action :require_owner, only: [:destroy, :privacy, :copy, :recurrence, :operators, :operator_search, :grant_operator, :revoke_operator]
     before_action :require_registered_mode, only: [:register, :withdraw, :decision, :result, :draw]
     before_action :require_live_mode, only: [:live_count, :weigh, :void_weighing, :correct_weighing, :requalify, :bulk_weight_candidates, :bulk_weight, :void_bulk_weight, :most_criteria, :seat_status, :manual_award, :gift_program, :gift_deliver, :report, :recurrence, :spontaneous_gift]
     before_action :require_active_user, except: [:index, :show, :slug_show, :pond_tournament]
@@ -342,7 +343,8 @@ module ::SoraeTournaments
       with_visible_tournament_lock do
         attrs = params.require(:tournament).permit(:title, :pond_name, :address, :fishing_type, :fee_text,
           :rules, :rules_markdown, :prizes, :prizes_markdown, :award_biggest, :award_smallest, :seat_warning_minutes, :award_categories_json,
-          :starts_at, :ends_at, :capacity, :rules_editor_json).to_h.symbolize_keys
+          :starts_at, :ends_at, :capacity, :rules_editor_json, :recording_mode, :qualifying_species, :min_weight_kg,
+          :one_award_per_seat, :photo_required).to_h.symbolize_keys
         attrs.delete(:rules_editor_json)
         award_change_reason = nil
         attrs[:starts_at] = parse_datetime(attrs[:starts_at]) if attrs.key?(:starts_at)
@@ -352,12 +354,20 @@ module ::SoraeTournaments
         attrs[:fee_text] = attrs[:fee_text].to_s.strip.presence if attrs.key?(:fee_text)
         attrs[:fee_vnd] = 0 if attrs.key?(:fee_text)
         attrs[:seat_warning_minutes] = parse_number(attrs[:seat_warning_minutes]) if attrs.key?(:seat_warning_minutes)
+        scoring_fields = %i[recording_mode qualifying_species min_weight_kg one_award_per_seat photo_required]
+        if scoring_fields.any? { |key| attrs.key?(key) }
+          check!(@tournament.live? && %w[open running settling].include?(@tournament.status), "Chỉ sửa thể thức trước khi công bố kết quả.")
+          attrs[:min_weight_grams] = parse_kg(attrs.delete(:min_weight_kg).presence || "0") if attrs.key?(:min_weight_kg)
+          %i[one_award_per_seat photo_required].each { |key| attrs[key] = attrs[key].to_s == "true" if attrs.key?(key) }
+          if attrs.fetch(:recording_mode, @tournament.recording_mode) == "count"
+            attrs[:min_weight_grams] = 0
+          end
+        end
         if attrs.key?(:award_categories_json)
           check!(@tournament.live?, "Hạng mục này chỉ dành cho giải trực tiếp.")
           proposed = parse_award_config(attrs.delete(:award_categories_json))
           current = AwardConfiguration.effective(@tournament)
           if current.map { |c| c.except("prize") } != proposed.map { |c| c.except("prize") }
-            require_owner
             check!(%w[open running settling].include?(@tournament.status), "Giải đã công bố; chỉ sửa phần thưởng.")
             check!(params[:award_change_confirm] == "true", "Xác nhận thay đổi hạng mục.")
             award_change_reason = params[:award_change_reason].to_s.strip
@@ -365,10 +375,14 @@ module ::SoraeTournaments
             check!(award_change_reason.length >= 3, "Nhập lý do chỉnh sửa hạng mục.")
             proposed.each { |row| row["decision_mode"] = "manual" if AwardConfiguration::MANUAL_CONFIRM.include?(row["kind"]) }
           end
-          if @tournament.recording_mode == "count"
+          if attrs.fetch(:recording_mode, @tournament.recording_mode) == "count"
             check!(proposed.none? { |row| !AwardConfiguration.manual?(row) && (%w[biggest smallest nearest].include?(row["kind"]) || (row["min_weight_grams"] || 0).positive?) }, "Chế độ số lượng không hỗ trợ hạng mục tự động yêu cầu cân.")
           end
           attrs.merge!(award_config_attrs(proposed))
+        end
+        if @tournament.live? && @tournament.competition? && attrs.fetch(:recording_mode, @tournament.recording_mode) == "count"
+          config = attrs[:award_categories] || AwardConfiguration.effective(@tournament)
+          check!(config.none? { |row| !AwardConfiguration.manual?(row) && (%w[biggest smallest total nearest].include?(row["kind"]) || (row["min_weight_grams"] || 0).positive?) }, "Chọn chế độ kết hợp nếu có giải yêu cầu cân.")
         end
         previous = snapshot_event(@tournament)
         @tournament.update!(attrs)
@@ -376,9 +390,13 @@ module ::SoraeTournaments
         apply_rules_editor!(@tournament)
         if award_change_reason
           old_results = @tournament.manual_award_results.deep_dup
+          old_auto = @tournament.confirmed_auto_awards.deep_dup
           valid_keys = proposed.select { |row| AwardConfiguration.manual?(row) && current.any? { |old| old["key"] == row["key"] && old["kind"] == row["kind"] } }.map { |row| row["key"] }
-          @tournament.update!(manual_award_results: old_results.slice(*valid_keys))
-          log_change!(@tournament, "Điều chỉnh hạng mục trao giải", { award_categories: current, manual_award_results: old_results }, { award_categories: proposed, manual_award_results: @tournament.manual_award_results }, award_change_reason)
+          retained_auto = proposed.reject { |row| AwardConfiguration.manual?(row) }.map { |row| row["key"] }
+          @tournament.update!(manual_award_results: old_results.slice(*valid_keys),
+            confirmed_auto_awards: @tournament.confirmed_auto_awards.slice(*retained_auto))
+          cleanup_prize_photos!(@tournament)
+          log_change!(@tournament, "Điều chỉnh hạng mục trao giải", { award_categories: current, manual_award_results: old_results, confirmed_auto_awards: old_auto }, { award_categories: proposed, manual_award_results: @tournament.manual_award_results, confirmed_auto_awards: @tournament.confirmed_auto_awards }, award_change_reason)
           reconcile_manual_awards!(@tournament)
         end
         log_event_edit!(@tournament, previous)
@@ -729,7 +747,6 @@ module ::SoraeTournaments
 
     def most_criteria
       with_visible_tournament_lock do
-        require_owner
         t = @tournament
         check!(t.competition? && %w[open running settling].include?(t.status), "Chỉ sửa tiêu chí trước khi công bố kết quả.")
         check!(params[:confirm] == "true", "Hãy xác nhận thay đổi tiêu chí và xếp hạng.")
@@ -979,10 +996,10 @@ module ::SoraeTournaments
           t = @tournament
           check!(t.status == "finished", "Chỉ mở lại giải đã kết thúc.")
           reason = correction_reason!
-          before = { status: t.status, published_at: t.published_at&.iso8601, manual_award_results: t.manual_award_results }
+          before = { status: t.status, published_at: t.published_at&.iso8601, manual_award_results: t.manual_award_results, confirmed_auto_awards: t.confirmed_auto_awards }
           reopened_categories = t.award_categories&.map { |row| AwardConfiguration::MANUAL_CONFIRM.include?(row["kind"]) ? row.merge("decision_mode" => "manual") : row }
-          t.update!(status: t.live? ? "settling" : "running", published_at: nil, manual_award_results: {}, award_categories: reopened_categories)
-          log_change!(t, "Mở lại giải thi đấu", before, { status: t.status, published_at: nil, manual_award_results: {} }, reason)
+          t.update!(status: t.live? ? "settling" : "running", published_at: nil, manual_award_results: {}, confirmed_auto_awards: {}, award_categories: reopened_categories)
+          log_change!(t, "Mở lại giải thi đấu", before, { status: t.status, published_at: nil, manual_award_results: {}, confirmed_auto_awards: {} }, reason)
         elsif @tournament.live?
           transition_live!(params[:target])
         else
@@ -1017,10 +1034,13 @@ module ::SoraeTournaments
         t = @tournament
         check!(t.competition?, "Chương trình không xếp hạng.")
         categories = AwardConfiguration.effective(t)
-        category = categories.find { |c| c["key"] == params[:award_key] && AwardConfiguration.manual?(c) }
-        check!(category.present?, "Không tìm thấy hạng mục thủ công.")
-        special = AwardConfiguration::MANUAL_CONFIRM.include?(category["kind"])
-        check!(%w[settling finished].include?(t.status) || (special && t.status == "running"), "Hãy kết thúc giờ thi đấu trước khi xác nhận giải thủ công.")
+        category = categories.find { |c| c["key"] == params[:award_key] }
+        check!(category.present?, "Không tìm thấy hạng mục.")
+        unless AwardConfiguration.manual?(category)
+          confirm_auto_award!(t, categories, category)
+          next
+        end
+        check!(%w[running settling finished].include?(t.status), "Hãy kết thúc giờ thi đấu trước khi xác nhận giải thủ công.")
         results = t.manual_award_results.deep_dup
         if params[:remove] == "true"
           results.delete(category["key"])
@@ -1031,7 +1051,7 @@ module ::SoraeTournaments
           note = AwardConfiguration.field(params[:note], 500)
           if t.one_award_per_seat
             auto = automatic_awards(t, categories)
-            used = auto[:results].values.filter_map { |r| r && r[:seat] }.uniq
+            used = effective_auto_results(t, categories, auto).values.filter_map { |r| r && r[:seat] }.uniq
             results.each { |key, row| used << row["seat"] if key != category["key"] }
             check!(!used.include?(seat), "Ô đã nhận một giải khác. Điều lệ mỗi ô chỉ nhận một giải.")
           end
@@ -1255,6 +1275,7 @@ module ::SoraeTournaments
         log_change!(@tournament, "Kết thúc giờ thi đấu", { status: "running" }, { status: "settling", stopped_at: @tournament.stopped_at.iso8601 })
       when "finished"
         check!(@tournament.status == "settling", "Hãy kết thúc giờ thi đấu trước khi trao giải.")
+        finalize_auto_awards!(@tournament) if @tournament.competition?
         @tournament.update!(status: "finished", published_at: Time.current)
         log_change!(@tournament, "Trao giải và công bố", { status: "settling" }, { status: "finished", published_at: @tournament.published_at.iso8601 })
       when "cancelled"
@@ -1481,6 +1502,7 @@ module ::SoraeTournaments
           t.seat_assignments.maximum(:seat), t.seat_events.maximum(:seat),
           t.seat_events.maximum(:target_seat), t.weighings.maximum(:seat),
           *t.manual_award_results.values.map { |r| r["seat"] },
+          *t.confirmed_auto_awards.values.filter_map { |r| r.dig("result", "seat") },
         ].compact.max || 0
         check!(attrs[:capacity] >= minimum, "Không thể giảm số ô xuống dưới #{minimum} vì đã có dữ liệu đặt chỗ, nhận ô hoặc kết quả.")
       end
@@ -1523,7 +1545,7 @@ module ::SoraeTournaments
     def log_event_edit!(t, before)
       after = snapshot_event(t)
       log_change!(t, "Chỉnh sửa thông tin giải", before, after)
-      return unless t.live? && %w[starts_at ends_at].any? { |key| before[key] != after[key] }
+      return unless t.live? && %w[starts_at ends_at qualifying_species min_weight_grams recording_mode one_award_per_seat].any? { |key| before[key] != after[key] }
       if t.stopped_at && before["ends_at"] == t.stopped_at.iso8601 && before["ends_at"] != after["ends_at"]
         t.update!(stopped_at: [t.ends_at, Time.current].min)
       end
@@ -1541,8 +1563,9 @@ module ::SoraeTournaments
 
     def reconcile_manual_awards!(t)
       return if !t.live? || !t.competition? || !t.one_award_per_seat || t.manual_award_results.blank?
-      auto = automatic_awards(t, AwardConfiguration.effective(t))
-      used = auto[:results].values.filter_map { |r| r && r[:seat] }.uniq
+      categories = AwardConfiguration.effective(t)
+      auto = automatic_awards(t, categories)
+      used = effective_auto_results(t, categories, auto).values.filter_map { |r| r && r[:seat] }.uniq
       before = t.manual_award_results.deep_dup
       remaining = before.reject { |_key, result| used.include?(result["seat"]) }
       return if remaining == before
@@ -1560,7 +1583,7 @@ module ::SoraeTournaments
       "rules" => "Điều lệ", "rules_blocks" => "Định dạng và ảnh điều lệ",
       "fee_text" => "Giá ca câu", "prizes" => "Giải thưởng", "award_categories" => "Hạng mục",
       "published_at" => "Giờ công bố", "status" => "Trạng thái", "affected" => "Số lượt thay đổi",
-      "manual_award_results" => "Kết quả giải thủ công", "deleted_at" => "Giờ xóa", "label" => "Tên khoản thu", "fee_vnd" => "Phải thu", "deposit_vnd" => "Đã cọc", "paid_vnd" => "Đã thu", "note" => "Ghi chú riêng",
+      "confirmed_auto_awards" => "Kết quả giải xác nhận", "manual_award_results" => "Kết quả giải thủ công", "deleted_at" => "Giờ xóa", "label" => "Tên khoản thu", "fee_vnd" => "Phải thu", "deposit_vnd" => "Đã cọc", "paid_vnd" => "Đã thu", "note" => "Ghi chú riêng",
     }.freeze
 
     def audit_value(value)
@@ -1841,6 +1864,96 @@ module ::SoraeTournaments
       { biggest: winners["biggest"], smallest: winners["smallest"], most: winners["most"], count_ranking: counts, results: results }
     end
 
+    # Confirmation is separate from the fish journal. A manual decision never
+    # fabricates a weigh-in or increments catch/gift totals.
+    def auto_award_token(t, category, row)
+      fields = row && row.slice(:id, :seat, :weight_grams, :fish_count, :species, :caught_at, :weighed_at)
+      Digest::SHA256.hexdigest([category.except("prize"), t.qualifying_species, t.min_weight_grams,
+        t.one_award_per_seat, t.recording_mode, t.starts_at.iso8601, catch_cutoff(t).iso8601, fields].to_json)
+    end
+
+    def auto_award_current?(t, category, candidate, snapshot)
+      snapshot.present? && (t.status == "finished" || snapshot["token"] == auto_award_token(t, category, candidate))
+    end
+
+    def effective_auto_results(t, categories, auto)
+      auto[:results].transform_keys(&:to_s).each_with_object({}) do |(key, candidate), result|
+        category = categories.find { |c| c["key"] == key }
+        snapshot = t.confirmed_auto_awards[key]
+        result[key] = auto_award_current?(t, category, candidate, snapshot) ? snapshot["result"]&.symbolize_keys : candidate
+      end
+    end
+
+    def auto_award_snapshot(t, category, candidate, result)
+      { "token" => auto_award_token(t, category, candidate), "result" => result&.stringify_keys,
+        "confirmed_at" => Time.current.iso8601, "confirmed_by_id" => current_user.id }
+    end
+
+    def confirm_auto_award!(t, categories, category)
+      check!(%w[running settling finished].include?(t.status), "Chỉ xác nhận khi giải đã bắt đầu.")
+      key = category["key"]
+      auto = automatic_awards(t, categories)
+      candidate = auto[:results][key]
+      check!(params[:candidate_token] == auto_award_token(t, category, candidate), "Kết quả đã thay đổi. Tải lại để kiểm tra trước khi xác nhận.")
+      if params[:operation] == "override"
+        reason = correction_reason!
+        seat = parse_number(params[:seat])
+        check!(seat.between?(1, t.capacity), "Ô nhận giải không hợp lệ.")
+        result = { seat: seat }
+        if category["kind"] == "most"
+          count = parse_number(params[:fish_count])
+          check!(count.between?(1, 3000), "Nhập số cá từ 1 đến 3.000.")
+          result[:fish_count] = count
+        elsif %w[first last].include?(category["kind"])
+          if params[:caught_at].present?
+            caught = parse_datetime(params[:caught_at])
+            check!(caught >= t.starts_at && caught <= catch_cutoff(t) && caught <= Time.current, "Giờ lên cá không hợp lệ.")
+            result[:caught_at] = caught.iso8601
+          end
+        else
+          weight = parse_kg(params[:weight_kg])
+          check!(weight.positive?, "Nhập trọng lượng lớn hơn 0.")
+          result[:weight_grams] = weight
+        end
+        result[:owner_adjusted] = true
+      else
+        check!(candidate.present?, "Chưa có ô đủ điều kiện. Chọn Sửa kết quả để xác nhận thủ công.")
+        result = candidate.slice(:id, :seat, :weight_grams, :fish_count, :species, :caught_at, :weighed_at, :catch_time_confirmed)
+      end
+      if t.one_award_per_seat
+        used = effective_auto_results(t, categories, auto).except(key).values.filter_map { |r| r && r[:seat] }
+        used += t.manual_award_results.values.filter_map { |r| r["seat"] }
+        check!(!used.include?(result[:seat]), "Ô đã nhận hạng mục khác. Kiểm tra quy tắc mỗi ô một giải.")
+      end
+      before = t.confirmed_auto_awards.deep_dup
+      updated = before.merge(key => auto_award_snapshot(t, category, candidate, result))
+      t.update!(confirmed_auto_awards: updated)
+      log_change!(t, "Xác nhận / sửa kết quả hạng mục", before, updated, reason)
+    end
+
+    def finalize_auto_awards!(t)
+      categories = AwardConfiguration.effective(t)
+      auto = automatic_awards(t, categories)
+      before = t.confirmed_auto_awards.deep_dup
+      updated = before.dup
+      categories.reject { |c| AwardConfiguration.manual?(c) }.each do |category|
+        key = category["key"]
+        candidate = auto[:results][key]
+        snapshot = before[key]
+        check!(!snapshot || auto_award_current?(t, category, candidate, snapshot), "Hạng mục #{category["title"]} đã thay đổi. Vui lòng xác nhận hoặc sửa lại kết quả.")
+        if !snapshot
+          result = candidate&.slice(:id, :seat, :weight_grams, :fish_count, :species, :caught_at, :weighed_at, :catch_time_confirmed)
+          updated[key] = auto_award_snapshot(t, category, candidate, result)
+        end
+      end
+      if t.one_award_per_seat
+        seats = updated.values.filter_map { |row| row.dig("result", "seat") } + t.manual_award_results.values.filter_map { |r| r["seat"] }
+        check!(seats.uniq.length == seats.length, "Có ô nhận nhiều giải. Vui lòng sửa kết quả trước khi công bố.")
+      end
+      t.update!(confirmed_auto_awards: updated)
+      log_change!(t, "Chốt kết quả tự động", before, updated)
+    end
+
     def datetime_local(value)
       value.in_time_zone("Asia/Ho_Chi_Minh").strftime("%Y-%m-%dT%H:%M")
     end
@@ -1887,9 +2000,10 @@ module ::SoraeTournaments
       if flags["awards"] && t.competition?
         categories = AwardConfiguration.effective(t)
         auto = automatic_awards(t, categories)
+        effective = effective_auto_results(t, categories, auto)
         data[:preview_awards] = categories.filter_map do |c|
           next unless %w[biggest smallest most total].include?(c["kind"])
-          r = AwardConfiguration.manual?(c) ? t.manual_award_results[c["key"]]&.symbolize_keys : auto[:results][c["key"]]
+          r = AwardConfiguration.manual?(c) ? t.manual_award_results[c["key"]]&.symbolize_keys : effective[c["key"]]
           next unless r
           # Strict allowlist; no images, names, times, notes or internal identifiers.
           { title: c["title"], kind: c["kind"], seat: r[:seat],
@@ -2036,9 +2150,10 @@ module ::SoraeTournaments
         end
       end
       automatic = automatic_awards(t, categories, eligible)
-      biggest = automatic[:biggest]
-      smallest = automatic[:smallest]
-      most = automatic[:most]
+      effective = effective_auto_results(t, categories, automatic)
+      biggest, smallest, most = %w[biggest smallest most].map do |kind|
+        categories.select { |c| c["kind"] == kind }.filter_map { |c| effective[c["key"]] }.first
+      end
       count_ranking = automatic[:count_ranking]
       count_by_seat = count_ranking.index_by { |r| r[:seat] }
       manual_results = t.manual_award_results || {}
@@ -2048,11 +2163,18 @@ module ::SoraeTournaments
           value = manual_results[category["key"]]
           value && value.except("confirmed_by_id")
         else
-          automatic[:results][category["key"]]
+          effective[category["key"]]
         end
         media = prize_images[category["key"]]
         prize_photo = media && media.upload && !media.upload.secure? ? { id: media.id, url: Discourse.store.cdn_url(media.upload.url) } : nil
-        category.merge("manual" => AwardConfiguration.manual?(category), "result" => result, "prize_photo" => prize_photo)
+        candidate = automatic[:results][category["key"]]
+        snapshot = t.confirmed_auto_awards[category["key"]]
+        confirmed = !AwardConfiguration.manual?(category) && auto_award_current?(t, category, candidate, snapshot)
+        row = category.merge("manual" => AwardConfiguration.manual?(category), "result" => result, "prize_photo" => prize_photo,
+          "confirmed" => confirmed, "needs_reconfirm" => snapshot.present? && !confirmed)
+        row["candidate_token"] = auto_award_token(t, category, candidate) if manage && !AwardConfiguration.manual?(category)
+        row["has_candidate"] = candidate.present? if manage && !AwardConfiguration.manual?(category)
+        row
       end
       seat_counts = valid.group(:seat).count
       best_by_seat = best.index_by(&:seat)
@@ -2092,6 +2214,7 @@ module ::SoraeTournaments
       summary(t).merge(
         rules: t.rules, rules_blocks: rules_detail(t), rules_html: (PrettyText.cook(t.rules) if t.rules_markdown && t.rules_blocks.blank?), change_logs: manage ? change_log_detail(t) : [], rules_markdown: t.rules_markdown, prizes: t.prizes, prizes_markdown: t.prizes_markdown, prizes_html: (PrettyText.cook(t.prizes) if t.prizes_markdown && t.prizes.present?), can_manage: manage, can_edit: manage,
         can_edit_full: manage && t.status == "open" && !t.weighings.exists? && !t.registrations.exists?,
+        can_edit_scoring: manage && %w[open running settling].include?(t.status),
         can_edit_schedule: manage && t.schedule_editable?,
         seat_warning_minutes: t.seat_warning_minutes, catch_cutoff_iso: (catch_cutoff(t).iso8601 if manage),
         manual_count: t.manual_count, occupied_count: occupied.size, reserved_count: reserved.size, booked_count: occupied.size + reserved.size,
@@ -2117,8 +2240,8 @@ module ::SoraeTournaments
         server_now: Time.current.iso8601, weigh_count: seat_counts.values.sum, fish_count: seat_counts.values.sum,
         eligible_count: eligible.count, caught_seat_count: seat_counts.size,
         latest_id: last_entry&.id, latest_seat: last_entry&.seat,
-        biggest: biggest && weighing_row(biggest),
-        smallest: smallest && weighing_row(smallest),
+        biggest: biggest,
+        smallest: smallest,
         category_rankings: category_rankings,
         ranking: t.competition? ? best.each_with_index.map { |r, i| weighing_row(r).merge(rank: i + 1) } : [],
         seats: (1..t.capacity).map do |n|
@@ -2142,7 +2265,7 @@ module ::SoraeTournaments
             most_winner: most&.dig(:seat) == n,
             manual_awards: awards.filter_map { |award| award["title"] if award["manual"] && award["result"]&.dig("seat") == n },
             auto_awards: awards.filter_map { |award| award["title"] if !award["manual"] && award["result"]&.dig(:seat) == n },
-            min_weight_grams: smallest&.seat == n ? smallest.weight_grams : nil,
+            min_weight_grams: smallest&.dig(:seat) == n ? smallest[:weight_grams] : nil,
             photo_url: photo && !photo.secure? ? Discourse.store.cdn_url(photo.url) : nil,
           }
         end,

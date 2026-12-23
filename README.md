@@ -1,6 +1,6 @@
-# SORAE TRỰC TIẾP 0.1.24 Beta
+# SORAE TRỰC TIẾP 0.1.25 Beta
 
-**Nâng cấp từ v0.1.23:** đọc [NANG_CAP_0.1.24.md](NANG_CAP_0.1.24.md). Các mục lịch sử bên dưới không phải ghi chú phát hành của v0.1.24.
+**Nâng cấp từ v0.1.24:** đọc [NANG_CAP_0.1.25.md](NANG_CAP_0.1.25.md). Các mục lịch sử bên dưới không phải ghi chú phát hành của v0.1.25.
 
 **Tên hiển thị:** SORAE TRỰC TIẾP. **Tên mã nguồn:** `sorae-giai-dau`.
 

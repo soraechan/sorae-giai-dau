@@ -1647,3 +1647,30 @@ body:has(.sorae-live[data-view="public"] .sl-seat-overlay) { overflow:hidden; }
 .sorae-datetime input[type=date], .sorae-datetime select { min-width: 0; width: 100%; margin: 0; box-sizing: border-box; }
 .sorae-datetime select { padding-inline: .3em; }
 .sorae-raw-editor { width: 100%; box-sizing: border-box; white-space: pre-wrap; }
+
+/* 0.1.25 — compact first/last manual awards. Keep other award layouts unchanged. */
+.sorae-live .sl-awards[data-editing-time="yes"] { align-items: start; }
+.sorae-live .sl-manual-time-form { min-width: 0; gap: .6rem; }
+.sorae-live .sl-manual-time-form label { min-width: 0; }
+.sorae-live .sl-manual-time-form input:not([type="checkbox"]),
+.sorae-live .sl-manual-time-form textarea { width: 100%; min-width: 0; box-sizing: border-box; font-size: 16px; }
+.sorae-live .sl-manual-time-form input:not([type="checkbox"]) { min-height: 44px; }
+.sorae-live .sl-manual-time-form .sl-manual-time-toggle { display: flex; flex-direction: row; align-items: center; gap: .6rem; min-height: 40px; cursor: pointer; }
+.sorae-live .sl-manual-time-toggle input[type="checkbox"] { flex: 0 0 auto; width: 18px; height: 18px; min-width: 18px; margin: 0; padding: 0; accent-color: var(--sl-teal); }
+.sorae-live .sl-manual-time-grid { display: grid; grid-template-columns: minmax(0,1fr) minmax(5rem,.55fr); gap: .5rem; align-items: end; }
+.sorae-live .sl-manual-time-grid input[type="date"] { display: block; max-width: 100%; }
+.sorae-live .sl-manual-time-grid input[name="award_clock"] { font-variant-numeric: tabular-nums; text-align: center; }
+.sorae-live .sl-manual-time-now, .sorae-live .sl-manual-time-publish { width: 100%; min-height: 44px; box-sizing: border-box; }
+.sorae-live .sl-manual-time-publish { font-weight: 700; }
+
+/* Keep the report action visible while long forms scroll independently. */
+.sorae-live .sl-weigh-modal {
+  display: flex; flex-direction: column; overflow: hidden;
+  .sl-section-head { flex: 0 0 auto; }
+  .sl-weight-form { flex: 1 1 auto; min-height: 0; overflow: hidden; }
+  .sl-weight-form > fieldset { flex: 1 1 auto; min-height: 0; overflow-y: auto; overscroll-behavior: contain; padding: 2px; }
+  .sl-weight-form > fieldset > * { flex-shrink: 0; }
+  .sl-weight-form > .sl-submit, .sl-upload-progress { flex: 0 0 auto; }
+}
+.sorae-live .sl-auto-award-actions { display: flex; flex-wrap: wrap; gap: .4rem; }
+.sorae-live .sl-auto-award-actions > button { flex: 1 1 auto; }

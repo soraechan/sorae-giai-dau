@@ -274,9 +274,9 @@ export default class TournamentBoard extends Component {
         awardChange={award_change_confirm:"true",award_change_reason:reason.trim()};
       }
     }
-    if (tournament.mode === "live") {
-      tournament.one_award_per_seat = tournament.one_award_per_seat || "false";
-      tournament.photo_required = tournament.photo_required || "false";
+    if (tournament.mode === "live" || (this.editing && this.item.mode === "live" && this.item.can_edit_scoring)) {
+      if (form.elements.namedItem("one_award_per_seat")) tournament.one_award_per_seat = tournament.one_award_per_seat || "false";
+      if (form.elements.namedItem("photo_required")) tournament.photo_required = tournament.photo_required || "false";
     }
     if (this.editing) {
       const suffix = this.item.can_edit_full ? "" : "/info";

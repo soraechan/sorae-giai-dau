@@ -17,7 +17,8 @@ export default class TournamentForm extends Component {
   get awardConfig(){return this.restoredAwards || this.item.award_categories;}
   @action restoreDraft(e){
     const f=e.detail;
-    if(!this.limited){if(f.mode)this.mode=f.mode;if(f.recording_mode)this.recordingMode=f.recording_mode;if(f.program_kind)this.programKind=f.program_kind;}
+    if(!this.limited){if(f.mode)this.mode=f.mode;if(f.program_kind)this.programKind=f.program_kind;}
+    if(this.canEditScoring&&f.recording_mode)this.recordingMode=f.recording_mode;
     if(typeof f.rules==="string")this.markdown=this.legacyRules&&f.rules_markdown!=="true"?this.legacyMarkdown(this.item.rules_blocks):f.rules;
     if(typeof f.prizes==="string")this.prizes=f.prizes;
     this.rulesEdited=this.markdown!==(this.legacyRules?this.legacyMarkdown(this.item.rules_blocks):(this.item.rules||""));
@@ -97,7 +98,8 @@ export default class TournamentForm extends Component {
   }
 
   get limited() { return Boolean(this.args.item && !this.args.item.can_edit_full); }
-  get awardLocked(){return this.limited && !(this.item.can_delete && ["open","running","settling"].includes(this.item.status));}
+  get canEditScoring(){return !this.limited || this.item.can_edit_scoring === true;}
+  get awardLocked(){return !this.canEditScoring;}
   get canEditSchedule() { return !this.args.item || this.args.item.can_edit_schedule || this.args.item.can_edit_full; }
 
   get isLive() { return this.mode === "live"; }
@@ -115,7 +117,7 @@ export default class TournamentForm extends Component {
       <h2 class="sorae-create-title">{{this.pageTitle}}</h2>
       <section class="sorae-create-section sorae-create-general">
       {{#if this.limited}}
-        <p class="sorae-note">Bạn có thể sửa tên, thông tin hiển thị, giải thưởng và điều lệ có định dạng và ảnh. Có thể thay đổi hạng mục trao giải trước khi công bố kết quả nếu có quyền chủ hồ.</p>
+        <p class="sorae-note">Có thể chỉnh sửa thông tin giải, cách ghi nhận cá và tiêu chí trao giải trước khi công bố. Dữ liệu cá đã ghi nhận vẫn được giữ.</p>
         {{#if this.canEditSchedule}}
           <p class="sorae-note">Có thể điều chỉnh giờ thi đấu và tổng số ô kể cả sau khi kết thúc. Lượt cân ngoài khoảng thời gian mới không tính giải nhưng vẫn lưu nhật ký. Không giảm số ô dưới vị trí đã có dữ liệu.</p>
         {{else}}
@@ -168,7 +170,7 @@ export default class TournamentForm extends Component {
       </section>
       {{#if this.isLive}}
         <section class="sorae-create-section"><h3>Cách ghi nhận cá</h3>
-        {{#unless this.limited}}
+        {{#if this.canEditScoring}}
           <fieldset class="sorae-choice-field sorae-recording-choices"><legend class="sorae-sr-only">Cách ghi nhận cá</legend>
             {{#each this.recordingChoices as |choice|}}<label class="sorae-choice" data-selected={{choice.checked}}><input type="radio" name="recording_mode" value={{choice.value}} checked={{choice.checked}} {{on "change" this.chooseRecording}} /><span class="sorae-choice-text"><strong>{{choice.title}}</strong><small>{{choice.desc}}</small></span></label>{{/each}}
           </fieldset>
@@ -180,17 +182,17 @@ export default class TournamentForm extends Component {
               <label>Trọng lượng tối thiểu <span class="sorae-unit-field"><input name="min_weight_kg" type="number" min="0" max="1000" step="0.001" disabled={{this.countMode}} value={{if this.countMode "0" (if this.item.min_weight_kg this.item.min_weight_kg "0")}} /><span>kg</span></span><small>0 = không giới hạn.</small></label>
             </div>
           {{/if}}
-        {{else}}<p class="sorae-note">Thể thức ghi nhận cá đã khóa.</p>{{/unless}}
+        {{else}}<p class="sorae-note">Đã công bố kết quả. Mở lại tổng kết nếu cần sửa thể thức.</p>{{/if}}
         <h4>Quản lý ca câu</h4>
         <label>Cảnh báo trước khi hết ca <span class="sorae-unit-field"><input type="number" min="1" max="180" name="seat_warning_minutes" value={{this.warningMinutes}} required {{on "input" this.setWarning}} /><span>phút</span></span></label>
         <div class="sorae-warning-choices">{{#each this.warningChoices as |choice|}}<button type="button" class="btn" aria-pressed={{choice.active}} {{on "click" (fn this.quickWarning choice.n)}}>{{choice.n}} phút</button>{{/each}}</div>
-        {{#unless this.limited}}<label class="sorae-checkbox"><input name="photo_required" type="checkbox" value="true" checked={{this.item.photo_required}} /> Bắt buộc có ảnh khi báo cá</label>{{/unless}}
+        {{#if this.canEditScoring}}<label class="sorae-checkbox"><input name="photo_required" type="checkbox" value="true" checked={{this.item.photo_required}} /> Bắt buộc có ảnh khi báo cá</label>{{/if}}
         </section>
         {{#if this.competition}}<section class="sorae-create-section"><h3>Giải thưởng</h3>
-        {{#unless this.limited}}<fieldset class="sorae-choice-field sorae-recording-choices"><legend>Quy tắc nhận giải</legend>
+        {{#if this.canEditScoring}}<fieldset class="sorae-choice-field sorae-recording-choices"><legend>Quy tắc nhận giải</legend>
           <label class="sorae-choice" data-selected={{this.singleAward}}><input type="radio" name="one_award_per_seat" value="true" checked={{this.singleAward}} {{on "change" this.setOneAward}} />Mỗi ô chỉ nhận một giải chính</label>
           <label class="sorae-choice" data-selected={{this.multipleAwards}}><input type="radio" name="one_award_per_seat" value="false" checked={{this.multipleAwards}} {{on "change" this.setOneAward}} />Một ô có thể nhận nhiều giải</label>
-        </fieldset>{{/unless}}
+        </fieldset>{{/if}}
         {{#each this.editorKeys key="@identity" as |version|}}<AwardEditor @categories={{this.awardConfig}} @locked={{this.awardLocked}} @singleAward={{this.singleAward}} />{{/each}}
         <p class="sorae-note">Rung và quà tặng xét riêng.</p>
         </section>{{/if}}

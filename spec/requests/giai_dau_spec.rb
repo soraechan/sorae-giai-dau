@@ -391,6 +391,12 @@ RSpec.describe SoraeTournaments::TournamentsController, type: :request do
     expect(response.status).to eq(200)
     expect(r.reload.weight_grams).to eq(4250)
     get "/giai-dau/#{id}.json"
+    # Published results stay fixed until a manager explicitly confirms the corrected result.
+    expect(response.parsed_body["biggest"]["seat"]).to eq(2)
+    award = response.parsed_body["awards"].find { |a| a["kind"] == "biggest" }
+    post "/giai-dau/#{id}/manual-award.json", params: { award_key: award["key"], candidate_token: award["candidate_token"], operation: "confirm" }
+    expect(response.status).to eq(200)
+    get "/giai-dau/#{id}.json"
     expect(response.parsed_body["biggest"]["seat"]).to eq(3)
     expect(response.parsed_body["change_logs"].any? { |log| log["reason"] == "Cân đã nhập nhầm" }).to eq(true)
     sign_in(spectator)
@@ -624,7 +630,7 @@ RSpec.describe SoraeTournaments::TournamentsController, type: :request do
     expect(data["seats"][2]["most_winner"]).to eq(true)
 
     post "/giai-dau/#{id}/manual-award.json", params: { award_key: "encourage", seat: "4" }
-    expect(response.status).to eq(422)
+    expect(response.status).to eq(200)
     post "/giai-dau/#{id}/transition.json", params: { target: "settling", early_confirm: "true" }
     expect(response.status).to eq(200)
     post "/giai-dau/#{id}/transition.json", params: { target: "finished" }
