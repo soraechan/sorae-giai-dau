@@ -414,7 +414,7 @@ export default class TournamentBoard extends Component {
         </div>
         <div class="sorae-detail-grid">
           {{#if this.item.display.rules}}<article class="sorae-panel"><h2>Điều lệ thi đấu</h2><RulesContent @plain={{this.item.rules}} @blocks={{this.item.rules_blocks}} @html={{this.item.rules_html}} /></article>{{/if}}
-          {{#if this.item.display.awards}}<article class="sorae-panel"><h2>Giải thưởng</h2><p class="sorae-pre">{{if this.item.prizes this.item.prizes "Chủ giải chưa công bố."}}</p></article>{{/if}}
+          {{#if this.item.display.awards}}<article class="sorae-panel"><h2>Giải thưởng</h2><RulesContent @plain={{if this.item.prizes this.item.prizes "Chủ giải chưa công bố."}} @html={{this.item.prizes_html}} /></article>{{/if}}
         </div>
 
         {{#if this.item.can_manage}}

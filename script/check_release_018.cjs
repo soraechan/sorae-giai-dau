@@ -44,7 +44,7 @@ assert.ok(live.includes("this.tv?20000:60000")&&live.includes("}, 1000)")&&live.
 assert.ok(directory.includes('view:"public"')&&directory.includes('hidden={{this.preview}}')&&directory.includes('@paused={{this.preview}}'));
 assert.ok(controller.includes('params[:view] != "public"')&&controller.includes('require_manager')&&controller.includes('limit(21)')&&controller.includes('items.first(20)'));
 assert.ok(visibility.includes(':category_rankings')&&visibility.includes('s.delete(:delivered_gifts) unless f["gifts"] && f["gift_history"] && f["gift_stock"]')&&visibility.includes('s.except!(:seat_max_weight_grams, :seat_min_weight_grams) unless f["history"] || f["ranking"]'));
-assert.ok(live.includes('required={{this.lateWeigh}}')&&live.includes('request_key:this.weighKey')&&live.includes('uploadWeighing('));
+assert.ok(live.includes('this.confirmationRequired && !this.lateConfirmed') && live.includes('this.exactCatchRequired && !this.weighCaught')&&live.includes('request_key:this.weighKey')&&live.includes('uploadWeighing('));
 assert.ok(gift.includes('this.formKind==="service"?"gift"')&&gift.includes('name="public_value"')&&gift.includes('sponsor:this.draft.sponsor'));
 assert.ok(css.includes('repeat(auto-fill,minmax(40px,1fr))')&&css.includes('data-state="late"')&&css.includes('data-tone="urgent"')&&css.includes('@media(orientation:portrait)'));
 console.log("PASS 018: local dates, arbitrary duration, reservation, seat states/filter/metrics, units and batches, late weigh, permissions, award/gift indicators, privacy/polling/TV source guards.");

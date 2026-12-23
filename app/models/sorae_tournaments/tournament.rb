@@ -26,6 +26,7 @@ module ::SoraeTournaments
       program_kind == "tournament"
     end
     has_many :change_logs, class_name: "SoraeTournaments::ChangeLog", foreign_key: :tournament_id, dependent: :destroy
+    has_many :upload_references, as: :target, dependent: :destroy
     has_many :media_items, class_name: "SoraeTournaments::Media", foreign_key: :tournament_id, dependent: :destroy
     validates :seat_warning_minutes, numericality: { only_integer: true, greater_than_or_equal_to: 1, less_than_or_equal_to: 180 }
 
@@ -64,7 +65,27 @@ module ::SoraeTournaments
       !live? && status == "open" && starts_at.future?
     end
 
+    # Keep inline native-editor uploads alive through Discourse's orphan cleanup.
+    # The uploader returns a public CDN URL with a SHA1 filename. Never attach a
+    # secure upload or an unrelated digest mentioned only in ordinary prose.
+    after_save :sync_editor_uploads, if: -> {
+      saved_change_to_rules? || saved_change_to_prizes? || saved_change_to_rules_markdown? || saved_change_to_prizes_markdown?
+    }
+
     private
+
+    def sync_editor_uploads
+      raw = [rules_markdown ? rules : nil, prizes_markdown ? prizes : nil].compact.join("\n")
+      short_refs = raw.scan(%r{upload://[a-zA-Z0-9]+(?:\.[a-zA-Z0-9_-]+)?})
+      short_digests = short_refs.filter_map { |ref| ::Upload.sha1_from_short_url(ref) }.uniq
+      digests = (raw.scan(/\b[0-9a-f]{40}\b/i) + short_digests).uniq
+      ids = ::Upload.where(sha1: digests).filter_map do |upload|
+        next if upload.secure?
+        url = Discourse.store.cdn_url(upload.url)
+        upload.id if short_digests.include?(upload.sha1) || raw.include?(url) || raw.include?(upload.url)
+      end
+      ::UploadReference.ensure_exist!(upload_ids: ids, target: self)
+    end
 
     def assign_public_slug
       return if public_slug.present? || starts_at.blank?

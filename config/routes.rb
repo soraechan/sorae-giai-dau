@@ -3,6 +3,7 @@
 SoraeTournaments::Engine.routes.draw do
   get "/" => "tournaments#index"
   get "/list" => "tournaments#index", defaults: { format: :json }
+  post "/editor-image" => "tournaments#editor_image", defaults: { format: :json }
   post "/create" => "tournaments#create", defaults: { format: :json }
   get "/:id" => "tournaments#show", defaults: { format: :json }, constraints: { id: /\d+/ }
   put "/:id" => "tournaments#update", defaults: { format: :json }

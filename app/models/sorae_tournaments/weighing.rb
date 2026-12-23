@@ -17,6 +17,19 @@ module ::SoraeTournaments
     scope :valid_records, -> { where(voided_at: nil) }
     scope :eligible, -> { valid_records.where(qualified: true) }
 
+    # The manager can attest to a window without inventing an exact catch time.
+    def confirmed_window?
+      catch_confirmed_from.present? && catch_confirmed_until.present?
+    end
+
+    def within_catch_window?(start_at, end_at)
+      if confirmed_window?
+        catch_confirmed_from >= start_at && catch_confirmed_until <= end_at
+      else
+        (caught_at || weighed_at).between?(start_at, end_at)
+      end
+    end
+
     after_save do
       if saved_change_to_photo_upload_id?
         ::UploadReference.ensure_exist!(upload_ids: [photo_upload_id].compact, target: self)

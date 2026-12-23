@@ -46,9 +46,9 @@ module ::SoraeTournaments
       data.except!(:available_count, :vacant_count) unless f["available"]
       data.except!(:weigh_count, :weighed_count, :fish_count, :eligible_count, :caught_seat_count, :latest_id, :latest_seat) unless f["fish_count"]
       data.delete(:total_grams) unless f["total_weight"]
-      data.except!(:rules, :rules_blocks, :rules_html) unless f["rules"]
+      data.except!(:rules, :rules_blocks, :rules_html, :rules_markdown) unless f["rules"]
       unless f["awards"]
-        data.except!(:award_mode, :award_biggest, :award_smallest, :award_categories, :awards, :prizes, :biggest, :smallest, :most, :one_award_per_seat, :award_photos)
+        data.except!(:award_mode, :award_biggest, :award_smallest, :award_categories, :awards, :prizes, :prizes_html, :prizes_markdown, :biggest, :smallest, :most, :one_award_per_seat, :award_photos)
         data[:media] = Array(data[:media]).reject { |m| m[:kind] == "award_photo" }
       end
       data.except!(:ranking, :category_rankings, :count_ranking, :results, :ranking_smallest, :qualifying_species, :min_weight_kg) unless f["ranking"]
@@ -56,6 +56,27 @@ module ::SoraeTournaments
       data[:show_biggest] = data[:show_smallest] = false unless f["awards"] || f["ranking"]
       data[:show_most] = false unless f["awards"] || f["ranking"]
       unless f["photos"]
+        # Do not leak image URLs through raw markdown or cooked editor HTML.
+        data[:rules_blocks] = data[:rules_blocks].reject { |b| b["type"] == "image" } if data[:rules_blocks]
+        %i[rules prizes].each do |field|
+          html_key = :"#{field}_html"
+          next unless data[html_key]
+          fragment = Nokogiri::HTML.fragment(data[html_key])
+          fragment.css("img").each { |img| img.ancestors("a").first&.remove }
+          fragment.css("img, picture, video, audio, source, iframe, object, embed, .lightbox-wrapper, .image-wrapper").remove
+          fragment.css("*").each do |node|
+            node.attribute_nodes.each { |attr| node.remove_attribute(attr.name) if attr.name.start_with?("data-") || %w[src srcset style poster].include?(attr.name) }
+          end
+          # Hide links to uploaded or external images, including attachments/lightboxes.
+          fragment.css("a[href]").each do |a|
+            href = a["href"].to_s
+            if href.match?(%r{upload://|/uploads/|/original/|/optimized/|\.(?:png|jpe?g|webp|gif|svg|avif)(?:[?#]|$)}i)
+              a.remove
+            end
+          end
+          data[html_key] = fragment.to_html
+          data.delete(field)
+        end
         data.delete(:award_photos)
         data[:media] = Array(data[:media]).reject { |m| %w[award_photo prize_photo].include?(m[:kind]) }
       end

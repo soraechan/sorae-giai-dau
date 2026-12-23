@@ -26,8 +26,7 @@ module ::SoraeTournaments
         wanted = []
         fish.each do |r|
           break if remaining.zero?
-          at = r.caught_at || r.weighed_at
-          next if at < [p.starts_at, t.starts_at].max || at > cutoff
+          next unless r.within_catch_window?([p.starts_at, t.starts_at].max, cutoff)
           next if own.include?(r.id) || (p.min_weight_grams.positive? && (r.weight_grams.nil? || r.weight_grams < p.min_weight_grams))
           next if p.species.present? && r.species.to_s.strip.downcase != p.species.strip.downcase
           other = (used[r.id] || []) - [p.id]

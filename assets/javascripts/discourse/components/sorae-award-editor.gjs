@@ -19,7 +19,9 @@ const autoKinds = ["biggest", "smallest", "most", "total", "first", "last", "nea
 
 export default class SoraeAwardEditor extends Component {
   @tracked items = [];
-  @tracked newest=null;
+  @tracked addOpen = false;
+  @tracked selectedKind = "biggest";
+  @tracked expandedKeys = [];
   nextId = 0;
 
   constructor(...args) {
@@ -32,8 +34,31 @@ export default class SoraeAwardEditor extends Component {
   get payload() { return JSON.stringify(this.items.map(({target_kg, min_kg, ...row}) => ({...row, target_grams: row.kind === "nearest" ? Math.round(Number(target_kg) * 1000) : null, min_weight_grams: min_kg == null || min_kg === "" ? null : Math.round(Number(min_kg)*1000), priority: row.priority ? Number(row.priority) : null, tie_break: row.tie_break || "earliest"}))); }
   get full() { return this.items.length >= 20; }
   get last() { return this.items.length <= 1; }
+  get orderedItems() {
+    return [...this.items].sort((a,b)=>{
+      const priority=r=>autoKinds.includes(r.kind)?(Number(r.priority)||autoKinds.indexOf(r.kind)+1):100;
+      return priority(a)-priority(b);
+    });
+  }
   get rows() {
-    return this.items.map((row) => ({ ...row, fresh: row.key===this.newest, manual: !autoKinds.includes(row.kind), nearest: row.kind === "nearest", tieLatest: row.tie_break === "latest", tieEarliest: row.tie_break !== "latest" }));
+    const ordered=this.orderedItems;
+    const autoCount=ordered.filter(r=>autoKinds.includes(r.kind)).length;
+    return ordered.map((row,i) => ({ ...row, number:i+1, open:this.expandedKeys.includes(row.key),
+      noUp:i===0||i>=autoCount, noDown:i>=autoCount-1, manual: !autoKinds.includes(row.kind), nearest: row.kind === "nearest", tieLatest: row.tie_break === "latest", tieEarliest: row.tie_break !== "latest" }));
+  }
+  @action toggleAdd(){this.addOpen=!this.addOpen;}
+  @action selectKind(e){this.selectedKind=e.target.value;}
+  @action addSelected(){this.add(this.selectedKind);this.addOpen=false;}
+  @action toggleRow(key){this.expandedKeys=this.expandedKeys.includes(key)?this.expandedKeys.filter(k=>k!==key):[...this.expandedKeys,key];}
+  @action revealInvalid(key){if(!this.expandedKeys.includes(key))this.expandedKeys=[...this.expandedKeys,key];}
+  @action move(key,direction){
+    if(this.args.locked)return;
+    const rows=this.orderedItems, i=rows.findIndex(r=>r.key===key), j=i+direction;
+    if(i<0||j<0||j>=rows.length||!autoKinds.includes(rows[i].kind)||!autoKinds.includes(rows[j].kind))return;
+    [rows[i],rows[j]]=[rows[j],rows[i]];
+    // Keep persisted array order stable; explicit priority changes only when requested.
+    const priorities=new Map(rows.filter(r=>autoKinds.includes(r.kind)).map((r,index)=>[r.key,index+1]));
+    this.items=this.items.map(r=>priorities.has(r.key)?{...r,priority:priorities.get(r.key)}:r);
   }
   get choices() {
     return Object.keys(titles).map((kind) => ({
@@ -48,8 +73,8 @@ export default class SoraeAwardEditor extends Component {
     if (!autoKinds.includes(kind) || this.items.some((r) => r.key === kind)) {
       do { key = (autoKinds.includes(kind) ? kind + "-" : "manual-") + (++this.nextId); } while (this.items.some((r) => r.key === key));
     }
-    this.newest=key;
     this.items = [...this.items, { key, kind, title: titles[kind], prize: "", criteria: "", species: "", target_kg: "" }];
+    this.expandedKeys=[...this.expandedKeys,key];
   }
 
   @action remove(key) {
@@ -68,23 +93,26 @@ export default class SoraeAwardEditor extends Component {
       <input type="hidden" name="award_categories_json" value={{this.payload}} />
       {{#unless @locked}}
         <p class="sorae-note">Chọn nhiều hạng mục trong cùng một giải. Chọn tiêu chí và loại cá riêng cho mỗi hạng mục tự động. Nếu có nhiều loại cá, để trống bộ lọc loại cá chung phía trên.</p>
-        <div class="sorae-award-add">
-          {{#each this.choices as |choice|}}
-            <button class="btn" type="button" disabled={{choice.disabled}} {{on "click" (fn this.add choice.kind)}}>+ {{choice.label}}</button>
-          {{/each}}
-        </div>
+        <button class="btn btn-primary" type="button" disabled={{this.full}} {{on "click" this.toggleAdd}}>+ Thêm hạng mục trao giải</button>
+        {{#if this.addOpen}}<div class="sorae-award-add">
+          <select aria-label="Tiêu chí hạng mục" value={{this.selectedKind}} {{on "change" this.selectKind}}>
+            {{#each this.choices as |choice|}}<option value={{choice.kind}}>{{choice.label}}</option>{{/each}}
+          </select><button class="btn btn-primary" type="button" {{on "click" this.addSelected}}>Thêm</button>
+        </div>{{/if}}
       {{else}}
         <p class="sorae-note">Thể thức đã khóa. Có thể sửa phần thưởng nhưng không đổi danh sách hay tiêu chí hạng mục.</p>
       {{/unless}}
       {{#each this.rows key="key" as |row|}}
-        <details class="sorae-award-edit-row" open={{row.fresh}}><summary>{{if row.title row.title "Giải tùy chỉnh"}} · {{row.prize}}</summary>
+        <article class="sorae-award-edit-row" {{on "invalid" (fn this.revealInvalid row.key) capture=true}}>
           <div class="sorae-award-edit-head">
-            <strong>{{if row.title row.title "Giải tùy chỉnh"}}</strong>
-            <span class="sorae-award-type">{{if row.manual "Chủ hồ xác nhận" "Tự động"}}</span>
-            {{#unless @locked}}
-              <button class="btn" type="button" disabled={{this.last}} {{on "click" (fn this.remove row.key)}}>Bỏ</button>
-            {{/unless}}
+            <div class="sorae-award-row-title"><strong>{{row.number}}. {{if row.title row.title "Giải tùy chỉnh"}}</strong><span>{{if row.prize row.prize "Chưa nhập phần thưởng"}}</span><small class="sorae-award-type">{{if row.manual "Chủ hồ xác nhận" "Tự động"}}</small></div>
+            <div class="sorae-award-row-actions">
+              {{#unless @locked}}{{#unless row.manual}}<button class="btn" type="button" disabled={{row.noUp}} aria-label="Tăng ưu tiên" {{on "click" (fn this.move row.key -1)}}>↑</button><button class="btn" type="button" disabled={{row.noDown}} aria-label="Giảm ưu tiên" {{on "click" (fn this.move row.key 1)}}>↓</button>{{/unless}}{{/unless}}
+              <button class="btn" type="button" {{on "click" (fn this.toggleRow row.key)}}>{{if row.open "Thu gọn" "Sửa"}}</button>
+              {{#unless @locked}}<button class="btn" type="button" disabled={{this.last}} {{on "click" (fn this.remove row.key)}}>Bỏ</button>{{/unless}}
+            </div>
           </div>
+          <div class="sorae-award-fields" hidden={{if row.open false true}}>
             <div class="sorae-form-grid">
               <label>Tên hạng mục
                 <input type="text" required maxlength="100" disabled={{@locked}} value={{row.title}} {{on "input" (fn this.change row.key "title")}} placeholder="Ví dụ: Cá lên sớm nhất" />
@@ -108,7 +136,8 @@ export default class SoraeAwardEditor extends Component {
           <label>Phần thưởng
             <input type="text" maxlength="250" value={{row.prize}} {{on "input" (fn this.change row.key "prize")}} placeholder="Ví dụ: 1.000.000đ hoặc 2 ca câu miễn phí" />
           </label>
-        </details>
+          </div>
+        </article>
       {{/each}}
       {{#unless @locked}}<p class="sorae-note">Tối đa 20 hạng mục. Giải thủ công được xác nhận theo ô khi đang tổng kết hoặc đã trao giải.</p>{{/unless}}
     </fieldset>
