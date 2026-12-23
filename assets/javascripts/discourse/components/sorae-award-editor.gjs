@@ -89,27 +89,17 @@ export default class SoraeAwardEditor extends Component {
 
   <template>
     <fieldset class="sorae-award-editor">
-      <legend>Hạng mục trao giải ({{this.items.length}})</legend>
+      <legend>Hạng mục trao giải ({{this.items.length}}/20)</legend>
       <input type="hidden" name="award_categories_json" value={{this.payload}} />
-      {{#unless @locked}}
-        <p class="sorae-note">Chọn nhiều hạng mục trong cùng một giải. Chọn tiêu chí và loại cá riêng cho mỗi hạng mục tự động. Nếu có nhiều loại cá, để trống bộ lọc loại cá chung phía trên.</p>
-        <button class="btn btn-primary" type="button" disabled={{this.full}} {{on "click" this.toggleAdd}}>+ Thêm hạng mục trao giải</button>
-        {{#if this.addOpen}}<div class="sorae-award-add">
-          <select aria-label="Tiêu chí hạng mục" value={{this.selectedKind}} {{on "change" this.selectKind}}>
-            {{#each this.choices as |choice|}}<option value={{choice.kind}}>{{choice.label}}</option>{{/each}}
-          </select><button class="btn btn-primary" type="button" {{on "click" this.addSelected}}>Thêm</button>
-        </div>{{/if}}
-      {{else}}
-        <p class="sorae-note">Thể thức đã khóa. Có thể sửa phần thưởng nhưng không đổi danh sách hay tiêu chí hạng mục.</p>
-      {{/unless}}
+      {{#if @locked}}<p class="sorae-note">Thể thức đã khóa; chỉ sửa nội dung phần thưởng.</p>{{else if @singleAward}}<p class="sorae-note">Xét giải từ trên xuống theo thứ tự ưu tiên.</p>{{/if}}
       {{#each this.rows key="key" as |row|}}
         <article class="sorae-award-edit-row" {{on "invalid" (fn this.revealInvalid row.key) capture=true}}>
           <div class="sorae-award-edit-head">
-            <div class="sorae-award-row-title"><strong>{{row.number}}. {{if row.title row.title "Giải tùy chỉnh"}}</strong><span>{{if row.prize row.prize "Chưa nhập phần thưởng"}}</span><small class="sorae-award-type">{{if row.manual "Chủ hồ xác nhận" "Tự động"}}</small></div>
+            <span class="sorae-award-order">{{row.number}}</span><div class="sorae-award-row-title"><strong>{{if row.title row.title "Giải tùy chỉnh"}}</strong><span>{{if row.prize row.prize "Chưa nhập phần thưởng"}}</span><small class="sorae-award-type">{{if row.manual "Chủ hồ xác nhận" "Tự động"}}</small></div>
             <div class="sorae-award-row-actions">
               {{#unless @locked}}{{#unless row.manual}}<button class="btn" type="button" disabled={{row.noUp}} aria-label="Tăng ưu tiên" {{on "click" (fn this.move row.key -1)}}>↑</button><button class="btn" type="button" disabled={{row.noDown}} aria-label="Giảm ưu tiên" {{on "click" (fn this.move row.key 1)}}>↓</button>{{/unless}}{{/unless}}
-              <button class="btn" type="button" {{on "click" (fn this.toggleRow row.key)}}>{{if row.open "Thu gọn" "Sửa"}}</button>
-              {{#unless @locked}}<button class="btn" type="button" disabled={{this.last}} {{on "click" (fn this.remove row.key)}}>Bỏ</button>{{/unless}}
+              <button class="btn" type="button" aria-label={{if row.open "Thu gọn hạng mục" "Sửa hạng mục"}} title={{if row.open "Thu gọn" "Sửa"}} {{on "click" (fn this.toggleRow row.key)}}>{{if row.open "−" "✎"}}</button>
+              {{#unless @locked}}<button class="btn sorae-award-remove" type="button" aria-label="Xóa hạng mục" title="Xóa" disabled={{this.last}} {{on "click" (fn this.remove row.key)}}>×</button>{{/unless}}
             </div>
           </div>
           <div class="sorae-award-fields" hidden={{if row.open false true}}>
@@ -139,7 +129,14 @@ export default class SoraeAwardEditor extends Component {
           </div>
         </article>
       {{/each}}
-      {{#unless @locked}}<p class="sorae-note">Tối đa 20 hạng mục. Giải thủ công được xác nhận theo ô khi đang tổng kết hoặc đã trao giải.</p>{{/unless}}
+      {{#unless @locked}}
+        {{#if this.addOpen}}<div class="sorae-award-add">
+          <label>Tiêu chí hạng mục<select aria-label="Tiêu chí hạng mục" value={{this.selectedKind}} {{on "change" this.selectKind}}>
+            {{#each this.choices as |choice|}}<option value={{choice.kind}}>{{choice.label}}</option>{{/each}}
+          </select></label><button class="btn btn-primary" type="button" {{on "click" this.addSelected}}>Thêm</button>
+        </div>{{/if}}
+        <button class="btn sorae-award-add-button" type="button" disabled={{this.full}} {{on "click" this.toggleAdd}}>{{if this.addOpen "Hủy thêm" "+ Thêm hạng mục trao giải"}}</button>
+      {{/unless}}
     </fieldset>
   </template>
 }

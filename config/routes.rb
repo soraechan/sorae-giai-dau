@@ -27,6 +27,7 @@ SoraeTournaments::Engine.routes.draw do
   post "/:id/manual-award" => "tournaments#manual_award", defaults: { format: :json }
   post "/:id/seat-status" => "tournaments#seat_status", defaults: { format: :json }
   post "/:id/live-count" => "tournaments#live_count", defaults: { format: :json }
+  post "/:id/requalify" => "tournaments#requalify", defaults: { format: :json }
   post "/:id/weighings" => "tournaments#weigh", defaults: { format: :json }
   put "/:id/weighings/:weighing_id" => "tournaments#correct_weighing", defaults: { format: :json }
   post "/:id/weighings/:weighing_id/void" => "tournaments#void_weighing", defaults: { format: :json }

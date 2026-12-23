@@ -51,7 +51,7 @@ export const draftForm = modifier((form,[scope,key,always=false])=>{
   restore.type="button";restore.className="btn btn-small";restore.textContent="Khôi phục bản nháp";
   const discard=document.createElement("button");
   discard.type="button";discard.className="btn btn-small";discard.textContent="Xóa bản nháp";
-  status.append(message,restore,discard);form.append(status);
+  status.append(message,restore,discard);(form.querySelector("[data-sorae-draft-slot]") || form).append(status);
   function show(text, canRestore=false, canDiscard=false) {
     message.textContent=text;restore.hidden=!canRestore;discard.hidden=!canDiscard;
     status.hidden=!text && !canRestore && !canDiscard;

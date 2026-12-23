@@ -28,7 +28,7 @@ module ::SoraeTournaments
           break if remaining.zero?
           next unless r.within_catch_window?([p.starts_at, t.starts_at].max, cutoff)
           next if own.include?(r.id) || (p.min_weight_grams.positive? && (r.weight_grams.nil? || r.weight_grams < p.min_weight_grams))
-          next if p.species.present? && r.species.to_s.strip.downcase != p.species.strip.downcase
+          next if !SpeciesMatch.allowed?(p.species, r.species)
           other = (used[r.id] || []) - [p.id]
           next if other.any? && (!p.stackable || (other & nonstack).any?)
           next if p.seat_limit && seat_counts.fetch(r.seat, 0) >= p.seat_limit

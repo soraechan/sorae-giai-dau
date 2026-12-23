@@ -1,0 +1,47 @@
+// View-model and source regression checks. Rails request specs and Glimmer runtime require Discourse.
+const fs=require("node:fs"),path=require("node:path"),assert=require("node:assert/strict");
+const root=path.resolve(__dirname,".."),dir=path.join(root,"assets/javascripts/discourse/components");
+const source=n=>fs.readFileSync(path.join(dir,n),"utf8");
+const read=n=>fs.readFileSync(path.join(root,n),"utf8");
+function load(file,name,extra={}){
+  const code=source(file).replace(/^import .*$/gm,"").replace(/<template>[\s\S]*?<\/template>/g,"").replace(/@(tracked|action)\s+/g,"").replace("export default class","class");
+  const Component=class{constructor(args){this.args=args;}willDestroy(){}};
+  return new Function("Component",...Object.keys(extra),code+";return "+name+";")(Component,...Object.values(extra));
+}
+const Form=load("sorae-giai-dau-form.gjs","TournamentForm"), f=new Form({});
+assert.equal(f.pageTitle,"Tạo giải đấu mới");assert.equal(f.warningMinutes,"30");assert.equal(f.recordingMode,"flexible");
+f.chooseKind({target:{type:"radio",checked:true,value:"event"}});assert.equal(f.pageTitle,"Tạo sự kiện mới");
+f.chooseKind({target:{type:"radio",checked:false,value:"daily"}});assert.equal(f.programKind,"event");
+f.restoreDraft({detail:{program_kind:"daily",recording_mode:"count",seat_warning_minutes:"15",one_award_per_seat:"false"}});
+assert.equal(f.programKind,"daily");assert.equal(f.recordingMode,"count");assert.equal(f.warningChoices.find(c=>c.active).n,15);assert.equal(f.multipleAwards,true);
+f.chooseRecording({target:{type:"radio",checked:false,value:"weight"}});assert.equal(f.recordingMode,"count");
+const existing=new Form({item:{mode:"registered",recording_mode:"weight",program_kind:"tournament",seat_warning_minutes:60,can_edit_full:true}});
+assert.equal(existing.isRegistered,true);assert.equal(existing.warningMinutes,"60");assert.equal(existing.recordingMode,"weight");
+const form=source("sorae-giai-dau-form.gjs");
+assert.ok(!form.includes("sorae-create-advanced"));assert.ok(!form.includes("Lệ phí chỉ là thông tin; plugin"));
+assert.ok(form.includes('name="recording_mode"')&&form.includes('name="program_kind"')&&form.includes('value="registered"'));
+assert.ok(form.indexOf("data-sorae-draft-slot")<form.indexOf("sorae-publish-actions"));
+const Live=load("sorae-live-board.gjs","LiveBoard");
+const board=Object.create(Live.prototype);Object.assign(board,{args:{},data:{competition:true,can_manage:true,display:{awards:true,ranking:true},qualifying_species:" Cá Chép, Cá Trắm Đen ",awards:[{species:"cá chép"}],gifts:[{species:"Cá rô; Cá trắm đen"}]}});
+assert.equal(board.defaultSpecies,"");assert.deepEqual(board.speciesOptions,["cá chép","Cá trắm đen","Cá rô"]);
+board.data.qualifying_species="Cá chép";assert.equal(board.defaultSpecies,"Cá chép");
+assert.equal(board.journalStatus({qualified:true}).statusTone,"verified");
+assert.equal(board.journalStatus({qualified:false,qualification_note:"Chờ cân để xét điều kiện"}).statusTone,"pending");
+assert.equal(board.journalStatus({qualified:false,qualification_note:"Chưa cân, không xác định được trọng lượng tối thiểu"}).statusTone,"pending");
+assert.equal(board.journalStatus({qualified:false,qualification_note:"Không thuộc loại cá tính giải"}).statusTone,"neutral");
+board.data.competition=false;assert.equal(board.journalStatus({qualified:true}).statusText,"✓ Đã ghi nhận");
+assert.ok(!source("sorae-live-board.gjs").includes("this.quantityChoices")&&!source("sorae-live-board.gjs").includes("this.quickQuantity"));
+const Gifts=load("sorae-gifts.gjs","Gifts");
+const gifts=new Gifts({data:{id:1,gifts:[{id:1,stock:300,allocated:35,remaining:265,delivered:30,pending_approval:2,pending_delivery:3,grants:[{id:1,delivered:true},{id:2,delivered:true},{id:3,approved:false},{id:4,approved:true}]},{id:2,stock:null,grants:[]}]}});
+assert.equal(gifts.gifts[0].pendingTotal,5);assert.equal(gifts.gifts[0].remaining,265);assert.deepEqual(gifts.gifts[0].latestGrants.map(g=>g.id),[4,3,2]);assert.equal(gifts.gifts[1].limitedStock,false);
+gifts.toggleLogs(1);assert.equal(gifts.gifts[0].latestGrants.length,4);
+gifts.togglePanel(1,"deliver");assert.equal(gifts.gifts[0].showDelivery,true);assert.equal(gifts.gifts[1].showDelivery,false);
+assert.equal(gifts.gifts[0].pendingGrants.length,2);
+const ctrl=read("app/controllers/sorae_tournaments/tournaments_controller.rb"),matcher=read("app/models/sorae_tournaments/species_match.rb"),allocation=read("app/models/sorae_tournaments/gift_allocation.rb"),visibility=read("app/models/sorae_tournaments/visibility.rb");
+assert.ok(ctrl.includes("SpeciesMatch.allowed?(t.qualifying_species, species)")&&ctrl.includes("SpeciesMatch.allowed?(species, r.species)")&&ctrl.includes("SpeciesMatch.allowed?(primary[\"species\"], r.species)")&&ctrl.includes("SpeciesMatch.allowed?(c[\"species\"], r.species)"));
+assert.ok(matcher.includes("unicode_normalize(:nfc)")&&matcher.includes("list.include?(names(species).first)")&&allocation.includes("SpeciesMatch.allowed?(p.species, r.species)"));
+assert.ok(ctrl.includes(":correct_weighing, :requalify")&&ctrl.includes('t.weighings.valid_records.find_each')&&ctrl.includes('params[:confirm] == "true"'));
+assert.ok(ctrl.includes('stock >= p.grants.count')&&ctrl.includes("p.stock + delta <= 10000")&&ctrl.includes("previous.after_data[\"stock_delta\"] == delta"));
+assert.ok(ctrl.includes('}.merge(manage ? {\n          can_edit: grants.empty?')&&visibility.includes('r.except!(:qualified, :qualification_note)'));
+assert.ok(source("sorae-gifts.gjs").includes("{{#if @manage}}")&&source("sorae-gifts.gjs").includes("gift.latestGrants"));
+console.log("PASS 020: recording/award radio + draft restoration, mode preservation, count controls, species suggestions, journal states, gift view model, stock/repair and privacy source guards.");

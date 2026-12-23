@@ -53,6 +53,9 @@ module ::SoraeTournaments
       end
       data.except!(:ranking, :category_rankings, :count_ranking, :results, :ranking_smallest, :qualifying_species, :min_weight_kg) unless f["ranking"]
       data.except!(:history, :latest_id, :latest_seat) unless f["history"]
+      unless f["ranking"] || f["awards"]
+        Array(data[:history]).each { |r| r.except!(:qualified, :qualification_note) }
+      end
       data[:show_biggest] = data[:show_smallest] = false unless f["awards"] || f["ranking"]
       data[:show_most] = false unless f["awards"] || f["ranking"]
       unless f["photos"]

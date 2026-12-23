@@ -3,6 +3,7 @@ import Component from "@glimmer/component";
 import { tracked } from "@glimmer/tracking";
 import { action } from "@ember/object";
 import { on } from "@ember/modifier";
+import { fn } from "@ember/helper";
 import AwardEditor from "./sorae-award-editor";
 import NativeEditor from "./sorae-native-editor";
 import RulesContent from "./sorae-rules-content";
@@ -20,6 +21,7 @@ export default class TournamentForm extends Component {
     if(typeof f.prizes==="string")this.prizes=f.prizes;
     this.rulesEdited=f.rules_markdown==="true";
     this.prizesEdited=f.prizes_markdown==="true";
+    if(typeof f.seat_warning_minutes==="string")this.warningMinutes=f.seat_warning_minutes;
     if(typeof f.one_award_per_seat==="string")this.oneAwardChoice=f.one_award_per_seat!=="false";
     else if(typeof f.one_award_per_seat==="boolean")this.oneAwardChoice=f.one_award_per_seat;
     try{if(f.award_categories_json)this.restoredAwards=JSON.parse(f.award_categories_json);if(f.rules_editor_json){const blocks=JSON.parse(f.rules_editor_json);this.markdown=this.legacyMarkdown(blocks);this.rulesEdited=true;}this.restoreVersion++;}catch{ /* malformed draft */ }
@@ -29,7 +31,7 @@ export default class TournamentForm extends Component {
   get countMode(){return this.recordingMode==="count";}
   get flexibleMode(){return this.recordingMode==="flexible";}
   get weightMode(){return !this.countMode && !this.flexibleMode;}
-  @action chooseRecording(e){this.recordingMode=e.target.value;}
+  @action chooseRecording(e){if(e.target.type!=="radio"||e.target.checked)this.recordingMode=e.target.value;}
   @tracked rulesBusy = false;
   @tracked prizesBusy = false;
   @tracked rulesEdited = false;
@@ -40,7 +42,7 @@ export default class TournamentForm extends Component {
   @tracked markdown = "";
   @action changeMarkdown(value) { if(this.markdown!==value){this.markdown=value;this.rulesEdited=true;} }
   @action changePrizes(value) { if(this.prizes!==value){this.prizes=value;this.prizesEdited=true;} }
-  @action setOneAward(e){this.oneAwardChoice=e.target.value==="true";}
+  @action setOneAward(e){if(e.target.type!=="radio"||e.target.checked)this.oneAwardChoice=e.target.value==="true";}
   get singleAward(){return this.oneAwardChoice;}
   get multipleAwards(){return !this.oneAwardChoice;}
   get legacyRules(){return this.item.rules_blocks?.length>0;}
@@ -58,13 +60,20 @@ export default class TournamentForm extends Component {
       return value;
     }).filter(Boolean).join("\n\n");
   }
-  @action chooseKind(event) { this.programKind = event.target.value; }
+  @action chooseKind(event) { if(event.target.type!=="radio"||event.target.checked)this.programKind = event.target.value; }
+  get pageTitle(){const kind=!this.isLive||this.competition?"giải đấu":this.eventKind?"sự kiện":"chương trình câu";return this.args.item?"Chỉnh sửa "+kind:"Tạo "+kind+" mới";}
+  get submitTitle(){return this.args.item?"Lưu thay đổi":this.competition?"Công bố giải đấu":"Công bố chương trình";}
+  @tracked warningMinutes="30";
+  @action setWarning(e){this.warningMinutes=e.target.value;}
+  get warningChoices(){return [10,15,30,60].map(n=>({n,active:Number(this.warningMinutes)===n}));}
+  @action quickWarning(n,e){const input=e.currentTarget.closest("form")?.elements.namedItem("seat_warning_minutes");if(input){input.value=String(n);input.dispatchEvent(new Event("input",{bubbles:true}));}}
+  get kinds(){return [{value:"tournament",icon:"🏆",title:"Giải đấu",desc:"Thi đấu, xếp hạng và trao giải"},{value:"event",icon:"🎁",title:"Sự kiện",desc:"Rung, tặng quà, không xếp hạng"},{value:"daily",icon:"🐟",title:"Câu thường ngày",desc:"Quản lý ô câu và ca câu"}].map(k=>({...k,checked:this.programKind===k.value}));}
+  get recordingChoices(){return [{value:"flexible",title:"Kết hợp báo cá và cân cá",desc:"Có thể báo cá chưa cân"},{value:"weight",title:"Bắt buộc cân cá",desc:"Cân từng con"},{value:"count",title:"Chỉ đếm số lượng cá",desc:"Không cần cân"}].map(k=>({...k,checked:this.recordingMode===k.value}));}
   get competition() { return !this.isLive || this.programKind === "tournament"; }
   get eventKind() { return this.programKind === "event"; }
   get dailyKind() { return this.programKind === "daily"; }
   get savingDisabled() { return this.rulesBusy || this.prizesBusy || this.args.busy; }
   @action submitForm(e){if(this.savingDisabled){e.preventDefault();return;}this.args.onSave(e);}
-  @action revealAdvanced(e){const detail=e.target.closest("details");if(detail)detail.open=true;}
   @action setRuleBusy(value) { this.rulesBusy = value; }
   @action setPrizesBusy(value) { this.prizesBusy = value; }
 
@@ -76,6 +85,7 @@ export default class TournamentForm extends Component {
     this.markdown = this.legacyRules ? this.legacyMarkdown(this.item.rules_blocks) : (this.item.rules || "");
     this.prizes = this.item.prizes || "";
     this.oneAwardChoice = this.item.one_award_per_seat !== false;
+    this.warningMinutes=String(this.item.seat_warning_minutes || 30);
   }
 
   get item() {
@@ -97,8 +107,8 @@ export default class TournamentForm extends Component {
 
   <template>
     <form class="sorae-form sorae-one-page-form" {{draftForm this.draftScope "event-edit" true}} {{on "sorae-restore" this.restoreDraft}} {{on "submit" this.submitForm}}>
-      <h2>{{if @item "Chỉnh sửa giải đấu" "Tạo giải đấu mới"}}</h2>
-      <section class="sorae-create-section"><h3>Thông tin chung</h3>
+      <h2 class="sorae-create-title">{{this.pageTitle}}</h2>
+      <section class="sorae-create-section sorae-create-general">
       {{#if this.limited}}
         <p class="sorae-note">Bạn có thể sửa tên, thông tin hiển thị, giải thưởng và điều lệ có định dạng và ảnh. Thể thức đã khóa không thay đổi.</p>
         {{#if this.canEditSchedule}}
@@ -109,30 +119,30 @@ export default class TournamentForm extends Component {
       {{else}}
       <label>Chế độ tổ chức
         <select name="mode" disabled={{this.prizesBusy}} {{on "change" this.chooseMode}}>
-          <option value="live" selected={{this.isLive}}>Giải câu trực tiếp – Chủ hồ điều hành theo số ô</option>
-          <option value="registered" selected={{this.isRegistered}}>Giải đăng ký tài khoản – bốc thăm, tổng trọng lượng</option>
+          <option value="live" selected={{this.isLive}}>Trực tiếp – quản lý theo ô câu</option>
+          <option value="registered" selected={{this.isRegistered}}>Đăng ký tài khoản – bốc thăm</option>
         </select>
       </label>
-      <p class="sorae-note">{{if this.isLive "Chủ hồ tự cập nhật số suất đã đặt và từng lượt cân. Cần thủ chỉ xem, không cần tài khoản để tham gia." "Cần thủ đăng ký trên Sorae; chủ hồ duyệt, bốc thăm và chấm điểm."}}</p>
       {{/if}}
       {{#if this.isLive}}{{#unless this.limited}}
-        <label>Loại chương trình<select name="program_kind" disabled={{this.prizesBusy}} {{on "change" this.chooseKind}}>
-          <option value="tournament" selected={{this.competition}}>Giải đấu có xếp hạng</option>
-          <option value="event" selected={{this.eventKind}}>Sự kiện Rung / tặng quà</option>
-          <option value="daily" selected={{this.dailyKind}}>Quản lý hồ theo ngày</option>
-        </select></label>
+        <fieldset class="sorae-choice-field"><legend>Loại chương trình</legend>
+          <div class="sorae-kind-choices">{{#each this.kinds as |kind|}}
+            <label class="sorae-choice" data-selected={{kind.checked}}><input type="radio" name="program_kind" value={{kind.value}} checked={{kind.checked}} disabled={{this.prizesBusy}} {{on "change" this.chooseKind}} /><span class="sorae-choice-icon" aria-hidden="true">{{kind.icon}}</span><span class="sorae-choice-text"><strong>{{kind.title}}</strong><small>{{kind.desc}}</small></span></label>
+          {{/each}}</div>
+        </fieldset>
       {{/unless}}{{/if}}
-      <label>Tên giải / chương trình
+      <h3>Thông tin chung</h3>
+      <label>{{if this.competition "Tên giải đấu" "Tên chương trình"}} *
         <input name="title" value={{this.item.title}} required maxlength="140" placeholder="Ví dụ: Săn chép – Cá to cá nhỏ" />
       </label>
       <div class="sorae-form-grid">
-        <label>Tên hồ câu<input name="pond_name" value={{this.item.pond_name}} required maxlength="140" placeholder="Ví dụ: Hồ câu Chí Kiên" /></label>
-        <label>Địa chỉ hồ câu<input name="address" value={{this.item.address}} required maxlength="250" /></label>
-        <label>Hình thức câu
+        <label>Tên hồ câu *<input name="pond_name" value={{this.item.pond_name}} required maxlength="140" placeholder="Ví dụ: Hồ câu Chí Kiên" /></label>
+        <label>Địa chỉ hồ câu *<input name="address" value={{this.item.address}} required maxlength="250" /></label>
+        <label>Hình thức câu *
           <input name="fishing_type" value={{this.item.fishing_type}} required maxlength="80" placeholder="Câu đài, câu lure, ..." />
         </label>
         {{#if this.canEditSchedule}}
-        <label>{{if this.isLive "Tổng số ô câu" "Số cần thủ tối đa"}}
+        <label>{{if this.isLive "Tổng số ô câu" "Số cần thủ tối đa"}} *
           <input type="number" name="capacity" min="1" max="500" step="1" value={{this.item.capacity}} required />
         </label>
         {{/if}}
@@ -153,42 +163,32 @@ export default class TournamentForm extends Component {
       </section>
       {{#if this.isLive}}
         <section class="sorae-create-section"><h3>Cách ghi nhận cá</h3>
-        {{#unless this.limited}}<label>Cách ghi nhận cá<select name="recording_mode" {{on "change" this.chooseRecording}}>
-          <option value="weight" selected={{this.weightMode}}>Bắt buộc cân từng con (như bản cũ)</option>
-          <option value="count" selected={{this.countMode}}>Chỉ đếm số lượng, không cân</option>
-          <option value="flexible" selected={{this.flexibleMode}}>Kết hợp: có thể báo cá chưa cân</option>
-        </select></label>
-        {{#if this.countMode}}<p class="sorae-note">Chỉ chọn hạng mục không cần cân (nhiều cá, đầu/cuối, tùy chỉnh). Bỏ hạng mục theo trọng lượng nếu có.</p>{{/if}}
-        {{#if this.flexibleMode}}<p class="sorae-note">Cá chưa cân chỉ đủ điều kiện cho hạng mục không yêu cầu trọng lượng. Có thể đính chính để bổ sung cân sau.</p>{{/if}}{{/unless}}
-        <details class="sorae-create-advanced" {{on "invalid" this.revealAdvanced capture=true}}><summary>Thiết lập nâng cao</summary>
-        <label>Cảnh báo hết ca trước (phút)
-          <input type="number" min="1" max="180" name="seat_warning_minutes" value={{if this.item.seat_warning_minutes this.item.seat_warning_minutes 30}} required />
-        </label>
-        {{#if this.competition}}
-        <div class="sorae-form-grid">
-          {{#unless this.limited}}
-          <label>Loại cá tính giải (để trống = mọi loại)
-            <input name="qualifying_species" maxlength="80" value={{this.item.qualifying_species}} placeholder="Ví dụ: Cá chép" />
-          </label>
-          <label>Trọng lượng tối thiểu (kg, 0 = không giới hạn)
-            <input name="min_weight_kg" type="number" min="0" max="1000" step="0.001" disabled={{this.countMode}} value={{if this.countMode "0" (if this.item.min_weight_kg this.item.min_weight_kg "0")}} />
-          </label>
-          {{/unless}}
-        </div>
-        {{/if}}
-        {{#unless this.limited}}<label class="sorae-checkbox"><input name="photo_required" type="checkbox" value="true" checked={{this.item.photo_required}} /> Bắt buộc có ảnh xác nhận mỗi lần báo cá</label>{{/unless}}
-        </details></section>
+        {{#unless this.limited}}
+          <fieldset class="sorae-choice-field sorae-recording-choices"><legend class="sorae-sr-only">Cách ghi nhận cá</legend>
+            {{#each this.recordingChoices as |choice|}}<label class="sorae-choice" data-selected={{choice.checked}}><input type="radio" name="recording_mode" value={{choice.value}} checked={{choice.checked}} {{on "change" this.chooseRecording}} /><span class="sorae-choice-text"><strong>{{choice.title}}</strong><small>{{choice.desc}}</small></span></label>{{/each}}
+          </fieldset>
+          {{#if this.countMode}}<p class="sorae-note">Chỉ chọn hạng mục không yêu cầu cân.</p>{{/if}}
+          {{#if this.competition}}
+            <h4>Điều kiện tính giải</h4>
+            <div class="sorae-form-grid">
+              <label>Loại cá tính giải<input name="qualifying_species" maxlength="80" value={{this.item.qualifying_species}} placeholder="Ví dụ: Cá chép, Cá trắm đen" /><small>Để trống = mọi loại. Tách các loại bằng dấu phẩy.</small></label>
+              <label>Trọng lượng tối thiểu <span class="sorae-unit-field"><input name="min_weight_kg" type="number" min="0" max="1000" step="0.001" disabled={{this.countMode}} value={{if this.countMode "0" (if this.item.min_weight_kg this.item.min_weight_kg "0")}} /><span>kg</span></span><small>0 = không giới hạn.</small></label>
+            </div>
+          {{/if}}
+        {{else}}<p class="sorae-note">Thể thức ghi nhận cá đã khóa.</p>{{/unless}}
+        <h4>Quản lý ca câu</h4>
+        <label>Cảnh báo trước khi hết ca <span class="sorae-unit-field"><input type="number" min="1" max="180" name="seat_warning_minutes" value={{this.warningMinutes}} required {{on "input" this.setWarning}} /><span>phút</span></span></label>
+        <div class="sorae-warning-choices">{{#each this.warningChoices as |choice|}}<button type="button" class="btn" aria-pressed={{choice.active}} {{on "click" (fn this.quickWarning choice.n)}}>{{choice.n}} phút</button>{{/each}}</div>
+        {{#unless this.limited}}<label class="sorae-checkbox"><input name="photo_required" type="checkbox" value="true" checked={{this.item.photo_required}} /> Bắt buộc có ảnh khi báo cá</label>{{/unless}}
+        </section>
         {{#if this.competition}}<section class="sorae-create-section"><h3>Giải thưởng</h3>
-        {{#unless this.limited}}<label>Quy tắc nhận giải
-          <select name="one_award_per_seat" {{on "change" this.setOneAward}}>
-            <option value="true" selected={{this.singleAward}}>Mỗi ô chỉ nhận một giải chính</option>
-            <option value="false" selected={{this.multipleAwards}}>Một ô có thể nhận nhiều giải</option>
-          </select>
-        </label><p class="sorae-note">Nếu mỗi ô chỉ nhận một giải chính, xét theo thứ tự ưu tiên dưới đây. Rung và quà tặng xét riêng.</p>{{/unless}}
-        {{#each this.editorKeys key="@identity" as |version|}}<AwardEditor @categories={{this.awardConfig}} @locked={{this.limited}} />{{/each}}
-        <p class="sorae-note">Cá có cân báo từng con. Cá không cân có thể báo nhiều con cùng lúc. Hạng mục có thể đặt ngưỡng cân riêng; để trống sẽ theo ngưỡng chung.</p>
+        {{#unless this.limited}}<fieldset class="sorae-choice-field sorae-recording-choices"><legend>Quy tắc nhận giải</legend>
+          <label class="sorae-choice" data-selected={{this.singleAward}}><input type="radio" name="one_award_per_seat" value="true" checked={{this.singleAward}} {{on "change" this.setOneAward}} />Mỗi ô chỉ nhận một giải chính</label>
+          <label class="sorae-choice" data-selected={{this.multipleAwards}}><input type="radio" name="one_award_per_seat" value="false" checked={{this.multipleAwards}} {{on "change" this.setOneAward}} />Một ô có thể nhận nhiều giải</label>
+        </fieldset>{{/unless}}
+        {{#each this.editorKeys key="@identity" as |version|}}<AwardEditor @categories={{this.awardConfig}} @locked={{this.limited}} @singleAward={{this.singleAward}} />{{/each}}
+        <p class="sorae-note">Rung và quà tặng xét riêng.</p>
         </section>{{/if}}
-        <p class="sorae-note">Thiết lập Rung và quà tặng trong trang điều hành sau khi lưu.</p>
       {{else}}
         <p class="sorae-note">Xếp hạng theo tổng trọng lượng cá (gram), sau đó theo số cá; bằng cả hai chỉ số thì đồng hạng.</p>
       {{/if}}
@@ -208,10 +208,10 @@ export default class TournamentForm extends Component {
         <input type="hidden" name="rules" value={{this.rulesValue}} />
         <input type="hidden" name="rules_markdown" value={{this.rulesMarkdownFlag}} />
       </section>
-      <p class="sorae-note">Lệ phí chỉ là thông tin; plugin chưa xử lý thanh toán. Thể thức tính điểm được khóa khi bắt đầu. Có thể sửa thông tin hiển thị khi đang thi đấu và sau khi kết thúc. Đường dẫn đã chia sẻ không đổi.</p>
-      <div class="sorae-actions">
-        <button type="submit" class="btn btn-primary" disabled={{this.savingDisabled}}>{{if @item "Lưu thay đổi" "Công bố giải đấu"}}</button>
+      <div data-sorae-draft-slot></div>
+      <div class="sorae-actions sorae-publish-actions">
         <button type="button" class="btn" {{on "click" @onCancel}} disabled={{this.savingDisabled}}>Quay lại</button>
+        <button type="submit" class="btn btn-primary" disabled={{this.savingDisabled}}>{{this.submitTitle}}</button>
       </div>
     </form>
   </template>

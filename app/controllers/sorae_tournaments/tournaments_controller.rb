@@ -13,9 +13,9 @@ module ::SoraeTournaments
     requires_login except: [:index, :show, :slug_show, :pond_tournament]
     before_action :privacy_headers
     before_action :load_tournament, except: [:index, :create, :slug_show, :restore, :editor_image]
-    before_action :require_manager, only: [:destroy, :update, :update_info, :add_media, :remove_media, :decision, :result, :transition, :draw, :live_count, :weigh, :void_weighing, :correct_weighing, :seat_status, :manual_award, :copy, :gift_program, :gift_deliver, :report, :recurrence, :privacy, :spontaneous_gift]
+    before_action :require_manager, only: [:destroy, :update, :update_info, :add_media, :remove_media, :decision, :result, :transition, :draw, :live_count, :weigh, :void_weighing, :correct_weighing, :requalify, :seat_status, :manual_award, :copy, :gift_program, :gift_deliver, :report, :recurrence, :privacy, :spontaneous_gift]
     before_action :require_registered_mode, only: [:register, :withdraw, :decision, :result, :draw]
-    before_action :require_live_mode, only: [:live_count, :weigh, :void_weighing, :correct_weighing, :seat_status, :manual_award, :gift_program, :gift_deliver, :report, :recurrence, :spontaneous_gift]
+    before_action :require_live_mode, only: [:live_count, :weigh, :void_weighing, :correct_weighing, :requalify, :seat_status, :manual_award, :gift_program, :gift_deliver, :report, :recurrence, :spontaneous_gift]
     before_action :require_active_user, except: [:index, :show, :slug_show, :pond_tournament]
     rescue_from ActiveRecord::RecordInvalid, with: :validation_error
     rescue_from ArgumentError, with: :invalid_value
@@ -679,6 +679,27 @@ module ::SoraeTournaments
       success
     end
 
+    # Explicit repair for legacy records; no data mutation on public GET or upgrade.
+    def requalify
+      with_visible_tournament_lock do
+        t = @tournament
+        check!(%w[running settling].include?(t.status), "Chỉ xét lại khi đang thi đấu hoặc tổng kết. Giải đã công bố cần mở lại trước.")
+        check!(params[:confirm] == "true", "Hãy xác nhận xét lại điều kiện.")
+        changed = 0
+        t.weighings.valid_records.find_each do |r|
+          note = record_qualification_note(t, r)
+          next if r.qualified == note.nil? && r.qualification_note == note
+          before = snapshot_weighing(r)
+          r.update!(qualified: note.nil?, qualification_note: note)
+          log_change!(t, "Xét lại điều kiện lượt cá ##{r.id}", before, snapshot_weighing(r), "Chủ hồ xác nhận xét lại theo bộ lọc loại cá.")
+          changed += 1
+        end
+        reconcile_manual_awards!(t)
+        GiftAllocation.refresh!(t)
+        render json: { success: true, affected: changed }
+      end
+    end
+
     def gift_program
       with_visible_tournament_lock do
         t = @tournament
@@ -694,11 +715,32 @@ module ::SoraeTournaments
         elsif params[:operation] == "stop"
           check!(p.persisted?, "Không tìm thấy chương trình.")
           p.update!(stopped_at: p.stopped_at || Time.current)
+        elsif params[:operation] == "add_stock"
+          check!(p.persisted? && !p.stock.nil?, "Chỉ bổ sung số lượng cho chương trình giới hạn quà.")
+          delta = parse_number(params[:stock_delta])
+          key = params[:request_key].to_s
+          check!(/\A[a-zA-Z0-9-]{16,64}\z/.match?(key), "Mã bổ sung quà không hợp lệ.")
+          action = "Bổ sung số lượng quà ##{p.id}"
+          previous = t.change_logs.where(action: action, actor_id: current_user.id).where("after_data ->> 'request_key' = ?", key).first
+          if previous
+            check!(previous.after_data["stock_delta"] == delta, "Yêu cầu này đã được xử lý với số lượng khác. Kiểm tra tổng số quà.")
+            next
+          end
+          check!(delta.positive? && p.stock + delta <= 10000, "Số bổ sung phải lớn hơn 0 và tổng không vượt 10.000.")
+          old_stock = p.stock
+          p.update!(stock: old_stock + delta)
+          log_change!(t, action, { stock: old_stock }, { stock: p.stock, stock_delta: delta, request_key: key })
         else
           check!(p.persisted? || t.gift_programs.count < 30, "Tối đa 30 chương trình quà.")
           stock = params[:stock].presence && parse_number(params[:stock])
-          check!(stock.nil? || stock >= p.grants.where.not(delivered_at: nil).count, "Số quà không được thấp hơn số đã trao.")
-          if p.persisted? && (params[:operation] == "stock" || p.grants.exists?)
+          operation = params[:operation].presence
+          check!([nil, "stock", "edit"].include?(operation), "Thao tác không hợp lệ.")
+          check!(p.persisted? || operation.nil?, "Không tìm thấy chương trình.")
+          check!(stock.nil? || stock >= p.grants.count, "Số quà không được thấp hơn số đã ghi nhận, kể cả chờ duyệt và chờ trao.")
+          if operation == "edit"
+            check!(!p.grants.exists?, "Đã ghi nhận quà. Chỉ có thể cập nhật số lượng, ảnh hoặc dừng chương trình.")
+          end
+          if p.persisted? && (operation == "stock" || (operation.nil? && p.grants.exists?))
             p.update!(stock: stock)
           else
             p.update!(title: params[:title].to_s.strip, reward: params[:reward].to_s.strip,
@@ -944,8 +986,14 @@ module ::SoraeTournaments
           stopped: p.stopped_at.present?, confirmed_cutoff: (datetime_local([p.ends_at, p.stopped_at, catch_cutoff(t)].compact.min) if manage), status: (p.stopped_at ? "Đã dừng" : Time.current > p.ends_at ? "Hết giờ" : Time.current < p.starts_at ? "Sắp diễn ra" : p.stock && grants.size >= p.stock ? "Hết quà" : "Đang diễn ra"),
           grants: (manage ? grants.sort_by(&:id) : grants.select(&:approved).sort_by(&:id).last(50)).map { |g|
             { id: g.id, seat: g.seat, approved: g.approved, delivered: g.delivered_at.present?, fish_count: g.fish_ids.size }
+              .merge(manage ? { time_label: datetime_display(g.created_at) } : {})
           }
-        }
+        }.merge(manage ? {
+          can_edit: grants.empty?, min_weight_kg: (p.min_weight_grams / 1000.0).to_s,
+          fish_per_gift: p.fish_per_gift, seat_limit: p.seat_limit, manual: p.manual, stackable: p.stackable,
+          pending_approval: grants.count { |g| !g.delivered_at && !g.approved },
+          pending_delivery: grants.count { |g| !g.delivered_at && g.approved },
+        } : {})
       end
     end
 
@@ -1017,10 +1065,11 @@ module ::SoraeTournaments
     def qualification_note(t, species, grams, weighed_at = nil, minimum: t.min_weight_grams)
       return "Ngoài thời gian tính giải" if weighed_at && (weighed_at < t.starts_at || weighed_at > catch_cutoff(t))
       return nil unless t.competition?
-      if t.qualifying_species.present? && species.strip.downcase != t.qualifying_species.strip.downcase
-        return "Không thuộc loại cá tính giải"
+      if SpeciesMatch.names(t.qualifying_species).any?
+        return "Chờ xác định loại cá" unless SpeciesMatch.known?(species)
+        return "Không thuộc loại cá tính giải" unless SpeciesMatch.allowed?(t.qualifying_species, species)
       end
-      return "Chưa cân, không xác định được trọng lượng tối thiểu" if grams.nil? && minimum.positive?
+      return "Chờ cân để xét điều kiện" if grams.nil? && minimum.positive?
       return "Chưa đạt trọng lượng tối thiểu" if grams && grams < minimum
       nil
     end
@@ -1382,7 +1431,7 @@ module ::SoraeTournaments
         kind = category["kind"]
         species = category["species"].to_s
         source = category["min_weight_grams"].nil? ? records : all_records.select { |r| record_qualification_note(t, r, minimum: category["min_weight_grams"]).nil? }
-        pool = source.select { |r| species.blank? || r.species.casecmp?(species) }
+        pool = source.select { |r| SpeciesMatch.allowed?(species, r.species) }
         pool = pool.reject(&:confirmed_window?) if %w[first last].include?(kind)
         pool = pool.select { |r| r.weight_grams.present? } if %w[biggest smallest total nearest].include?(kind)
         pool = pool.reject { |r| used.include?(r.seat) } if t.one_award_per_seat
@@ -1415,8 +1464,8 @@ module ::SoraeTournaments
       # When a most-fish category exists, its criteria govern the count ranking.
       counts = if categories.any? { |c| c["kind"] == "most" } || t.recording_mode != "weight"
         primary = categories.find { |c| c["kind"] == "most" }
-        count_records = if primary && (!primary["min_weight_grams"].nil? || (t.recording_mode != "weight" && primary["species"].present?))
-          all_records.select { |r| record_qualification_note(t, r, minimum: primary["min_weight_grams"] || t.min_weight_grams).nil? && (primary["species"].blank? || r.species.casecmp?(primary["species"])) }
+        count_records = if primary && (!primary["min_weight_grams"].nil? || primary["species"].present?)
+          all_records.select { |r| record_qualification_note(t, r, minimum: primary["min_weight_grams"] || t.min_weight_grams).nil? && SpeciesMatch.allowed?(primary["species"], r.species) }
         else
           records
         end
@@ -1614,7 +1663,7 @@ module ::SoraeTournaments
           c = categories.find { |category| category["kind"] == kind }
           pool = all_weighted.select do |r|
             eligible_for_category = c["min_weight_grams"].nil? ? r.qualified : record_qualification_note(t, r, minimum: c["min_weight_grams"]).nil?
-            eligible_for_category && (c["species"].blank? || r.species.casecmp?(c["species"]))
+            eligible_for_category && SpeciesMatch.allowed?(c["species"], r.species)
           end
           sorted = pool.sort_by { |r| [kind == "smallest" ? r.weight_grams : -r.weight_grams, (c["tie_break"] == "latest" ? -1 : 1) * (r.caught_at || r.weighed_at).to_f, r.id] }
           category_rankings << { kind: kind, rows: sorted.uniq(&:seat).each_with_index.map { |r,i| weighing_row(r).merge(rank: i + 1) } }
