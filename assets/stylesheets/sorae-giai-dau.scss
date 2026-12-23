@@ -1674,3 +1674,54 @@ body:has(.sorae-live[data-view="public"] .sl-seat-overlay) { overflow:hidden; }
 }
 .sorae-live .sl-auto-award-actions { display: flex; flex-wrap: wrap; gap: .4rem; }
 .sorae-live .sl-auto-award-actions > button { flex: 1 1 auto; }
+
+/* 0.1.26: only the event editor and late participation/reporting forms. */
+.sorae-giai-dau .sorae-one-page-form {
+  .sorae-schedule-field { min-width: 0; display: flex; flex-direction: column; gap: .35rem; }
+  .sorae-schedule-field > label { display: flex; flex-direction: column; align-items: stretch; gap: .3rem; min-width: 0; }
+  .sorae-schedule-shortcuts { display: flex; flex-wrap: wrap; gap: .3rem; }
+  .sorae-schedule-shortcuts .btn { flex: 0 1 auto; min-height: 36px; margin: 0; }
+  .sorae-schedule-duration { font-weight: 600; color: var(--sr-blue, var(--tertiary)); }
+  .sorae-readonly-field { padding: .55rem .65rem; background: var(--sr-input, var(--secondary)); border: 1px solid var(--primary-low); border-radius: 6px; font-weight: 400; }
+  &.sorae-edit-compact {
+    gap: .65rem;
+    .sorae-create-section { padding: .75rem; gap: .65rem; }
+    .sorae-publish-actions {
+      position: sticky; bottom: 0; z-index: 3; padding: .6rem;
+      background: var(--secondary); border: 1px solid var(--primary-low); border-radius: 8px;
+      padding-bottom: max(.6rem, env(safe-area-inset-bottom));
+      display: flex; flex-wrap: wrap; justify-content: flex-end; gap: .5rem;
+      .btn { min-height: 44px; }
+    }
+  }
+  @media (max-width: 650px) {
+    .sorae-schedule-shortcuts .btn { min-height: 40px; }
+    &.sorae-edit-compact .sorae-publish-actions .btn-primary { flex: 1; }
+  }
+}
+.sorae-live {
+  .sl-seats-compact .sl-seat-tile[data-state="supplemented"],
+  .sl-seat-legend i[data-state="supplemented"] { background: #28699a; border-color: #5091bc; }
+  .sl-seats-compact .sl-seat-tile[data-state="supplemented"] .sl-seat { color: #fff; }
+  .sl-seat-detail .sl-supplement-form > label.sl-supplement-confirm {
+    display: grid; grid-template-columns: 20px minmax(0,1fr); gap: .5rem; align-items: start;
+    background: var(--sr-panel, var(--sl-panel)); padding: .55rem; border: 1px solid var(--sl-border); border-radius: 7px;
+    box-sizing: border-box;
+  }
+  .sl-seat-detail .sl-supplement-form > label.sl-supplement-confirm > input {
+    width: 20px; min-width: 20px; height: 20px; margin: .1rem 0 0;
+  }
+  .sl-supplement-form > label[hidden] { display: none !important; }
+  .sl-supplement-actions { display: grid; gap: .45rem; }
+  .sl-supplement-actions .sl-btn { min-height: 44px; }
+  .sl-late-report > .sl-late-report-confirm {
+    flex: 0 0 auto; padding: .55rem; box-sizing: border-box;
+    border: 1px solid var(--sl-border); border-radius: 7px; background: var(--sr-panel, var(--sl-panel));
+  }
+  .sl-late-report .sl-quick-receive label.sorae-late-confirm {
+    display: grid; grid-template-columns: 18px minmax(0,1fr); align-items: start;
+  }
+}
+
+/* The canonical submission value must never consume a date-grid column. */
+.sorae-datetime > input[type="hidden"] { display: none !important; }

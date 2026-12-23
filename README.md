@@ -1,4 +1,8 @@
-# SORAE TRỰC TIẾP 0.1.25 Beta
+# SORAE TRỰC TIẾP 0.1.26 Beta
+
+**Bản cập nhật 0.1.26:** đọc [NANG_CAP_0.1.26.md](NANG_CAP_0.1.26.md). Bao gồm hotfix 0.1.25.1.
+
+**Sửa lỗi hiển thị từ v0.1.25:** đọc [HOTFIX_0.1.25.1.md](HOTFIX_0.1.25.1.md).
 
 **Nâng cấp từ v0.1.24:** đọc [NANG_CAP_0.1.25.md](NANG_CAP_0.1.25.md). Các mục lịch sử bên dưới không phải ghi chú phát hành của v0.1.25.
 

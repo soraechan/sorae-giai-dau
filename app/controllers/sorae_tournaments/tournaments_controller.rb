@@ -523,10 +523,15 @@ module ::SoraeTournaments
     # Serialize all state transitions with the same tournament row lock as bookings/weighing.
     def seat_status
       with_visible_tournament_lock do
-        check!(%w[open running].include?(@tournament.status) || (@tournament.status == "settling" && params[:seat_action] == "check_in"), "Giải đã kết thúc hoặc đã hủy.")
+        check!(%w[open running].include?(@tournament.status) || (@tournament.status == "settling" && %w[check_in supplement].include?(params[:seat_action])), "Giải đã kết thúc hoặc đã hủy.")
         seat = parse_number(params[:seat])
         check!(seat.between?(1, @tournament.capacity), "Ô câu không tồn tại.")
         action = params[:seat_action]
+        if action == "supplement"
+          supplement_seat!(@tournament, seat, label: params[:angler_label], start_at: params[:session_starts_at],
+            confirmed: params[:participation_confirm])
+          next
+        end
         check!(%w[check_in check_out edit_session extend_session new_session reserve unreserve move move_reservation].include?(action),
           "Không được đổi ô trong ca. Hãy nối ca tại chỗ hoặc nhận ca mới sau khi ca cũ hết giờ.")
         now = Time.current
@@ -637,10 +642,15 @@ module ::SoraeTournaments
         check!(weighed_at <= Time.current + 60, "Giờ cân không thể ở tương lai.")
         cutoff = catch_cutoff(@tournament)
         confirmed = params[:late_confirm] == "true"
+        late_report = params[:late_report] == "true" || params[:quick_supplement] == "true"
+        if late_report
+          check!(late_supplement_allowed?(@tournament), "Chỉ bổ sung sau khi hết giờ hoặc đang tổng kết.")
+          check!(confirmed, "Nhà hồ cần xác nhận cá lên trong thời gian quy định.")
+        end
         confirmed_from = confirmed_until = nil
         if params[:caught_at].present?
           caught_at = parse_datetime(params[:caught_at])
-        elsif weighed_at > cutoff || params[:catch_gift_id].present?
+        elsif late_report || weighed_at > cutoff || params[:catch_gift_id].present?
           check!(confirmed, "Xác nhận cá lên đúng thời gian quy định hoặc nhập giờ lên cá.")
           confirmed_from, confirmed_until = @tournament.starts_at, [cutoff, weighed_at].min
           if params[:catch_gift_id].present?
@@ -665,7 +675,12 @@ module ::SoraeTournaments
         note = qualification_note(@tournament, species, grams, caught_at)
         photo = receive_photo(params[:photo_data])
         check!(!@tournament.photo_required || photo.present?, "Giải này yêu cầu ảnh xác nhận khi cân cá.")
-        quick_check_in!(@tournament, seat) if params[:quick_receive] == "true"
+        if params[:quick_supplement] == "true"
+          supplement_seat!(@tournament, seat, label: params[:quick_name], start_at: params[:quick_start],
+            confirmed: params[:quick_participation_confirm], expected_reserved: params[:quick_reserved])
+        else
+          quick_check_in!(@tournament, seat) if params[:quick_receive] == "true"
+        end
         quantity.times do |index|
           @tournament.weighings.create!(
             seat: seat, weight_grams: grams, species: species, weighed_at: weighed_at, caught_at: caught_at,
@@ -1311,6 +1326,43 @@ module ::SoraeTournaments
       if t.status == "settling" || (t.status == "running" && Time.current >= catch_cutoff(t))
         check!(start_at >= t.starts_at && start_at <= catch_cutoff(t), "Hãy nhập giờ nhận ô thực tế trong thời gian thi đấu.")
       end
+    end
+
+    # Historical participation is not an active fishing session. This runs under
+    # the same tournament lock/transaction as other seat and fish changes.
+    def late_supplement_allowed?(t)
+      t.status == "settling" || (t.status == "running" && Time.current >= catch_cutoff(t))
+    end
+
+    def supplement_seat!(t, seat, label:, start_at:, confirmed:, expected_reserved: nil)
+      check!(late_supplement_allowed?(t), "Chỉ bổ sung ô sau khi hết giờ hoặc đang tổng kết.")
+      check!(confirmed == "true", "Hãy xác nhận cần thủ đã tham gia trong thời gian quy định.")
+      label = label.to_s.strip.presence
+      check!(label.nil? || label.length <= 50, "Tên hiển thị tối đa 50 ký tự.")
+      start_at = start_at.present? ? parse_datetime(start_at) : nil
+      if start_at
+        validate_check_in_window!(t, start_at)
+        check!(start_at <= Time.current, "Giờ nhận ô thực tế không thể ở tương lai.")
+      end
+      existing = t.seat_events.find_by(action: "supplement", seat: seat)
+      if existing
+        check!(existing.angler_label == label && existing.session_starts_at == start_at,
+          "Ô đã được bổ sung. Kiểm tra lịch sử ô trước khi tiếp tục.")
+        return existing
+      end
+      row = t.seat_assignments.find_by(seat: seat)
+      check!(!row&.occupied?, "Ô đã được nhận. Có thể báo cá trực tiếp.")
+      unless expected_reserved.nil?
+        check!((!!row&.reserved?) == (expected_reserved == "true"), "Trạng thái đặt ô đã thay đổi. Kiểm tra lại.")
+      end
+      event = t.seat_events.create!(action: "supplement", seat: seat, angler_label: label,
+        actor_id: current_user.id, session_starts_at: start_at, session_ends_at: nil)
+      # Unique physical seats, not number of logs or sessions. Never lower a
+      # previously entered total or count a reservation twice.
+      participants = t.seat_events.where(action: %w[check_in move new_session supplement]).pluck(:seat, :target_seat).flatten.compact
+      count = (participants + t.seat_assignments.booked.pluck(:seat)).uniq.length
+      t.update!(manual_count: count) if count > t.manual_count
+      event
     end
 
     def quick_check_in!(t, seat)
@@ -2179,6 +2231,7 @@ module ::SoraeTournaments
       seat_counts = valid.group(:seat).count
       best_by_seat = best.index_by(&:seat)
       occupied = t.seat_assignments.occupied.index_by(&:seat)
+      supplements = t.seat_events.where(action: "supplement").index_by(&:seat)
       session_fish = manage ? valid.pluck(:seat, :caught_at, :weighed_at, :catch_confirmed_from, :catch_confirmed_until).group_by(&:first) : {}
       seat_weight_scope = manage || Visibility.flags(t)["history"] ? valid : eligible
       seat_max_weights = t.recording_mode != "count" ? seat_weight_scope.where.not(weight_grams: nil).group(:seat).maximum(:weight_grams) : {}
@@ -2250,7 +2303,8 @@ module ::SoraeTournaments
           {
             number: n, count: seat_counts.fetch(n, 0), delivered_gifts: delivered_by_seat.fetch(n, 0),
             session_fish_count: manage && person&.session_starts_at ? Array(session_fish[n]).count { |_, caught, weighed, from, until_at| (from || caught || weighed) >= person.session_starts_at && (!person.session_ends_at || (until_at || caught || weighed) <= person.session_ends_at) } : nil,
-            occupied: person.present?, angler_label: person&.angler_label, reserved: reserved.key?(n),
+            occupied: person.present?, angler_label: person ? person.angler_label : supplements[n]&.angler_label, reserved: reserved.key?(n),
+            supplemented: supplements.key?(n),
             reservation_name: manage ? reserved[n]&.reservation_name : nil,
             reservation_at: manage && reserved[n]&.reservation_at ? datetime_local(reserved[n].reservation_at) : nil,
             reservation_note: manage ? reserved[n]&.reservation_note : nil,

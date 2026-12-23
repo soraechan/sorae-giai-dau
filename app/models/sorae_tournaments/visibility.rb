@@ -96,7 +96,7 @@ module ::SoraeTournaments
       data.except!(:seat_events, :operations, :change_logs, :registrations, :recurrence_days, :recurrence_auto)
       # Omit cross-section indicators which could disclose disabled data.
       Array(data[:seats]).each do |s|
-        s.except!(:occupied, :reserved) unless f["booked"]
+        s.except!(:occupied, :reserved, :supplemented) unless f["booked"]
         s.delete(:angler_label) unless f["names"]
         s.except!(:session_starts_at, :session_ends_at, :session_starts_iso, :session_ends_iso) unless f["sessions"]
         s.delete(:delivered_gifts) unless f["gifts"] && f["gift_history"] && f["gift_stock"]
