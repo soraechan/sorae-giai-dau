@@ -27,7 +27,7 @@ export default class SoraeAwardEditor extends Component {
   constructor(...args) {
     super(...args);
     const configured = this.args.categories;
-    this.items = configured?.length ? configured.map((row) => ({ ...row, species: row.species || "", target_kg: row.target_grams ? row.target_grams / 1000 : "", min_kg: row.min_weight_grams == null ? "" : String(row.min_weight_grams / 1000), priority: row.priority ?? "", tie_break: row.tie_break || "earliest" })) :
+    this.items = configured?.length ? configured.map((row) => ({ ...row, species: row.species || "", ...(row.kind==="most"?{species_scope:row.species_scope||"common"}:{}), target_kg: row.target_grams ? row.target_grams / 1000 : "", min_kg: row.min_weight_grams == null ? "" : String(row.min_weight_grams / 1000), priority: row.priority ?? "", tie_break: row.tie_break || "earliest" })) :
       ["biggest", "smallest"].map((kind) => ({ key: kind, kind, title: titles[kind], prize: "", criteria: "" }));
   }
 
@@ -44,7 +44,7 @@ export default class SoraeAwardEditor extends Component {
     const ordered=this.orderedItems;
     const autoCount=ordered.filter(r=>autoKinds.includes(r.kind)).length;
     return ordered.map((row,i) => ({ ...row, number:i+1, open:this.expandedKeys.includes(row.key),
-      noUp:i===0||i>=autoCount, noDown:i>=autoCount-1, manual: !autoKinds.includes(row.kind), nearest: row.kind === "nearest", tieLatest: row.tie_break === "latest", tieEarliest: row.tie_break !== "latest" }));
+      noUp:i===0||i>=autoCount, noDown:i>=autoCount-1, manual: !autoKinds.includes(row.kind), isMost: row.kind==="most", scopeAll:row.species_scope==="all", scopeCommon:row.species_scope==="common", scopeSpecific:row.species_scope==="specific", nearest: row.kind === "nearest", tieLatest: row.tie_break === "latest", tieEarliest: row.tie_break !== "latest" }));
   }
   @action toggleAdd(){this.addOpen=!this.addOpen;}
   @action selectKind(e){this.selectedKind=e.target.value;}
@@ -73,7 +73,7 @@ export default class SoraeAwardEditor extends Component {
     if (!autoKinds.includes(kind) || this.items.some((r) => r.key === kind)) {
       do { key = (autoKinds.includes(kind) ? kind + "-" : "manual-") + (++this.nextId); } while (this.items.some((r) => r.key === key));
     }
-    this.items = [...this.items, { key, kind, title: titles[kind], prize: "", criteria: "", species: "", target_kg: "" }];
+    this.items = [...this.items, { key, kind, title: titles[kind], prize: "", criteria: "", species: "", target_kg: "", ...(kind==="most"?{species_scope:"all",min_kg:"0"}:{}) }];
     this.expandedKeys=[...this.expandedKeys,key];
   }
 
@@ -84,7 +84,7 @@ export default class SoraeAwardEditor extends Component {
 
   @action change(key, field, event) {
     if (this.args.locked && field !== "prize") { return; }
-    this.items = this.items.map((row) => row.key === key ? { ...row, [field]: event.target.value } : row);
+    this.items = this.items.map((row) => row.key === key ? { ...row, [field]: event.target.value, ...(field==="species_scope"&&event.target.value==="all"?{species:""}:{}) } : row);
   }
 
   <template>
@@ -112,9 +112,15 @@ export default class SoraeAwardEditor extends Component {
                   <input type="text" maxlength="500" disabled={{@locked}} value={{row.criteria}} {{on "input" (fn this.change row.key "criteria")}} placeholder="Ví dụ: Do trọng tài xác nhận" />
                 </label>
               {{else}}
-                <label>Loại cá riêng của hạng mục (trống = mọi cá hợp lệ)
-                  <input maxlength="80" disabled={{@locked}} value={{row.species}} {{on "input" (fn this.change row.key "species")}} placeholder="Ví dụ: Cá trắm" />
-                </label>
+                {{#if row.isMost}}<label>Loại cá tính đầu cá
+                  <select disabled={{@locked}} {{on "change" (fn this.change row.key "species_scope")}}>
+                    <option value="all" selected={{row.scopeAll}}>Mọi loại cá (kể cả chưa ghi loại)</option>
+                    <option value="common" selected={{row.scopeCommon}}>Theo loại cá tính giải chung (lọc thêm nếu nhập)</option>
+                    <option value="specific" selected={{row.scopeSpecific}}>Chỉ loại cá riêng của hạng mục</option>
+                  </select></label>{{/if}}
+                {{#unless row.scopeAll}}<label>Loại cá riêng của hạng mục (trống = mọi cá hợp lệ)
+                  <input maxlength="80" disabled={{@locked}} value={{row.species}} {{on "input" (fn this.change row.key "species")}} placeholder="Ví dụ: Cá trắm" required={{row.scopeSpecific}} />
+                </label>{{/unless}}
                 <label>Ngưỡng cân riêng (kg; trống = theo chung; 0 = không yêu cầu cân)<input type="number" min="0" max="1000" step="0.001" disabled={{@locked}} value={{row.min_kg}} {{on "input" (fn this.change row.key "min_kg")}} /></label>
                 <label>Ưu tiên trao giải (1 cao nhất, trống = mặc định)<input type="number" min="1" max="20" step="1" disabled={{@locked}} value={{row.priority}} {{on "input" (fn this.change row.key "priority")}} /></label>
                 <label>Khi bằng thành tích<select disabled={{@locked}} {{on "change" (fn this.change row.key "tie_break")}}><option value="earliest" selected={{row.tieEarliest}}>Đạt sớm hơn</option><option value="latest" selected={{row.tieLatest}}>Đạt muộn hơn</option></select></label>

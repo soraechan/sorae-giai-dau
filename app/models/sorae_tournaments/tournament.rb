@@ -16,6 +16,7 @@ module ::SoraeTournaments
     has_many :operators, class_name: "SoraeTournaments::Operator", foreign_key: :tournament_id, dependent: :destroy
     has_many :registrations, class_name: "SoraeTournaments::Registration", foreign_key: :tournament_id, dependent: :destroy
 
+    has_many :bulk_weights, class_name: "SoraeTournaments::BulkWeight", foreign_key: :tournament_id, dependent: :destroy
     has_many :weighings, class_name: "SoraeTournaments::Weighing", foreign_key: :tournament_id, dependent: :destroy
 
     has_many :seat_assignments, class_name: "SoraeTournaments::Seat", foreign_key: :tournament_id, dependent: :destroy

@@ -20,6 +20,7 @@ import ChangeLog from "./sorae-change-log";
 import SpontaneousGifts from "./sorae-spontaneous-gifts";
 import { uploadWeighing } from "../lib/sorae-upload-progress";
 import Gifts from "./sorae-gifts";
+import BulkWeight from "./sorae-bulk-weight";
 import TournamentQR from "./sorae-tournament-qr";
 
 export default class LiveBoard extends Component {
@@ -283,6 +284,7 @@ export default class LiveBoard extends Component {
   }
 
   get seatReportPath() { return this.reportPath + "?kind=seats"; }
+  get bulkReportPath() { return this.reportPath + "?kind=bulk_weights"; }
   get giftReportPath() { return this.reportPath + "?kind=gifts"; }
   get reportPath() { return `/giai-dau/${this.data.id}/report.csv`; }
   get tv() { return this.args.tv; }
@@ -320,10 +322,21 @@ export default class LiveBoard extends Component {
   get showMost() { return this.data.show_most; }
   get canConfirmAwards() { return this.showManage && (this.isSettling || this.isFinished); }
   get hasManualAwards() { return (this.data.awards || []).some((a) => a.manual); }
+  get canEditMost(){return this.showManage && this.data.can_delete === true && (this.isOpen || this.isRunning || this.isSettling);}
+  @action saveMostCriteria(key,event){
+    event.preventDefault();
+    if(!this.canEditMost||!window.confirm("Áp dụng tiêu chí mới và tính lại xếp hạng đầu cá? Kết quả tạm thời có thể thay đổi; không đổi lượt cá hay quà đã trao."))return;
+    const form=event.currentTarget, data=Object.fromEntries(new FormData(form));
+    this.perform(async()=>{await ajax(`/giai-dau/${this.data.id}/most-criteria.json`,{type:"POST",data:{...data,award_key:key,confirm:"true"}});clearDraft(form);form.closest("details").open=false;});
+  }
+  get bulkHistory(){return (this.showManage||this.activeSeat||this.showAllHistory?(this.data.bulk_weights||[]):(this.data.bulk_weights||[]).slice(0,5)).map(g=>({...g,weightLabel:formatKg(g.weight_grams),residualLabel:formatKg(g.residual_grams)}));}
   get awards() {
     return (this.data.awards || []).map((a) => ({
-      ...a, fresh:this.fresh&&this.freshAwardKeys.includes(a.key), draftKey: "manual-award-"+a.key,
+      ...a, fresh:this.fresh&&this.freshAwardKeys.includes(a.key), draftKey: (a.kind==="most"?"most-criteria-":"manual-award-")+a.key,
       isCount: a.kind === "most",
+      scopeAll: a.species_scope === "all", scopeSpecific:a.species_scope==="specific",scopeCommon:!a.species_scope||a.species_scope==="common",
+      minKg: a.min_weight_grams==null?"":String(a.min_weight_grams/1000),
+      countRule: a.kind==="most" ? ((a.species_scope==="all"?"Mọi loại cá":a.species_scope==="specific"?"Loại cá riêng":"Theo loại cá chung") + (a.min_weight_grams===0?" · Không yêu cầu cân":a.min_weight_grams==null?" · Ngưỡng cân theo chung":" · Từ "+formatKg(a.min_weight_grams))) : "",
       isWeight: !a.manual && a.kind !== "most",
       isTotal: a.kind === "total", targetLabel: a.target_grams ? formatKg(a.target_grams) : "",
       result: a.result ? { ...a.result, weight_label: a.result.weight_grams == null ? "Chưa cân" : formatKg(a.result.weight_grams), clock: a.result.catch_time_confirmed?"Đã xác nhận đúng giờ":formatTime(a.result.caught_at || a.result.weighed_at),
@@ -372,7 +385,11 @@ export default class LiveBoard extends Component {
     const rows = (this.data.history || []).map((r) => ({
       ...this.decorate(r),
       ...this.journalStatus(r),
-      can_void: this.showManage && (this.isRunning || this.isSettling || this.isFinished) && !r.voided,
+      can_correct: this.showManage && (this.isRunning || this.isSettling || this.isFinished) && !r.voided,
+      can_void: this.showManage && (this.isRunning || this.isSettling || this.isFinished) && !r.voided && !r.in_bulk_weight,
+      canAddWeight: this.showManage && !this.countOnly && !r.voided && r.weight_grams==null,
+      countStatus: typeof r.count_eligible==="boolean" ? (r.count_eligible?"✓ Đủ điều kiện tính đầu cá":r.count_reason||"Không đủ điều kiện tính đầu cá") : "",
+      countTone:r.count_eligible?"verified":"pending",
     }));
     return this.tv ? rows.slice(0, 6) : rows;
   }
@@ -556,7 +573,7 @@ export default class LiveBoard extends Component {
   decorate(r) {
     const latest = !r.voided && r.id === this.data.latest_id;
     const age = this.now + this.offset - Date.parse(r.weighed_at);
-    return { ...r, weight_label: r.weight_grams == null ? "1 con · Chưa cân" : formatKg(r.weight_grams), has_weight:r.weight_grams!=null, clock: formatTime(r.weighed_at), caught_clock:r.catch_time_confirmed?"Đã xác nhận đúng giờ":formatTime(r.caught_at || r.weighed_at), latest, latestLabel: age >= 0 && age < 300000 ? "Vừa báo" : "Mới nhất" };
+    return { ...r, weight_label: r.weight_grams == null ? (r.in_bulk_weight?"1 con · Đã cân chung":"1 con · Chưa cân") : formatKg(r.weight_grams), has_weight:r.weight_grams!=null, clock: formatTime(r.weighed_at), caught_clock:r.catch_time_confirmed?"Đã xác nhận đúng giờ":formatTime(r.caught_at || r.weighed_at), latest, latestLabel: age >= 0 && age < 300000 ? "Vừa báo" : "Mới nhất" };
   }
 
   async refresh(force = false) {
@@ -784,8 +801,14 @@ export default class LiveBoard extends Component {
   }
 
   @action openCorrection(row) {
-    this.correction = { ...row, weight_kg: row.weight_grams == null ? "" : row.weight_grams / 1000 };
+    this.correction = { ...row, weight_kg: row.weight_grams == null ? "" : row.weight_grams / 1000,
+      addingWeight:row.weight_grams==null&&!this.countOnly,
+      weighed_local:row.weight_grams==null&&!this.countOnly?this.localDate(this.now+this.offset):row.weighed_local };
     this.error = "";
+  }
+  @action openSeatCorrection(row){
+    this.activeSeat=null;this.openCorrection(row);
+    requestAnimationFrame(()=>document.querySelector(".sorae-correction-form")?.scrollIntoView({block:"start"}));
   }
   @action setCorrectionField(field,e){if(this.correction)this.correction={...this.correction,[field]:e.target.value};}
   @action closeCorrection() { this.correction = null; }
@@ -969,7 +992,7 @@ export default class LiveBoard extends Component {
 
       <div class="sl-stats sl-primary-stats">
         {{#if this.display.booked}}<div><span>{{this.mainSeatLabel}}</span><strong>{{this.mainSeatCount}}{{#if this.display.capacity}}<small> / {{this.data.capacity}}</small>{{/if}}</strong></div>{{else if this.display.capacity}}<div><span>Tổng ô</span><strong>{{this.data.capacity}}</strong></div>{{/if}}
-        {{#if this.display.fish_count}}<div><span>Số cá đã lên</span><strong>{{this.data.fish_count}}</strong>{{#unless this.weightRequired}}{{#unless this.countOnly}}<small>Đã cân: {{this.data.weighed_count}} con</small>{{/unless}}{{/unless}}</div>{{/if}}
+        {{#if this.display.fish_count}}<div><span>Số cá đã lên</span><strong>{{this.data.fish_count}}</strong>{{#unless this.weightRequired}}{{#unless this.countOnly}}<small>Đã cân riêng: {{this.data.weighed_count}} con{{#if this.data.bulk_only_count}} · Cân chung: {{this.data.bulk_only_count}} con{{/if}}</small>{{/unless}}{{/unless}}</div>{{/if}}
         {{#if this.display.fish_count}}<div><span>Ô đã lên cá</span><strong>{{this.data.caught_seat_count}}</strong></div>{{/if}}
         {{#if this.showTotalWeight}}<div><span>Tổng cân</span><strong>{{this.totalWeight}}</strong></div>{{/if}}
       </div>
@@ -1003,6 +1026,7 @@ export default class LiveBoard extends Component {
             <article class="sl-award" data-kind={{award.kind}}>
               <div class="sl-award-head"><span>{{award.title}}</span><span>{{if award.manual "Chủ hồ xác nhận" (if this.isFinished "Chung cuộc" "Đang dẫn đầu")}}</span></div>
               {{#if award.criteria}}<p class="sl-muted">{{award.criteria}}</p>{{/if}}
+              {{#if award.countRule}}<p class="sl-muted">{{award.countRule}}</p>{{/if}}
               {{#if award.species}}<p class="sl-muted">Loại cá: {{award.species}}</p>{{/if}}
               {{#if award.targetLabel}}<p class="sl-muted">Mục tiêu: {{award.targetLabel}}</p>{{/if}}
               {{#if award.result}}
@@ -1024,6 +1048,16 @@ export default class LiveBoard extends Component {
                 <p class="sl-no-result">{{if award.manual "Chờ nhà hồ xác nhận" "Chưa có ô đủ điều kiện"}}</p>{{#if this.showManage}}{{#if award.isCount}}<small class="sl-muted">Kiểm tra loại cá, ngưỡng cân, giờ lên cá và ưu tiên mỗi ô một giải. Số đầu cá tổng không phải số cá tính giải.</small>{{/if}}{{/if}}
               {{/if}}
               <div class="sl-prize">{{if award.prize award.prize "Chưa công bố phần thưởng"}}</div>
+              {{#if this.canEditMost}}{{#if award.isCount}}<details class="sl-most-criteria">
+                <summary>Điều chỉnh tiêu chí đầu cá</summary>
+                <form {{draftForm this.draftScope award.draftKey true}} {{on "submit" (fn this.saveMostCriteria award.key)}}>
+                  <label>Loại cá<select name="species_scope"><option value="all" selected={{award.scopeAll}}>Mọi loại cá</option><option value="common" selected={{award.scopeCommon}}>Theo loại cá chung</option><option value="specific" selected={{award.scopeSpecific}}>Loại cá riêng</option></select></label>
+                  <label>Loại cá riêng (khi chọn loại cá riêng)<input name="species" maxlength="80" value={{award.species}} /></label>
+                  <label>Ngưỡng cân (kg; 0 = không cần cân, trống = theo chung)<input name="min_kg" type="number" min="0" max="1000" step="0.001" value={{award.minKg}} /></label>
+                  <label>Lý do điều chỉnh<input name="reason" minlength="3" maxlength="200" required /></label>
+                  <button class="sl-btn sl-primary" type="submit" disabled={{this.busy}}>Áp dụng tiêu chí</button>
+                </form>
+              </details>{{/if}}{{/if}}
               <PrizePhoto @award={{award}} @eventId={{this.data.id}} @manage={{this.showManage}} @onRefresh={{this.refreshMedia}} />
               {{#if award.manual}}
                 {{#if this.canConfirmAwards}}
@@ -1143,6 +1177,9 @@ export default class LiveBoard extends Component {
                   {{/if}}
                 </div>
               {{/if}}
+              {{#if this.canReport}}{{#unless this.countOnly}}
+                <BulkWeight @data={{this.data}} @seat={{this.currentSeat}} @onIndividual={{this.openSeatCorrection}} @onRefresh={{this.refreshMedia}} />
+              {{/unless}}{{/if}}
               {{#if this.currentSeat.photo_url}}<a class="sl-btn" href={{this.currentSeat.photo_url}} target="_blank" rel="noopener noreferrer">📷 Xem ảnh mới nhất</a>{{/if}}
               {{#if this.showHistory}}<button class="sl-btn" type="button" {{on "click" this.toggleSeatHistory}}>Lịch sử ô câu</button>{{#if this.seatHistoryOpen}}<div class="sl-seat-history">{{#each this.seatHistory key="id" as |r|}}<p>{{r.clock}} · {{r.species}} · {{r.weight_label}}</p>{{else}}<p>Chưa có lượt cân.</p>{{/each}}{{#if this.showManage}}{{#each this.seatEvents as |e|}}{{#if e.selected}}<p>{{e.time_label}} · {{e.label}}</p>{{/if}}{{/each}}{{/if}}</div>{{/if}}{{/if}}
             {{/if}}
@@ -1177,7 +1214,7 @@ export default class LiveBoard extends Component {
               <a class="sl-btn" href="#sorae-change-log"><span>↶</span>Lịch sử sửa</a>
             </div>
             {{#if this.data.can_manage_privacy}}<div id="sorae-privacy-settings"><Privacy @item={{this.data}} @onRefresh={{this.refreshPrivacy}} /></div>{{/if}}
-            <details class="sl-export"><summary>⬇ Xuất dữ liệu CSV</summary><div class="sl-header-actions"><a class="sl-btn" href={{this.reportPath}}>Lượt cân</a><a class="sl-btn" href={{this.seatReportPath}}>Ô câu</a><a class="sl-btn" href={{this.giftReportPath}}>Quà tặng</a></div></details>
+            <details class="sl-export"><summary>⬇ Xuất dữ liệu CSV</summary><div class="sl-header-actions"><a class="sl-btn" href={{this.reportPath}}>Lượt cân</a>{{#unless this.countOnly}}<a class="sl-btn" href={{this.bulkReportPath}}>Cân tổng</a>{{/unless}}<a class="sl-btn" href={{this.seatReportPath}}>Ô câu</a><a class="sl-btn" href={{this.giftReportPath}}>Quà tặng</a></div></details>
             {{#if this.isOpen}}<button type="button" class="sl-btn sl-danger-action" disabled={{this.busy}} {{on "click" (fn this.transition "cancelled")}}>Hủy giải</button>{{/if}}
           </div>
         </details>
@@ -1234,10 +1271,11 @@ export default class LiveBoard extends Component {
           {{#if this.repairMessage}}<p role="status" class="sl-verified">{{this.repairMessage}}</p>{{/if}}
           {{#if this.correction}}
             <form class="sorae-correction-form" {{draftForm this.draftScope this.correctionKey true}} {{on "submit" this.saveCorrection}}>
-              <h3>Đính chính lượt cân số {{this.correction.id}}</h3>
+              <h3>{{if this.correction.addingWeight "Bổ sung cân riêng" "Đính chính lượt cân"}} #{{this.correction.id}}</h3>
+              {{#if this.correction.addingWeight}}<p class="sl-muted">Cập nhật con cá đã báo, không cộng thêm đầu cá. Giữ giờ lên cá thực tế; nếu thuộc lượt cân tổng, hệ thống sẽ trừ phần cân riêng khỏi phần chưa phân bổ.</p>{{/if}}
               <div class="sorae-correction-grid">
                 <label>Ô câu<input name="seat" type="number" min="1" max={{this.data.capacity}} required value={{this.correction.seat}} {{on "input" (fn this.setCorrectionField "seat")}} /></label>
-                {{#unless this.countOnly}}<label>Trọng lượng (kg)<input name="weight_kg" type="number" min="0.001" max="1000" step="0.001" required={{this.weightRequired}} value={{this.correction.weight_kg}} {{on "input" (fn this.setCorrectionField "weight_kg")}} /></label>{{/unless}}
+                {{#unless this.countOnly}}<label>Trọng lượng (kg)<input name="weight_kg" type="number" min="0.001" max="1000" step="0.001" required={{if this.correction.addingWeight true this.weightRequired}} value={{this.correction.weight_kg}} {{on "input" (fn this.setCorrectionField "weight_kg")}} /></label>{{/unless}}
                 <label>Loại cá<input name="species" list="sorae-correction-species" required maxlength="80" value={{this.correction.species}} {{on "input" (fn this.setCorrectionField "species")}} /></label>
                 <datalist id="sorae-correction-species">{{#each this.speciesOptions as |name|}}<option value={{name}}></option>{{/each}}</datalist>
                 <label>Giờ ghi nhận / cân<input type="datetime-local" name="weighed_at" required value={{this.correction.weighed_local}} {{on "input" (fn this.setCorrectionField "weighed_local")}} /></label>
@@ -1249,6 +1287,9 @@ export default class LiveBoard extends Component {
               <p class="sl-muted">Giữ ảnh và nhật ký cũ. Bảng xếp hạng được tính lại theo kết quả đã sửa.</p>
             </form>
           {{/if}}
+          {{#each this.bulkHistory key="id" as |g|}}
+            <div class="sl-bulk-group"><span><strong>⚖ Ô {{g.seat}} · Cân tổng {{g.fish_count}} con · {{g.weightLabel}}</strong><small>{{g.time_label}} · Phần chưa phân bổ {{g.residualLabel}} (không cộng thêm đầu cá)</small></span></div>
+          {{/each}}
           <div class="sl-history">
             {{#each this.displayHistory key="id" as |r|}}
               <article class="sl-history-item" data-latest={{r.latest}} data-voided={{r.voided}}>
@@ -1261,7 +1302,10 @@ export default class LiveBoard extends Component {
                   <div class="sl-history-title"><strong>Ô {{r.seat}} <span class="sl-history-weight">{{r.weight_label}}</span></strong>{{#if r.latest}}<small class="sl-latest-chip">{{r.latestLabel}}</small>{{/if}}</div>
                   <span class="sl-history-meta">{{r.species}} · {{#if r.catch_time_confirmed}}Cá lên đúng giờ (nhà hồ xác nhận){{else}}Lên cá {{r.caught_clock}}{{/if}}{{#if r.has_weight}} · Cân {{r.clock}}{{else}} · Ghi nhận {{r.clock}}{{/if}}</span>{{#if this.showManage}}{{#if r.catch_window_label}}<small class="sl-muted">Khung giờ xác nhận: {{r.catch_window_label}}</small>{{/if}}{{/if}}{{#if r.weigh_note}}<span class="sl-weigh-note">{{r.weigh_note}}</span>{{/if}}
                   <small class="sl-journal-status" data-tone={{r.statusTone}}>{{r.statusText}}</small>
-                  {{#if r.can_void}}<button type="button" class="sl-text-btn" disabled={{this.busy}} {{on "click" (fn this.openCorrection r)}}>Đính chính</button><button type="button" class="sl-text-btn" disabled={{this.busy}} {{on "click" (fn this.voidWeighing r.id)}}>Hủy báo cá</button>{{/if}}
+                  {{#if r.countStatus}}<small class="sl-journal-status" data-tone={{r.countTone}}>{{r.countStatus}}</small>{{/if}}
+                  {{#if r.in_bulk_weight}}<small class="sl-muted">Thuộc lượt cân tổng; muốn hủy cá cần hủy cân tổng trước.</small>{{/if}}
+                  {{#if r.can_correct}}<button type="button" class="sl-text-btn" disabled={{this.busy}} {{on "click" (fn this.openCorrection r)}}>{{if r.canAddWeight "Bổ sung cân" "Đính chính"}}</button>{{/if}}
+                  {{#if r.can_void}}<button type="button" class="sl-text-btn" disabled={{this.busy}} {{on "click" (fn this.voidWeighing r.id)}}>Hủy báo cá</button>{{/if}}
                 </div>
               </article>
             {{else}}

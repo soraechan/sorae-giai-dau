@@ -1620,3 +1620,24 @@ body:has(.sorae-live[data-view="public"] .sl-seat-overlay) { overflow:hidden; }
 .sorae-operator-form { display:grid; gap:.4rem; }
 .sorae-operator-form input { display:block; box-sizing:border-box; width:100%; margin:.25rem 0 0; }
 .sorae-operator-form > .btn { justify-self:start; }
+
+// v0.1.23: weight settlement inside the existing seat drawer.
+.sl-bulk-weight { display: grid; gap: .65rem; min-width: 0; }
+.sl-bulk-weight > button { width: 100%; }
+.sl-bulk-form, .sl-most-criteria form { display: grid; gap: .7rem; min-width: 0; }
+.sl-bulk-form label, .sl-most-criteria label { display: grid; gap: .3rem; min-width: 0; }
+.sl-bulk-form input[type="number"], .sl-most-criteria input, .sl-most-criteria select { width: 100%; min-width: 0; box-sizing: border-box; }
+.sl-bulk-actions { display: flex; flex-wrap: wrap; gap: .35rem; }
+.sl-bulk-actions .sl-btn { flex: 1 1 auto; }
+.sl-bulk-fish { display: grid; gap: .3rem; max-height: min(36vh, 23rem); overflow-y: auto; overscroll-behavior: contain; }
+.sl-bulk-fish-row, .sl-bulk-group { display: flex; align-items: center; justify-content: space-between; gap: .55rem; padding: .55rem; border: 1px solid var(--primary-low); border-radius: .45rem; min-width: 0; background: var(--secondary); }
+.sl-bulk-fish-row label { display: flex; align-items: center; gap: .5rem; flex: 1; min-width: 0; }
+.sl-bulk-fish-row input[type="checkbox"] { flex: 0 0 auto; width: 1.15rem; height: 1.15rem; margin: 0; }
+.sl-bulk-fish-row span, .sl-bulk-group span { min-width: 0; overflow-wrap: anywhere; }
+.sl-bulk-fish-row small, .sl-bulk-group small { display: block; color: var(--primary-medium); }
+.sl-bulk-fish-row button, .sl-bulk-group button { flex: 0 0 auto; }
+.sl-bulk-summary { display: grid; gap: .3rem; padding: .6rem; border-radius: .45rem; background: var(--tertiary-low); color: var(--primary); }
+.sl-bulk-error { color: var(--danger); overflow-wrap: anywhere; }
+.sl-most-criteria { margin-top: .55rem; }
+.sl-most-criteria summary { cursor: pointer; padding: .35rem; }
+.sl-most-criteria form { padding: .5rem; }

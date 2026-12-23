@@ -38,7 +38,7 @@ gifts.toggleLogs(1);assert.equal(gifts.gifts[0].latestGrants.length,4);
 gifts.togglePanel(1,"deliver");assert.equal(gifts.gifts[0].showDelivery,true);assert.equal(gifts.gifts[1].showDelivery,false);
 assert.equal(gifts.gifts[0].pendingGrants.length,2);
 const ctrl=read("app/controllers/sorae_tournaments/tournaments_controller.rb"),matcher=read("app/models/sorae_tournaments/species_match.rb"),allocation=read("app/models/sorae_tournaments/gift_allocation.rb"),visibility=read("app/models/sorae_tournaments/visibility.rb");
-assert.ok(ctrl.includes("SpeciesMatch.allowed?(t.qualifying_species, species)")&&ctrl.includes("SpeciesMatch.allowed?(species, r.species)")&&ctrl.includes("SpeciesMatch.allowed?(primary[\"species\"], r.species)")&&ctrl.includes("SpeciesMatch.allowed?(c[\"species\"], r.species)"));
+assert.ok(ctrl.includes("SpeciesMatch.allowed?(t.qualifying_species, species)")&&ctrl.includes("SpeciesMatch.allowed?(species, r.species)")&&ctrl.includes("most_qualification_note(t, r, primary)")&&ctrl.includes("SpeciesMatch.allowed?(filter, r.species)")&&ctrl.includes("SpeciesMatch.allowed?(c[\"species\"], r.species)"));
 assert.ok(matcher.includes("unicode_normalize(:nfc)")&&matcher.includes("list.include?(names(species).first)")&&allocation.includes("SpeciesMatch.allowed?(p.species, r.species)"));
 assert.ok(ctrl.includes(":correct_weighing, :requalify")&&ctrl.includes('t.weighings.valid_records.find_each')&&ctrl.includes('params[:confirm] == "true"'));
 assert.ok(ctrl.includes('stock >= p.grants.count')&&ctrl.includes("p.stock + delta <= 10000")&&ctrl.includes("previous.after_data[\"stock_delta\"] == delta"));

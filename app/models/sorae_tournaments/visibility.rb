@@ -49,6 +49,9 @@ module ::SoraeTournaments
       data.except!(:available_count, :vacant_count) unless f["available"]
       data.except!(:weigh_count, :weighed_count, :fish_count, :eligible_count, :caught_seat_count, :latest_id, :latest_seat) unless f["fish_count"]
       data.delete(:total_grams) unless f["total_weight"]
+      data.delete(:bulk_only_count) unless f["fish_count"] && f["total_weight"]
+      data.delete(:bulk_weights) unless f["total_weight"] && f["history"] && f["seats"] && f["fish_count"] && f["schedule"]
+      Array(data[:history]).each { |r| r.except!(:count_eligible, :count_reason) unless f["fish_count"] && f["ranking"] }
       data.except!(:rules, :rules_blocks, :rules_html, :rules_markdown) unless f["rules"]
       unless f["awards"]
         data.except!(:award_mode, :award_biggest, :award_smallest, :award_categories, :awards, :prizes, :prizes_html, :prizes_markdown, :biggest, :smallest, :most, :one_award_per_seat, :award_photos)

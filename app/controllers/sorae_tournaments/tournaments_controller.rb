@@ -13,10 +13,10 @@ module ::SoraeTournaments
     requires_login except: [:index, :show, :slug_show, :pond_tournament]
     before_action :privacy_headers
     before_action :load_tournament, except: [:index, :create, :slug_show, :restore, :editor_image]
-    before_action :require_manager, only: [:destroy, :update, :update_info, :add_media, :remove_media, :decision, :result, :transition, :draw, :live_count, :weigh, :void_weighing, :correct_weighing, :requalify, :seat_status, :manual_award, :copy, :gift_program, :gift_deliver, :report, :recurrence, :privacy, :spontaneous_gift]
-    before_action :require_owner, only: [:destroy, :privacy, :copy, :recurrence, :operators, :operator_search, :grant_operator, :revoke_operator]
+    before_action :require_manager, only: [:destroy, :update, :update_info, :add_media, :remove_media, :decision, :result, :transition, :draw, :live_count, :weigh, :void_weighing, :correct_weighing, :requalify, :bulk_weight_candidates, :bulk_weight, :void_bulk_weight, :most_criteria, :seat_status, :manual_award, :copy, :gift_program, :gift_deliver, :report, :recurrence, :privacy, :spontaneous_gift]
+    before_action :require_owner, only: [:destroy, :privacy, :copy, :recurrence, :operators, :operator_search, :grant_operator, :revoke_operator, :most_criteria]
     before_action :require_registered_mode, only: [:register, :withdraw, :decision, :result, :draw]
-    before_action :require_live_mode, only: [:live_count, :weigh, :void_weighing, :correct_weighing, :requalify, :seat_status, :manual_award, :gift_program, :gift_deliver, :report, :recurrence, :spontaneous_gift]
+    before_action :require_live_mode, only: [:live_count, :weigh, :void_weighing, :correct_weighing, :requalify, :bulk_weight_candidates, :bulk_weight, :void_bulk_weight, :most_criteria, :seat_status, :manual_award, :gift_program, :gift_deliver, :report, :recurrence, :spontaneous_gift]
     before_action :require_active_user, except: [:index, :show, :slug_show, :pond_tournament]
     rescue_from ActiveRecord::RecordInvalid, with: :validation_error
     rescue_from ArgumentError, with: :invalid_value
@@ -639,12 +639,100 @@ module ::SoraeTournaments
       success
     end
 
+    def bulk_weight_candidates
+      t = @tournament
+      seat = parse_number(params[:seat])
+      check!(seat.between?(1, t.capacity), "Ô câu không tồn tại.")
+      groups = t.bulk_weights.valid_records.where(seat: seat).to_a
+      linked = groups.flat_map(&:fish_ids)
+      rows = t.weighings.valid_records.where(seat: seat).includes(:photo_upload).order(:id)
+      render json: { fish: rows.map { |r| weighing_row(r).merge(
+        in_bulk_weight: linked.include?(r.id),
+        bulk_selectable: !linked.include?(r.id) && r.within_catch_window?(t.starts_at, catch_cutoff(t)),
+        caught_label: r.confirmed_window? ? "Xác nhận đúng giờ" : datetime_display(r.caught_at || r.weighed_at)) },
+        groups: groups.map { |g| bulk_weight_row(g, true) } }
+    end
+
+    def bulk_weight
+      with_visible_tournament_lock do
+        t = @tournament
+        check!(%w[running settling].include?(t.status) && t.recording_mode != "count", "Chỉ cân tổng khi đang thi đấu hoặc tổng kết, ở chế độ có cân.")
+        key = params[:request_key].to_s
+        check!(/\A[a-zA-Z0-9-]{16,64}\z/.match?(key), "Mã yêu cầu không hợp lệ.")
+        seat = parse_number(params[:seat])
+        check!(seat.between?(1, t.capacity), "Ô câu không tồn tại.")
+        raw = params[:fish_ids_json]
+        check!(raw.is_a?(String) && raw.bytesize <= 100_000, "Danh sách cá không hợp lệ.")
+        begin
+          ids = JSON.parse(raw)
+        rescue JSON::ParserError
+          raise RuleViolation, "Danh sách cá không hợp lệ."
+        end
+        check!(ids.is_a?(Array) && ids.length.between?(1, 3000) && ids.all? { |id| id.is_a?(Integer) && id.positive? } && ids.uniq == ids, "Danh sách cá không hợp lệ.")
+        grams = parse_kg(params[:weight_kg])
+        check!(grams.positive?, "Trọng lượng phải lớn hơn 0.")
+        previous = t.bulk_weights.find_by(request_key: key)
+        if previous
+          check!(previous.actor_id == current_user.id && previous.seat == seat && previous.fish_ids.sort == ids.sort && previous.weight_grams == grams && previous.voided_at.nil?, "Mã cân tổng đã được sử dụng.")
+          next
+        end
+        fish = t.weighings.valid_records.where(seat: seat, id: ids).to_a
+        check!(fish.length == ids.length && fish.all? { |r| r.within_catch_window?(t.starts_at, catch_cutoff(t)) }, "Chọn đúng cá của ô đã lên trong giờ tính giải.")
+        check!((t.bulk_weights.valid_records.pluck(:fish_ids).flatten & ids).empty?, "Có cá đã thuộc lượt cân tổng khác. Tải lại danh sách.")
+        check!(fish.any? { |r| r.weight_grams.nil? }, "Chọn ít nhất một con chưa cân riêng.")
+        residual = bulk_residual!(grams, fish.map(&:weight_grams))
+        g = t.bulk_weights.create!(seat: seat, fish_ids: ids.sort, weight_grams: grams, residual_grams: residual, weighed_at: Time.current, actor_id: current_user.id, request_key: key)
+        reconcile_manual_awards!(t)
+        log_change!(t, "Cân tổng ##{g.id}", {}, bulk_weight_row(g, true))
+      end
+      success
+    end
+
+    def void_bulk_weight
+      with_visible_tournament_lock do
+        t = @tournament
+        check!(%w[running settling].include?(t.status), "Giải đã công bố cần mở lại trước khi hủy cân tổng.")
+        g = t.bulk_weights.valid_records.find_by(id: params[:bulk_id])
+        raise Discourse::NotFound unless g
+        before = bulk_weight_row(g, true)
+        reason = correction_reason!
+        g.update!(voided_at: Time.current, voided_by_id: current_user.id, void_reason: reason)
+        reconcile_manual_awards!(t)
+        log_change!(t, "Hủy cân tổng ##{g.id}", before, bulk_weight_row(g, true), reason)
+      end
+      success
+    end
+
+    def most_criteria
+      with_visible_tournament_lock do
+        require_owner
+        t = @tournament
+        check!(t.competition? && %w[open running settling].include?(t.status), "Chỉ sửa tiêu chí trước khi công bố kết quả.")
+        check!(params[:confirm] == "true", "Hãy xác nhận thay đổi tiêu chí và xếp hạng.")
+        reason = correction_reason!
+        categories = AwardConfiguration.effective(t)
+        c = categories.find { |item| item["key"] == params[:award_key] && item["kind"] == "most" }
+        check!(c.present?, "Không tìm thấy hạng mục nhiều cá nhất.")
+        before = c.dup
+        c["species_scope"] = params[:species_scope].to_s
+        c["species"] = params[:species].to_s
+        c["min_weight_grams"] = params[:min_kg].blank? ? nil : parse_kg(params[:min_kg])
+        check!(t.recording_mode != "count" || (c["min_weight_grams"] || t.min_weight_grams).zero?, "Chế độ chỉ đếm cá không áp dụng ngưỡng cân.")
+        parsed = parse_award_config(categories.to_json)
+        t.update!(award_categories: parsed)
+        reconcile_manual_awards!(t)
+        log_change!(t, "Sửa tiêu chí nhiều cá nhất", before, parsed.find { |item| item["key"] == c["key"] }, reason)
+      end
+      success
+    end
+
     def void_weighing
       with_visible_tournament_lock do
         check!(%w[running settling finished].include?(@tournament.status), "Chỉ đính chính khi giải đang thi đấu hoặc đã kết thúc.")
         r = @tournament.weighings.find_by(id: params[:weighing_id])
         raise Discourse::NotFound unless r
         check!(r.voided_at.nil?, "Lượt cân đã bị hủy.")
+        check!(!bulk_group_for(@tournament, r.id), "Cá thuộc lượt cân tổng. Hãy hủy cân tổng trước khi hủy cá.")
         reason = params[:reason].to_s.strip
         check!(reason.length.between?(3, 200), "Nhập lý do hủy (3–200 ký tự).")
         before = snapshot_weighing(r)
@@ -684,6 +772,16 @@ module ::SoraeTournaments
           "Ngoài thời gian tính giải"
         else
           qualification_note(t, species, grams, caught)
+        end
+        group = bulk_group_for(t, r.id)
+        if group
+          check!(seat == r.seat, "Không đổi ô của cá thuộc cân tổng. Hãy hủy cân tổng trước.")
+          check!(keep_window ? r.within_catch_window?(t.starts_at, catch_cutoff(t)) : caught && caught.between?(t.starts_at, catch_cutoff(t)), "Cá thuộc cân tổng phải giữ thời gian trong giờ tính giải.")
+          weights = t.weighings.valid_records.where(id: group.fish_ids).map { |fish| fish.id == r.id ? grams : fish.weight_grams }
+          check!(weights.length == group.fish_ids.length, "Dữ liệu cân tổng không khớp.")
+          prior_group = bulk_weight_row(group, true)
+          group.update!(residual_grams: bulk_residual!(group.weight_grams, weights))
+          log_change!(t, "Điều chỉnh phần cân tổng ##{group.id}", prior_group, bulk_weight_row(group, true), reason)
         end
         r.update!(seat: seat, weight_grams: grams, species: species, weighed_at: timestamp, caught_at: caught,
           catch_confirmed_from: (r.catch_confirmed_from if keep_window), catch_confirmed_until: (r.catch_confirmed_until if keep_window),
@@ -811,6 +909,11 @@ module ::SoraeTournaments
           out << ["Ô", "Đang câu", "Đặt trước", "Bắt đầu", "Hết ca"]
           t.seat_assignments.order(:seat).each do |r|
             out << [r.seat, r.occupied, r.reserved, (datetime_display(r.session_starts_at) if r.session_starts_at), (datetime_display(r.session_ends_at) if r.session_ends_at)]
+          end
+        when "bulk_weights"
+          out << ["Ô câu", "Mã cân tổng", "Số cá", "Gram cân chung", "Gram chưa phân bổ", "Giờ cân", "Hủy", "ID cá"]
+          t.bulk_weights.order(:id).each do |g|
+            out << [g.seat, g.id, g.fish_ids.length, g.weight_grams, g.residual_grams, datetime_display(g.weighed_at), g.voided_at.present?, g.fish_ids.join(";")]
           end
         when "gifts"
           out << ["Chương trình", "Quà", "Ô câu", "Số cá", "Đã duyệt", "Đã trao"]
@@ -1074,7 +1177,7 @@ module ::SoraeTournaments
     def operation_statistics(t, manage)
       return {} unless manage
       { occupied: t.seat_assignments.occupied.count, reservations: t.seat_assignments.where(reserved: true).count,
-        valid_weighings: t.weighings.valid_records.count, total_grams: t.weighings.valid_records.sum(:weight_grams),
+        valid_weighings: t.weighings.valid_records.count, total_grams: combined_total_grams(t),
         gift_count: GiftGrant.where(gift_program_id: t.gift_programs.select(:id)).count }
     end
 
@@ -1173,6 +1276,44 @@ module ::SoraeTournaments
       return "Chờ cân để xét điều kiện" if grams.nil? && minimum.positive?
       return "Chưa đạt trọng lượng tối thiểu" if grams && grams < minimum
       nil
+    end
+
+    def most_qualification_note(t, r, category)
+      return "Ngoài thời gian tính giải" unless r.within_catch_window?(t.starts_at, catch_cutoff(t))
+      minimum = category["min_weight_grams"] || t.min_weight_grams
+      scope = category["species_scope"] || "common"
+      if scope == "common"
+        note = record_qualification_note(t, r, minimum: minimum)
+        return note if note
+      end
+      filter = category["species"] unless scope == "all"
+      unless SpeciesMatch.allowed?(filter, r.species)
+        return SpeciesMatch.known?(r.species) ? "Không thuộc loại cá tính đầu cá" : "Chờ xác định loại cá"
+      end
+      return "Chờ cân để xét điều kiện đầu cá" if minimum.positive? && r.weight_grams.nil?
+      return "Chưa đạt trọng lượng tối thiểu tính đầu cá" if r.weight_grams && r.weight_grams < minimum
+      nil
+    end
+
+    def bulk_residual!(grams, weights)
+      BulkWeight.residual_for(grams, weights)
+    rescue ArgumentError => e
+      raise RuleViolation, e.message
+    end
+
+    def bulk_group_for(t, id)
+      t.bulk_weights.valid_records.detect { |g| g.fish_ids.include?(id) }
+    end
+
+    def bulk_weight_row(g, manage)
+      row = { id: g.id, seat: g.seat, fish_count: g.fish_ids.length, weight_grams: g.weight_grams,
+        residual_grams: g.residual_grams, time_label: datetime_display(g.weighed_at), voided: g.voided_at.present? }
+      row.merge!(fish_ids: g.fish_ids, void_reason: g.void_reason) if manage
+      row
+    end
+
+    def combined_total_grams(t)
+      t.weighings.valid_records.sum(:weight_grams) + t.bulk_weights.valid_records.sum(:residual_grams)
     end
 
     def record_qualification_note(t, r, minimum: t.min_weight_grams)
@@ -1564,8 +1705,12 @@ module ::SoraeTournaments
       categories.reject { |c| AwardConfiguration.manual?(c) }.sort_by { |c| [c["priority"] || priority.index(c["kind"]) + 1, categories.index(c)] }.each do |category|
         kind = category["kind"]
         species = category["species"].to_s
-        source = category["min_weight_grams"].nil? && kind != "most" ? records : all_records.select { |r| record_qualification_note(t, r, minimum: category["min_weight_grams"] || t.min_weight_grams).nil? }
-        pool = source.select { |r| SpeciesMatch.allowed?(species, r.species) }
+        pool = if kind == "most"
+          all_records.select { |r| most_qualification_note(t, r, category).nil? }
+        else
+          source = category["min_weight_grams"].nil? ? records : all_records.select { |r| record_qualification_note(t, r, minimum: category["min_weight_grams"]).nil? }
+          source.select { |r| SpeciesMatch.allowed?(species, r.species) }
+        end
         pool = pool.reject(&:confirmed_window?) if %w[first last].include?(kind)
         pool = pool.select { |r| r.weight_grams.present? } if %w[biggest smallest total nearest].include?(kind)
         pool = pool.reject { |r| used.include?(r.seat) } if t.one_award_per_seat
@@ -1587,6 +1732,27 @@ module ::SoraeTournaments
           groups = pool.group_by(&:seat).map do |seat, rows|
             { seat: seat, fish_count: rows.length, weight_grams: rows.any? { |r| r.weight_grams.present? } ? rows.sum { |r| r.weight_grams || 0 } : nil, reached: rows.map(&time).max }
           end
+          if kind == "total" && (category["min_weight_grams"] || t.min_weight_grams).zero?
+            # A group residual can compete only if every unweighed member independently meets all non-weight conditions.
+            # It never contributes an invented per-fish weight or doubles already recorded individual weights.
+            by_id = all_records.index_by(&:id)
+            t.bulk_weights.valid_records.each do |g|
+              next if g.residual_grams.zero? || (t.one_award_per_seat && used.include?(g.seat))
+              members = g.fish_ids.map { |id| by_id[id] }
+              next if members.any?(&:nil?)
+              missing = members.select { |r| r.weight_grams.nil? }
+              next if missing.empty? || !missing.all? { |r| record_qualification_note(t, r, minimum: 0).nil? && SpeciesMatch.allowed?(species, r.species) }
+              group = groups.find { |row| row[:seat] == g.seat }
+              stamp = missing.map(&time).max
+              if group
+                group[:weight_grams] += g.residual_grams
+                group[:fish_count] += missing.length
+                group[:reached] = [group[:reached], stamp].max
+              else
+                groups << { seat: g.seat, fish_count: missing.length, weight_grams: g.residual_grams, reached: stamp }
+              end
+            end
+          end
           result = groups.min_by { |r| [-(kind == "most" ? r[:fish_count] : r[:weight_grams]), tie_time.call(r[:reached]), r[:seat]] }
           result = result.except(:reached) if result
         end
@@ -1599,7 +1765,7 @@ module ::SoraeTournaments
       counts = if categories.any? { |c| c["kind"] == "most" } || t.recording_mode != "weight"
         primary = categories.find { |c| c["kind"] == "most" }
         count_records = if primary
-          all_records.select { |r| record_qualification_note(t, r, minimum: primary["min_weight_grams"] || t.min_weight_grams).nil? && SpeciesMatch.allowed?(primary["species"], r.species) }
+          all_records.select { |r| most_qualification_note(t, r, primary).nil? }
         else
           records
         end
@@ -1854,6 +2020,12 @@ module ::SoraeTournaments
         end
       end
       last_entry = valid.order(id: :desc).first
+      bulk_scope = t.bulk_weights.valid_records
+      bulk_members = bulk_scope.pluck(:fish_ids).flatten
+      bulk_only_count = bulk_members.empty? ? 0 : valid.where(id: bulk_members, weight_grams: nil).count
+      bulk_history = params[:seat].present? ? bulk_scope.where(seat: seat) : bulk_scope
+      primary_most = categories.find { |c| c["kind"] == "most" }
+
       summary(t).merge(
         rules: t.rules, rules_blocks: rules_detail(t), rules_html: (PrettyText.cook(t.rules) if t.rules_markdown && t.rules_blocks.blank?), change_logs: manage ? change_log_detail(t) : [], rules_markdown: t.rules_markdown, prizes: t.prizes, prizes_markdown: t.prizes_markdown, prizes_html: (PrettyText.cook(t.prizes) if t.prizes_markdown && t.prizes.present?), can_manage: manage, can_edit: manage,
         can_edit_full: manage && t.status == "open" && !t.weighings.exists? && !t.registrations.exists?,
@@ -1866,8 +2038,9 @@ module ::SoraeTournaments
         award_biggest: t.award_biggest, award_smallest: t.award_smallest,
         award_categories: categories, awards: awards, gifts: gift_detail(t, manage), recurrence_days: manage ? t.recurrence_days : [], recurrence_auto: manage && t.recurrence_auto,
         operations: operation_statistics(t, manage),
-        total_grams: (valid.sum(:weight_grams) if t.recording_mode == "weight" || valid.where.not(weight_grams: nil).exists?),
-        weighed_count: valid.where.not(weight_grams: nil).count,
+        total_grams: (combined_total_grams(t) if t.recording_mode == "weight" || valid.where.not(weight_grams: nil).exists? || bulk_scope.exists?),
+        bulk_weights: bulk_history.order(id: :desc).limit(50).map { |g| bulk_weight_row(g, manage) },
+        weighed_count: valid.where.not(weight_grams: nil).count, bulk_only_count: bulk_only_count,
         spontaneous_gifts: manage ? t.spontaneous_gifts : t.spontaneous_gifts.reject { |g| g["cancelled"] }.map(&:dup),
 
         show_biggest: kinds.include?("biggest"), show_smallest: kinds.include?("smallest"),
@@ -1912,6 +2085,12 @@ module ::SoraeTournaments
         end,
         history: history.includes(:photo_upload).order(weighed_at: :desc, id: :desc).limit(50).map do |r|
           row = weighing_row(r)
+          row[:in_bulk_weight] = bulk_members.include?(r.id) if manage
+          if primary_most && !r.voided_at
+            note = most_qualification_note(t, r, primary_most)
+            row[:count_eligible] = note.nil?
+            row[:count_reason] = note
+          end
           if manage && r.confirmed_window?
             row[:catch_window_label] = "#{datetime_display(r.catch_confirmed_from)} – #{datetime_display(r.catch_confirmed_until)}"
           end

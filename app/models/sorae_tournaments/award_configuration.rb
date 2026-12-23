@@ -30,8 +30,10 @@ module ::SoraeTournaments
     end
 
     def self.normalize(row)
-      row.merge("species" => row["species"].to_s, "target_grams" => row["target_grams"],
+      normalized = row.merge("species" => row["species"].to_s, "target_grams" => row["target_grams"],
         "min_weight_grams" => row["min_weight_grams"], "priority" => row["priority"], "tie_break" => row["tie_break"] || "earliest")
+      normalized["species_scope"] = row["species_scope"] || "common" if row["kind"] == "most"
+      normalized
     end
 
     # Returns normalized string-keyed records, with bounded fields and stable unique keys.
@@ -52,6 +54,12 @@ module ::SoraeTournaments
         end
         keys << key
         species = AUTOMATIC.key?(kind) ? field(item["species"], 80) : ""
+        scope = kind == "most" ? (item["species_scope"] || "common") : nil
+        if scope
+          raise ArgumentError, "Phạm vi loại cá không hợp lệ." unless %w[all common specific].include?(scope)
+          species = "" if scope == "all"
+          raise ArgumentError, "Nhập loại cá tính đầu cá." if scope == "specific" && SpeciesMatch.names(species).empty?
+        end
         target = nil
         if kind == "nearest"
           raw_target = item["target_grams"]
@@ -65,15 +73,17 @@ module ::SoraeTournaments
         raise ArgumentError, "Ưu tiên phải từ 1 đến 20." unless priority.nil? || (priority.is_a?(Integer) && priority.between?(1, 20))
         raise ArgumentError, "Quy tắc đồng hạng không hợp lệ." unless %w[earliest latest].include?(tie)
         if AUTOMATIC.key?(kind)
-          signature = [kind, species.downcase, target, minimum]
+          signature = [kind, species.downcase, target, minimum, scope]
           raise ArgumentError, "Hạng mục tự động trùng tiêu chí." if auto.include?(signature)
           auto << signature
         end
         title = field(item["title"], 100).presence || AUTOMATIC[kind]
         raise ArgumentError, "Hãy nhập tên hạng mục." if title.blank?
-        { "key" => key, "kind" => kind, "title" => title, "prize" => field(item["prize"], 250),
+        row = { "key" => key, "kind" => kind, "title" => title, "prize" => field(item["prize"], 250),
           "criteria" => field(item["criteria"], 500), "species" => species, "target_grams" => target,
           "min_weight_grams" => minimum, "priority" => priority, "tie_break" => tie }
+        row["species_scope"] = scope if scope
+        row
       end
     rescue JSON::ParserError
       raise ArgumentError, "Dữ liệu hạng mục không hợp lệ."

@@ -20,7 +20,7 @@ const visibility=read("app/models/sorae_tournaments/visibility.rb");
 assert.ok(ctrl.includes('require_owner if %w[destroy privacy copy recurrence grant_operator revoke_operator]'));
 assert.ok(ctrl.includes('raise Discourse::InvalidAccess unless manager?(@tournament)')&&ctrl.includes('t.operators.exists?(user_id: current_user.id)'));
 assert.ok(ctrl.includes('row.reserved? == (params[:quick_reserved] == "true")')&&ctrl.includes('quick_check_in!(@tournament, seat) if params[:quick_receive] == "true"'));
-assert.ok(ctrl.includes('record_qualification_note(t, r, minimum: primary["min_weight_grams"] || t.min_weight_grams)'));
+assert.ok(ctrl.includes('most_qualification_note(t, r, primary)')&&ctrl.includes('minimum = category["min_weight_grams"] || t.min_weight_grams'));
 assert.ok(migration.includes('unique: true')&&migration.includes('on_delete: :cascade'));
 assert.ok(visibility.includes(':can_manage_operators, :can_manage_privacy')&&visibility.includes('s.except!(:eligible_fish_count, :count_rank) unless f["ranking"]'));
 console.log("PASS 022: raw top 3, eligible rankings, empty seat quick receive, settlement and preview guards; operator permission/DB/privacy source guards.");
