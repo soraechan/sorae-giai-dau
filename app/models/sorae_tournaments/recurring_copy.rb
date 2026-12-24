@@ -7,7 +7,11 @@ module ::SoraeTournaments
       attrs = source.attributes.slice("title", "pond_name", "pond_id", "address", "fishing_type", "fee_vnd",
         "fee_text", "capacity", "rules", "rules_blocks", "rules_markdown", "prizes", "prizes_markdown", "mode", "program_kind", "recording_mode",
         "award_mode", "award_biggest", "award_smallest", "award_categories", "qualifying_species", "min_weight_grams",
-        "one_award_per_seat", "photo_required", "seat_warning_minutes", "suppress_legacy_pond_logo", "visibility_mode", "visibility_fields")
+        "one_award_per_seat", "photo_required", "seat_warning_minutes", "suppress_legacy_pond_logo", "visibility_mode", "visibility_fields", "manager_managed")
+      if source.manager_managed? && defined?(::SoraeManager::Profile)
+        profile = ::SoraeManager::Profile.find_by(pond_id: source.pond_id)
+        attrs["capacity"] = profile.seat_count if profile
+      end
       if attrs["award_categories"].present?
         attrs["award_categories"] = attrs["award_categories"].map do |row|
           AwardConfiguration::MANUAL_CONFIRM.include?(row["kind"]) ? row.merge("decision_mode" => "manual") : row

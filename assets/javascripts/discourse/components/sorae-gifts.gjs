@@ -46,7 +46,10 @@ export default class Gifts extends Component {
   @action setStock(id,e){this.stockDrafts={...this.stockDrafts,[id]:e.target.value};}
   get gifts() {
     return (this.args.data?.gifts || []).map((gift) => {
-      const grants=[...(gift.grants||[])].sort((a,b)=>b.id-a.id);
+      const grants=[...(gift.grants||[])].sort((a,b)=>b.id-a.id).map(g=>({...g,
+        financePath:this.args.manage&&this.args.data.manager_pond_id&&g.delivered?"/quan-ly-ho-cau?"+new URLSearchParams({
+          pond_id:this.args.data.manager_pond_id,tab:"finance",program_id:this.args.data.id,expense_ref:"gift:"+gift.id+":"+g.id,
+          expense_name:gift.title+" – ô "+g.seat,expense_category:"gift"}).toString():null}));
       const pending=grants.filter(g=>!g.delivered);
       const pendingApproval=Number(gift.pending_approval??pending.filter(g=>!g.approved).length);
       const pendingDelivery=Number(gift.pending_delivery??pending.filter(g=>g.approved).length);
@@ -69,7 +72,7 @@ export default class Gifts extends Component {
   @action async nextOccurrence() {
     if (this.busy || !window.confirm("Tạo chương trình lần kế tiếp theo lịch đã lưu?")) { return; }
     this.busy = true; this.error = "";
-    try { const result = await ajax(`/giai-dau/${this.args.data.id}/copy.json`, {type:"POST", data:{next_occurrence:"true"}}); window.location.assign(result.public_path); }
+    try { const result = await ajax(`/giai-dau/${this.args.data.id}/copy.json`, {type:"POST", data:{next_occurrence:"true",manager_pond_id:this.args.data.manager_pond_id}}); window.location.assign(this.args.data.manager_pond_id?"/quan-ly-ho-cau/giai-dau?pond_id="+encodeURIComponent(this.args.data.manager_pond_id)+"&id="+result.id:result.public_path); }
     catch(e) { this.error = e.jqXHR?.responseJSON?.errors?.join(" ") || "Không tạo được chương trình."; }
     finally { this.busy = false; }
   }
@@ -201,7 +204,7 @@ export default class Gifts extends Component {
               </div>
             {{/if}}
             <div class="sl-section-head sl-gift-history-head"><h4>Nhật ký quà tặng</h4>{{#if gift.moreLogs}}<button class="sl-text-btn" type="button" {{on "click" (fn this.toggleLogs gift.id)}}>{{if gift.allLogs "Thu gọn" "Xem tất cả"}}</button>{{/if}}</div>
-            <ul class="sl-gift-owner-list">{{#each gift.latestGrants key="id" as |g|}}<li><div><strong>Ô {{g.seat}} · {{g.fish_count}} cá</strong><small>{{g.time_label}}</small></div><span class="sl-gift-log-state" data-delivered={{g.delivered}}>{{if g.delivered "Đã trao" (if g.approved "Chờ trao" "Chờ duyệt")}}</span></li>{{else}}<li class="sl-muted">Chưa ghi nhận quà.</li>{{/each}}</ul>
+            <ul class="sl-gift-owner-list">{{#each gift.latestGrants key="id" as |g|}}<li><div><strong>Ô {{g.seat}} · {{g.fish_count}} cá</strong><small>{{g.time_label}}</small></div><span class="sl-gift-log-state" data-delivered={{g.delivered}}>{{if g.delivered "Đã trao" (if g.approved "Chờ trao" "Chờ duyệt")}}</span>{{#if g.financePath}}<a class="sl-btn" href={{g.financePath}}>Ghi chi</a>{{/if}}</li>{{else}}<li class="sl-muted">Chưa ghi nhận quà.</li>{{/each}}</ul>
           </article>
           {{else}}
           <article class="sl-gift-card">

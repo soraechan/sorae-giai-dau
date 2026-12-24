@@ -2,3 +2,4 @@ en:
   site_settings:
     sorae_giai_dau_bat: "Enable Sorae fishing tournaments."
     sorae_giai_dau_nhom_chu_ho: "Exact name of the Discourse group allowed to create tournaments. Admins are always allowed."
+    sorae_giai_dau_manager_only: "Public viewing only on Sorae Live; create and manage from SORAE Manager (enable after testing both plugins)."

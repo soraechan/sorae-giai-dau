@@ -14,6 +14,7 @@ export default class SpontaneousGifts extends Component {
   get rows() {
     return (this.args.data.spontaneous_gifts || []).filter(g=>!this.args.seat || g.seat === this.args.seat.number).slice().reverse().map(g=>({...g,
       label: g.kind==="pending"?"Giá trị sẽ cập nhật sau":g.kind==="secret"?"Phần thưởng bí mật":g.value || "Không công khai giá trị",
+      financePath:this.args.manage&&this.args.data.manager_pond_id&&g.delivered&&!g.cancelled?"/quan-ly-ho-cau?"+new URLSearchParams({pond_id:this.args.data.manager_pond_id,tab:"finance",program_id:this.args.data.id,expense_ref:"spontaneous:"+g.id,expense_name:g.title||"Rung đột xuất",expense_category:"rung"}).toString():null,
       status: g.cancelled?"Đã hủy":g.delivered?"Đã trao":"Chờ trao",
       editable: this.args.manage && !g.cancelled,
     }));
@@ -90,7 +91,7 @@ export default class SpontaneousGifts extends Component {
       <details class="sl-spontaneous"><summary>Rung đột xuất ({{this.rows.length}})</summary>
         {{#each this.rows key="id" as |g|}}
           <div class="sl-gift-card"><strong>Ô {{g.seat}} · {{g.title}}</strong><p>{{g.label}} · {{g.status}}</p>{{#if g.recipient}}<p>{{g.recipient}}</p>{{/if}}{{#if g.sponsor}}<p>{{g.sponsor}}</p>{{/if}}
-            {{#if g.editable}}<button class="sl-btn" type="button" disabled={{this.busy}} {{on "click" (fn this.edit g)}}>Cập nhật</button>{{#unless g.delivered}}<button class="sl-btn" type="button" disabled={{this.busy}} {{on "click" (fn this.cancel g)}}>Hủy</button>{{/unless}}{{/if}}
+            {{#if g.financePath}}<a class="sl-btn" href={{g.financePath}}>Ghi chi</a>{{/if}}{{#if g.editable}}<button class="sl-btn" type="button" disabled={{this.busy}} {{on "click" (fn this.edit g)}}>Cập nhật</button>{{#unless g.delivered}}<button class="sl-btn" type="button" disabled={{this.busy}} {{on "click" (fn this.cancel g)}}>Hủy</button>{{/unless}}{{/if}}
           </div>
         {{/each}}
       </details>

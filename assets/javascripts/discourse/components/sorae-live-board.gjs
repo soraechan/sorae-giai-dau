@@ -295,6 +295,7 @@ export default class LiveBoard extends Component {
   constructor(...args) {
     super(...args);
     this.data = this.args.item;
+    if(this.args.initialSeat && this.args.initialSeat<=this.data.capacity)this.activeSeat=this.args.initialSeat;
     this.draftCount = this.data.manual_count;
     this.offset = Date.parse(this.data.server_now) - Date.now();
     this.lastId = this.data.latest_id || 0;
@@ -316,6 +317,8 @@ export default class LiveBoard extends Component {
   get giftReportPath() { return this.reportPath + "?kind=gifts"; }
   get reportPath() { return `/giai-dau/${this.data.id}/report.csv`; }
   get tv() { return this.args.tv; }
+  get managerSeatPath(){return "/quan-ly-ho-cau?pond_id="+encodeURIComponent(this.args.managerPondId||"")+"&seat="+encodeURIComponent(this.activeSeat||1)+"&program_id="+encodeURIComponent(this.data.id);}
+  get managerUsesSeats(){return this.data.manager_managed||this.currentSeat?.manager_linked;}
   get detailLink() { return this.data.public_path || `/giai-dau?id=${this.data.id}`; }
   get tvLink() { const path=this.sharePath || this.detailLink; return path + (path.includes("?") ? "&" : "?") + "tv=true"; }
   get isOpen() { return this.data.status === "open"; }
@@ -371,7 +374,7 @@ export default class LiveBoard extends Component {
   get bulkHistory(){return (this.showManage||this.activeSeat||this.showAllHistory?(this.data.bulk_weights||[]):(this.data.bulk_weights||[]).slice(0,5)).map(g=>({...g,weightLabel:formatKg(g.weight_grams),residualLabel:formatKg(g.residual_grams)}));}
   get awards() {
     return (this.data.awards || []).map((a) => ({
-      ...a, fresh:this.fresh&&this.freshAwardKeys.includes(a.key), draftKey: (a.kind==="most"?"most-criteria-":"manual-award-")+a.key,
+      ...a, financePath: this.args.managerPondId&&a.result?.seat&&(a.manual||a.confirmed||this.isFinished)?"/quan-ly-ho-cau?"+new URLSearchParams({pond_id:this.args.managerPondId,tab:"finance",program_id:this.data.id,expense_ref:"award:"+a.key,expense_name:"Thưởng "+a.title+" – ô "+a.result.seat,expense_category:"award"}).toString():null, fresh:this.fresh&&this.freshAwardKeys.includes(a.key), draftKey: (a.kind==="most"?"most-criteria-":"manual-award-")+a.key,
       isCount: a.kind === "most",
       scopeAll: a.species_scope === "all", scopeSpecific:a.species_scope==="specific",scopeCommon:!a.species_scope||a.species_scope==="common",
       minKg: a.min_weight_grams==null?"":String(a.min_weight_grams/1000),
@@ -610,13 +613,13 @@ export default class LiveBoard extends Component {
   // Vacancy does not depend on the clock. Keep the option list stable while typing.
   get vacantSeats() { return (this.data.seats||[]).filter((s) => !s.occupied && !s.reserved); }
   get nonOccupiedSeats() { return this.seats.filter((s) => !s.occupied); }
-  get canManageSeats() { return this.showManage && (this.isOpen || this.isRunning); }
+  get canManageSeats() { return !this.data.manager_managed && !this.currentSeat?.manager_linked && this.showManage && (this.isOpen || this.isRunning); }
   get lateSeatReceive(){return this.isSettling || (this.isRunning && this.now + this.offset >= Date.parse(this.data.catch_cutoff_iso||this.data.ends_at_iso));}
-  get canReceiveSeat(){return this.showManage && (this.isOpen||this.isRunning||this.isSettling);}
+  get canReceiveSeat(){return (!this.data.manager_managed || this.lateSeatReceive) && !this.currentSeat?.manager_linked && this.showManage && (this.isOpen||this.isRunning||this.isSettling);}
   get quickSeat(){return this.seats.find(s=>s.number===this.draftSeat);}
   get canSupplementCurrentSeat(){return this.canReceiveSeat && !this.currentSeat?.occupied && !(this.lateSeatReceive&&this.currentSeat?.supplemented);}
   get hasSupplementedSeats(){return this.seats.some(s=>s.supplemented);}
-  get canQuickReceive(){return this.canReport && this.quickSeat && !this.quickSeat.occupied && !(this.lateReport&&this.quickSeat.supplemented);}
+  get canQuickReceive(){return (!this.data.manager_managed || this.lateReport) && this.canReport && this.quickSeat && !this.quickSeat.manager_linked && !this.quickSeat.occupied && !(this.lateReport&&this.quickSeat.supplemented);}
   @action confirmParticipation(e){this.supplementConfirmed=e.target.checked;}
   @action confirmQuickParticipation(e){this.quickSupplementConfirmed=e.target.checked;}
   @action setSupplementStart(e){this.sessionStart=e.target.value;}
@@ -688,7 +691,7 @@ export default class LiveBoard extends Component {
     if(this.inFlight){if(force)this.refreshQueued=true;return;}
     const seq = ++this.sequence;const requestedSeat=this.activeSeat;this.inFlight=true;
     try {
-      const result = await ajax(`/giai-dau/${this.data.id}.json`, { data: { ...(this.activeSeat ? {seat:this.activeSeat}:{}), access:new URLSearchParams(window.location.search).get("access"), tv:this.tv?"true":"false",view:this.args.preview?"public":undefined } });
+      const result = await ajax(`/giai-dau/${this.data.id}.json`, { data: { ...(this.activeSeat ? {seat:this.activeSeat}:{}), access:new URLSearchParams(window.location.search).get("access"), tv:this.tv?"true":"false",view:this.args.preview?"public":undefined,manager_pond_id:this.args.managerPondId } });
       if (seq !== this.sequence || requestedSeat!==this.activeSeat || this.isDestroying || this.isDestroyed || this.args.paused || !this.canApplyRefresh(force) || (this.busy && !force)) { return; }
       if(this.showManage && !result.can_manage){window.location.assign("/giai-dau");return;}
       const previous = this.lastId;
@@ -1193,6 +1196,7 @@ export default class LiveBoard extends Component {
                   </form>
                 </div>{{else}}<button class="sl-btn" type="button" {{on "click" (fn this.openMost award)}}>Điều chỉnh tiêu chí đầu cá</button>{{/if}}
               {{/if}}{{/if}}
+              {{#if this.showManage}}{{#if award.financePath}}<a class="sl-btn" href={{award.financePath}}>Ghi chi / cấn trừ thưởng</a>{{/if}}{{/if}}
               <PrizePhoto @award={{award}} @eventId={{this.data.id}} @manage={{this.showManage}} @onRefresh={{this.refreshMedia}} />
               {{#unless award.manual}}
                 {{#if award.canConfirm}}
@@ -1344,6 +1348,7 @@ export default class LiveBoard extends Component {
                 {{#if this.canSupplementCurrentSeat}}<button type="button" class="sl-btn sl-primary" {{on "click" this.toggleReceive}}>{{if this.lateSeatReceive "Bổ sung ô đã tham gia" (if this.currentSeat.reserved "Nhận ô / Khách đã đến" "Nhận ô / Đang câu")}}</button>{{/if}}
                 {{#if this.currentSeat.supplemented}}{{#unless this.currentSeat.occupied}}<p class="sl-seat-person">Đã xác nhận tham gia{{#if this.currentSeat.angler_label}} · {{this.currentSeat.angler_label}}{{/if}}</p>{{/unless}}{{/if}}
                 <div class="sl-seat-actions">
+                  {{#if this.managerUsesSeats}}<a class="sl-btn" href={{this.managerSeatPath}}>Nhận / nối / trả ô &amp; dịch vụ trong Manager</a>{{/if}}
                   {{#if this.canReport}}<button type="button" class="sl-btn sl-primary" disabled={{this.busy}} {{on "click" (fn this.openWeigh this.currentSeat.number)}}>🐟 Báo cá</button>{{/if}}
                   <SpontaneousGifts @data={{this.data}} @seat={{this.currentSeat}} @manage={{this.showManage}} @compact={{true}} @onRefresh={{this.refreshMedia}} />
                   {{#if this.canManageSeats}}

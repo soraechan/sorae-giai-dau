@@ -123,7 +123,7 @@ export default class TournamentForm extends Component {
   }
 
   get item() {
-    return this.args.item || {};
+    return this.args.item || (this.args.pond?{pond_name:this.args.pond.name,address:this.args.pond.address,capacity:this.args.pond.capacity}:{});
   }
 
   get limited() { return Boolean(this.args.item && !this.args.item.can_edit_full); }
@@ -171,14 +171,14 @@ export default class TournamentForm extends Component {
         <input name="title" value={{this.item.title}} required maxlength="140" placeholder="Ví dụ: Săn chép – Cá to cá nhỏ" />
       </label>
       <div class="sorae-form-grid">
-        <label>Tên hồ câu *<input name="pond_name" value={{this.item.pond_name}} required maxlength="140" placeholder="Ví dụ: Hồ câu Chí Kiên" /></label>
-        <label>Địa chỉ hồ câu *<input name="address" value={{this.item.address}} required maxlength="250" /></label>
+        <label>Tên hồ câu *<input name="pond_name" value={{this.item.pond_name}} readonly={{@pond}} required maxlength="140" placeholder="Ví dụ: Hồ câu Chí Kiên" /></label>
+        <label>Địa chỉ hồ câu *<input name="address" value={{this.item.address}} readonly={{@pond}} required maxlength="250" /></label>
         <label>Hình thức câu *
           <input name="fishing_type" value={{this.item.fishing_type}} required maxlength="80" placeholder="Câu đài, câu lure, ..." />
         </label>
         {{#if this.canEditSchedule}}
         <label>{{if this.isLive "Tổng số ô câu" "Số cần thủ tối đa"}} *
-          <input type="number" name="capacity" min="1" max="500" step="1" value={{this.item.capacity}} required />
+          <input type="number" name="capacity" min="1" max="500" step="1" value={{this.item.capacity}} readonly={{@pond}} required />
           {{#if this.limited}}<small>Không giảm dưới số ô đã có dữ liệu.</small>{{/if}}
         </label>
         {{/if}}

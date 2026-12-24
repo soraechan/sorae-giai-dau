@@ -2,5 +2,8 @@ plugins:
   sorae_giai_dau_bat:
     default: false
     client: true
+  sorae_giai_dau_manager_only:
+    default: true
+    client: true
   sorae_giai_dau_nhom_chu_ho:
     default: "chu-ho-cau"

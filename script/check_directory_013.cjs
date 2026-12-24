@@ -27,7 +27,7 @@ for(const [link,page] of [[board.previousPage,1],[board.nextPage,3]]){
 }
 assert.equal(new URL(board.mineLink,"https://sorae.vn").searchParams.get("owner"),null);
 const live=fs.readFileSync(path.join(components,"sorae-live-board.gjs"),"utf8");
-const tv=live.slice(live.indexOf('<div class="sl-tv-stage"'),live.indexOf('<div class="sl-scoreboard-hero">'));
+const tv=live.slice(live.indexOf('<div class="sl-tv-stage">'),live.indexOf('<div class="sl-scoreboard-hero">'));
 assert.ok(!/sl-tv-map|sl-tv-seat-grid|Sơ đồ ô câu/.test(tv));
 assert.ok(tv.includes("sl-tv-ranking")&&tv.includes("sl-tv-recent")&&tv.includes("sl-tv-gifts"));
 assert.ok(live.slice(live.indexOf('<div class="sl-scoreboard-hero">')).includes("sorae-seat-section"));

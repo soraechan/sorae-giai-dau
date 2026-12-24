@@ -2,3 +2,4 @@ vi:
   site_settings:
     sorae_giai_dau_bat: "Bật hệ thống giải đấu câu cá Sorae."
     sorae_giai_dau_nhom_chu_ho: "Tên chính xác của nhóm Discourse được phép tạo giải. Quản trị viên luôn có quyền."
+    sorae_giai_dau_manager_only: "Chỉ hiển thị công khai ở Sorae Trực Tiếp; tạo và điều hành trong SORAE Manager (bật sau khi kiểm thử cả hai plugin)."

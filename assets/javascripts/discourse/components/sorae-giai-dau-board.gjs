@@ -25,11 +25,19 @@ export default class TournamentBoard extends Component {
   @tracked directorySnapshot = null;
   directoryPending = false;
   previewSequence = 0;
+  get managerContext(){return Boolean(this.args.model.manager_context);}
+  get managerPondId(){return this.args.model.manager_pond?.id;}
+  get managerFinance(){return "/quan-ly-ho-cau?pond_id="+encodeURIComponent(this.managerPondId||"")+"&tab=finance"+(this.item?.id?"&program_id="+encodeURIComponent(this.item.id):"");}
+  get managerHome(){return "/quan-ly-ho-cau?pond_id="+encodeURIComponent(this.managerPondId||"");}
+  managerDetail(id){return "/quan-ly-ho-cau/giai-dau?pond_id="+encodeURIComponent(this.managerPondId)+"&id="+encodeURIComponent(id);}
+  get managerQuery(){return this.managerContext?{manager_pond_id:this.managerPondId}:{};}
+  get trashLink(){return this.listURL({trash:true,page:null});}
+  get untrashLink(){return this.listURL({trash:null,page:null});}
   get canSwitch(){return this.item?.is_live && this.item?.can_manage && !this.args.model.tv;}
   get directoryModel(){return this.directorySnapshot || this.args.model;}
   constructor(...args){
     super(...args);
-    if(this.canSwitch && new URLSearchParams(window.location.search).get("manage")!=="true") this.viewPublic();
+    if(!this.managerContext && this.canSwitch && new URLSearchParams(window.location.search).get("manage")!=="true") this.viewPublic();
     this.directoryPoll=setInterval(()=>this.refreshDirectory(),60000);
     this.directoryPoll.unref?.();
   }
@@ -40,7 +48,7 @@ export default class TournamentBoard extends Component {
     if(!this.preview)this.manageScroll=window.scrollY;this.preview=true;this.publicItem=null;this.previewError="";
     const seq=++this.previewSequence;
     try{
-      const item=await ajax(`/giai-dau/${this.item.id}.json`,{data:{view:"public",access:new URLSearchParams(window.location.search).get("access")}});
+      const item=await ajax(`/giai-dau/${this.item.id}.json`,{data:{...this.managerQuery,view:"public",access:new URLSearchParams(window.location.search).get("access")}});
       if(seq===this.previewSequence&&!this.isDestroying){this.publicItem=item;window.scrollTo(0,0);}
     }catch{if(seq===this.previewSequence)this.previewError="Không tải được chế độ xem. Vui lòng thử lại.";}
   }
@@ -55,7 +63,7 @@ export default class TournamentBoard extends Component {
     this.directoryPending=true;
     try{
       const query=new URL(this.listURL({page:this.directoryModel.page}),window.location.origin).searchParams;
-      const result=await ajax("/giai-dau/list.json",{data:Object.fromEntries(query)});
+      const result=await ajax("/giai-dau/list.json",{data:{...Object.fromEntries(query),...this.managerQuery}});
       if(!this.isDestroying&&!this.args.model.item&&!this.creating&&!this.copying&&!this.busy&&!this.directoryEditorOpen(root)) this.directorySnapshot=result;
     }catch{/* keep existing directory on network error */}
     finally{this.directoryPending=false;}
@@ -93,6 +101,7 @@ export default class TournamentBoard extends Component {
       registrations: (t.registrations || []).map((r) => ({
         ...r,
         can_decide: t.status === "open" && r.status === "pending",
+        can_manual_cancel: t.status === "open" && ["pending","approved"].includes(r.status),
         can_score: ["running","finished"].includes(t.status) && r.status === "approved",
         needs_reason: t.status === "finished" || r.weight_grams != null,
         has_final_score: t.status === "finished" && r.status === "approved",
@@ -121,7 +130,7 @@ export default class TournamentBoard extends Component {
   get items() {
     return (this.directoryModel.items || []).map((t) => ({
       ...t,
-      link: t.public_path || `/giai-dau?id=${t.id}`,
+      link: this.managerContext?this.managerDetail(t.id):(t.public_path || `/giai-dau?id=${t.id}`),
       fee_label: t.display?.location === false ? "" : t.fee_text || (t.fee_vnd ? VND.format(t.fee_vnd) : "Miễn phí"),
       remainingLabel:this.remaining(t),
       logo: t.pond_logo?.url || t.event_logo?.url,
@@ -129,7 +138,7 @@ export default class TournamentBoard extends Component {
       compactTime: this.cardTime(t),
       scheduleTime:this.cardTime(t,false),
       isLiveCard:t.mode==="live",
-      manageLink: (t.public_path || `/giai-dau?id=${t.id}`)+((t.public_path || "").includes("?") || !t.public_path?"&":"?")+"manage=true",
+      manageLink: this.managerContext?this.managerDetail(t.id):(t.public_path || `/giai-dau?id=${t.id}`)+((t.public_path || "").includes("?") || !t.public_path?"&":"?")+"manage=true",
       hasActions: Boolean(t.share_path || t.can_delete || t.can_manage),
       statusBucket: t.list_bucket || (t.status === "settling" ? "settling" : t.status === "running" ? "running" : t.status === "finished" ? "finished" : t.status === "cancelled" ? "cancelled" : "upcoming"),
       kindLabel: ({tournament:"Giải đấu",event:"Sự kiện Rung / quà",daily:"Hoạt động hồ câu"})[t.program_kind] || "Giải đấu",
@@ -157,10 +166,11 @@ export default class TournamentBoard extends Component {
     const data={pond:m.pond,kind:m.kind,day:m.day,owner:m.owner,q:m.q,status:m.status,mine:m.mine?"true":null,trash:m.trash?"true":null,...patch};
     const params=new URLSearchParams();
     for(const [key,value] of Object.entries(data))if(value)params.set(key,value);
+    if(this.managerContext){params.set("pond_id",this.managerPondId);return "/quan-ly-ho-cau/giai-dau?"+params.toString();}
     return "/giai-dau"+(params.toString()?"?"+params.toString():"");
   }
-  get mineLink(){return "/giai-dau?mine=true";}
-  get allLink(){return "/giai-dau";}
+  get mineLink(){return this.managerContext?this.listURL({mine:true,page:null}):"/giai-dau?mine=true";}
+  get allLink(){return this.managerContext?"/quan-ly-ho-cau/giai-dau?pond_id="+encodeURIComponent(this.managerPondId):"/giai-dau";}
   get pondLink() { return this.listURL({day:null}); }
   get todayLink() {
     const parts = Object.fromEntries(new Intl.DateTimeFormat("en-GB",{timeZone:"Asia/Ho_Chi_Minh",year:"numeric",month:"2-digit",day:"2-digit"}).formatToParts(new Date()).map(p => [p.type,p.value]));
@@ -189,7 +199,7 @@ export default class TournamentBoard extends Component {
     const form=event.currentTarget;
     const data = Object.fromEntries(new FormData(form));
     if (!window.confirm("Công bố giải mới từ mẫu giải này? Không sao chép người tham gia, ô hay kết quả.")) { return; }
-    this.execute(`/giai-dau/${this.copyItem.id}/copy.json`, data, "POST", (result) => {clearDraft(form);window.location.assign(result.public_path);});
+    this.execute(`/giai-dau/${this.copyItem.id}/copy.json`, data, "POST", (result) => {clearDraft(form);window.location.assign(this.managerContext?this.managerDetail(result.id):result.public_path);});
   }
 
   @action openCreate() {
@@ -198,7 +208,7 @@ export default class TournamentBoard extends Component {
     this.error = "";
   }
 
-  @action async reloadMedia() { if(!this.item?.id)return; const access=new URLSearchParams(window.location.search).get("access"); const data=await ajax(`/giai-dau/${this.item.id}.json`,{data:access?{access}:{}});if(!visibleEditor(document.querySelector(".sorae-giai-dau"),true))this.editSnapshot=data; }
+  @action async reloadMedia() { if(!this.item?.id)return; const access=new URLSearchParams(window.location.search).get("access"); const data=await ajax(`/giai-dau/${this.item.id}.json`,{data:{...this.managerQuery,...(access?{access}:{})}});if(!visibleEditor(document.querySelector(".sorae-giai-dau"),true))this.editSnapshot=data; }
   @action openEdit() {
     if (this.busy || !this.item?.id) { return; }
     // The LIVE child polls independently. Always fetch the current status and
@@ -218,7 +228,7 @@ export default class TournamentBoard extends Component {
     if (this.busy || !window.confirm(`Xóa giải “${title}” khỏi Sorae.vn? Giải và kết quả sẽ không còn hiển thị công khai. Bạn hoặc quản trị viên có thể khôi phục từ thùng rác.`)) { return; }
     return this.execute(`/giai-dau/${id}.json`, { confirm: "true" }, "DELETE", () => {
       if (this.item) {
-        window.location.assign("/giai-dau");
+        window.location.assign(this.allLink);
       } else {
         window.location.reload();
       }
@@ -244,7 +254,7 @@ export default class TournamentBoard extends Component {
     this.error = "";
     try {
       const access = new URLSearchParams(window.location.search).get("access");
-      const response = await ajax(url, { type: method, data: {...data, ...(access ? {access} : {})} });
+      const response = await ajax(url, { type: method, data: {...data, ...this.managerQuery, ...(access ? {access} : {})} });
       await onSuccess(response);
     } catch (error) {
       const details = error?.jqXHR?.responseJSON || error?.responseJSON;
@@ -283,11 +293,19 @@ export default class TournamentBoard extends Component {
       this.execute(`/giai-dau/${this.item.id}${suffix}.json`, { tournament, ...awardChange }, "PUT", async()=>{clearDraft(form);try{await this.reloadMedia();}finally{this.editing=false;}});
     } else {
       this.execute("/giai-dau/create.json", { tournament }, "POST", (data) => {
-        clearDraft(form); window.location.assign(data.public_path || `/giai-dau?id=${data.id}`);
+        clearDraft(form); window.location.assign(this.managerContext?this.managerDetail(data.id):(data.public_path || `/giai-dau?id=${data.id}`));
       });
     }
   }
 
+  @action addRegistration(event) {
+    event.preventDefault();
+    const form=event.currentTarget, data=Object.fromEntries(new FormData(form));
+    this.execute(`/giai-dau/${this.item.id}/manual-registration.json`, data,"POST",async()=>{form.reset();await this.reloadMedia();});
+  }
+  @action cancelRegistration(id) {
+    if(window.confirm("Hủy đăng ký cần thủ?"))this.execute(`/giai-dau/${this.item.id}/registrations/${id}/manual-withdraw.json`, {});
+  }
   @action register() {
     this.execute(`/giai-dau/${this.item.id}/register.json`, {});
   }
@@ -333,7 +351,7 @@ export default class TournamentBoard extends Component {
   <template>
     <section class="sorae-giai-dau">
       <div class="sorae-top">
-        <a href="/giai-dau" class="sorae-kicker">Sorae Trực Tiếp</a>
+        {{#if this.managerContext}}<a href={{this.managerHome}} class="sorae-kicker">← Điều hành hồ</a><a href={{this.allLink}}>Giải đấu của hồ</a><a class="btn" href={{this.managerFinance}}>Thu chi &amp; đối soát</a>{{else}}<a href="/giai-dau" class="sorae-kicker">Sorae Trực Tiếp</a>{{#if @model.manager_entry}}<a class="btn" href="/quan-ly-ho-cau">Quản lý hồ câu</a>{{/if}}{{#if this.item.manager_path}}<a class="btn" href={{this.item.manager_path}}>Điều hành trong Manager</a>{{/if}}{{/if}}
         <div class="sorae-actions">
           {{#if this.item}}
             {{#unless @model.tv}}
@@ -347,7 +365,7 @@ export default class TournamentBoard extends Component {
           {{else}}
             {{#unless this.creating}}
               {{#if @model.can_manage_trash}}
-                {{#if @model.trash}}<a class="btn" href="/giai-dau">Danh sách giải</a>{{else}}<a class="btn" href="/giai-dau?trash=true">Thùng rác</a>{{/if}}
+                {{#if @model.trash}}<a class="btn" href={{this.untrashLink}}>Danh sách giải</a>{{else}}<a class="btn" href={{this.trashLink}}>Thùng rác</a>{{/if}}
               {{/if}}
               {{#if @model.can_create}}
                 <button type="button" class="btn btn-primary" {{on "click" this.openCreate}}>+ Tạo chương trình</button>
@@ -365,7 +383,7 @@ export default class TournamentBoard extends Component {
         {{#if this.preview}}
           {{#if this.publicItem}}
             {{#if (if this.publicItem.share_path false true)}}<p class="sorae-note">Chương trình riêng tư: khách không thể truy cập. Đây là bản xem trước nội dung đã lọc.</p>{{/if}}
-            <LiveBoard @item={{this.publicItem}} @preview={{true}} />
+            <LiveBoard @item={{this.publicItem}} @managerPondId={{this.managerPondId}} @preview={{true}} />
           {{else if this.previewError}}<p class="sorae-error">{{this.previewError}}</p><button type="button" class="btn" {{on "click" this.viewPublic}}>Thử lại</button>
           {{else}}<p role="status">Đang tải chế độ xem…</p>{{/if}}
         {{/if}}
@@ -390,11 +408,11 @@ export default class TournamentBoard extends Component {
         </form>
       {{/if}}
       {{#if this.creating}}
-        <TournamentForm @onSave={{this.save}} @onCancel={{this.cancelForm}} @busy={{this.busy}} />
+        <TournamentForm @pond={{@model.manager_pond}} @onSave={{this.save}} @onCancel={{this.cancelForm}} @busy={{this.busy}} />
       {{else if this.editing}}
         <TournamentForm @item={{this.item}} @onSave={{this.save}} @onCancel={{this.cancelForm}} @busy={{this.busy}} />
       {{else if this.item.is_live}}
-        <LiveBoard @item={{this.item}} @tv={{@model.tv}} @paused={{this.preview}} @onEdit={{this.openEdit}} />
+        <LiveBoard @item={{this.item}} @managerPondId={{this.managerPondId}} @initialSeat={{@model.seat}} @tv={{@model.tv}} @paused={{this.preview}} @onEdit={{this.openEdit}} />
       {{else if this.item}}
         <div class="sorae-hero">
           <div class="sorae-status" data-status={{this.item.status}}>{{this.item.status_label}}</div>
@@ -449,7 +467,8 @@ export default class TournamentBoard extends Component {
               {{#if this.item.can_cancel}}<button class="btn btn-danger" type="button" disabled={{this.busy}} {{on "click" (fn this.transition "cancelled")}}>Hủy giải</button>{{/if}}
             </div>
             {{#if this.item.is_open}}
-              <p class="sorae-note">Duyệt cần thủ sau khi kiểm tra thông tin/lệ phí thủ công. Chốt danh sách sẽ từ chối toàn bộ đăng ký chưa duyệt.</p>
+              <p class="sorae-note">Chủ hồ thêm tài khoản cần thủ, sau đó duyệt và bốc thăm. Thu phí tại Manager theo ô đã bốc.</p>
+              <form class="sorae-score-form" {{on "submit" this.addRegistration}}><label>Tài khoản Sorae<input name="username" required maxlength="100" placeholder="@username" /></label><label>Trạng thái<select name="decision"><option value="pending">Chờ duyệt</option><option value="approved">Duyệt ngay</option></select></label><button class="btn btn-primary" type="submit" disabled={{this.busy}}>+ Thêm cần thủ</button></form>
             {{/if}}
             {{#if this.item.is_running}}
               <p class="sorae-note">Nhập kết quả theo gram và số cá cho từng người. Không có cá nhập 0 và 0. Phải lưu tất cả trước khi công bố.</p>
@@ -462,6 +481,7 @@ export default class TournamentBoard extends Component {
                     <tr>
                       <td>@{{r.username}}</td><td>{{r.status_label}}</td><td>{{r.seat}}</td>
                       <td>
+                        {{#if r.can_manual_cancel}}<button type="button" class="btn" disabled={{this.busy}} {{on "click" (fn this.cancelRegistration r.id)}}>Hủy đăng ký</button>{{/if}}
                         {{#if r.can_decide}}
                           <div class="sorae-actions">
                             <button class="btn btn-primary" disabled={{this.busy}} type="button" {{on "click" (fn this.decide r.id "approved")}}>Duyệt</button>
