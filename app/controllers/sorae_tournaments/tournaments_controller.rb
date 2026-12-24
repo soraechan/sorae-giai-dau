@@ -185,6 +185,7 @@ module ::SoraeTournaments
         if pond
           profile = ::SoraeManager::Profile.lock.find_by(pond_id: pond.id)
           check!(profile.present?, "Kích hoạt quản lý hồ trước khi tạo chương trình.")
+          check!(!profile.has_attribute?(:archived_at) || profile.archived_at.nil?, "Hồ đã lưu trữ; khôi phục trong Manager trước.")
           attrs.merge!(pond_id: pond.id, pond_name: pond.name, address: pond.address, capacity: profile.seat_count)
           attrs[:manager_managed] = attrs[:mode] == "live"
         end
@@ -258,6 +259,7 @@ module ::SoraeTournaments
         if pond
           profile = ::SoraeManager::Profile.find_by(pond_id: pond.id)
           check!(profile.present?, "Kích hoạt hồ trước khi sao chép.")
+          check!(!profile.has_attribute?(:archived_at) || profile.archived_at.nil?, "Hồ đã lưu trữ; khôi phục trong Manager trước.")
           attrs.merge!("pond_id" => pond.id, "pond_name" => pond.name, "address" => pond.address,
             "capacity" => profile.seat_count, "manager_managed" => source.live?)
         end

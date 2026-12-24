@@ -12,6 +12,9 @@ module ::Jobs
         begin
           source.with_lock do
             next if source.deleted_at || source.status == "cancelled" || !source.recurrence_auto
+            if defined?(::SoraeManager::Profile) && ::SoraeManager::Profile.column_names.include?("archived_at")
+              next if ::SoraeManager::Profile.where(pond_id: source.pond_id).where.not(archived_at: nil).exists?
+            end
             next unless source.recurrence_days.include?(today.wday)
             next unless source.starts_at.in_time_zone("Asia/Ho_Chi_Minh").to_date < today
             user = source.owner
