@@ -56,6 +56,7 @@ export default class SoraePrivacy extends Component {
           <label class="sorae-privacy-option"><input type="checkbox" name="rotate" data-no-draft="true" checked={{this.rotate}} {{on "change" this.rotateChange}} /><span>Đổi mã chia sẻ (thu hồi đường dẫn cũ)</span></label>
           <p>Đường dẫn riêng có thể được người nhận chuyển tiếp. Sau khi lưu, dùng nút Chia sẻ để gửi đường dẫn mới.</p>
         {{/if}}
+        <p class="sl-muted">Tên hiển thị đã nhập cho lượt câu liên kết Manager luôn hiển thị trong các mục được phép xem. SĐT và hóa đơn không công khai. Tùy chọn tên bên dưới áp dụng cho dữ liệu giải độc lập.</p>
         <div class="sorae-privacy-grid">
           {{#each this.fields key="key" as |f|}}
             <label class="sorae-privacy-option"><input type="checkbox" name={{f.key}} checked={{f.checked}} {{on "change" this.toggle}} /><span>{{f.label}}</span></label>

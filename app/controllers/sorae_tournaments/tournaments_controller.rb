@@ -2302,6 +2302,7 @@ module ::SoraeTournaments
       authorize_view!(t)
       manage = management_view?(t) && params[:tv] != "true" && params[:view] != "public"
       data = raw_detail(t, manage)
+      add_manager_public_names!(data, t) if t.live?
       data[:can_delete] = false unless manage
       if manager_only?
         data[:registration_open] = false unless manage
@@ -2318,6 +2319,87 @@ module ::SoraeTournaments
           visibility_fields: Visibility.flags(t), share_path: Visibility.share_path(t))
       else
         Visibility.filter(data, t)
+      end
+    end
+
+    # Public display names only. Resolve from the exact linked visit, never
+    # from the current occupant of a historically reused seat. No contact,
+    # financial data or linkage IDs are included in the public response.
+    def add_manager_public_names!(data, t)
+      links = manager_links(t)
+      return unless links
+      links = links.includes(:visit).to_a
+      return if links.empty?
+      by_visit = links.index_by(&:visit_id)
+      by_seat = links.group_by(&:seat)
+      fish = t.weighings.pluck(:id, :seat, :manager_visit_id)
+      by_fish = fish.index_by(&:first)
+      fish_by_seat = t.weighings.valid_records.pluck(:id, :seat, :manager_visit_id).group_by { |r| r[1] }
+      name_for_ids = lambda do |ids|
+        ids = ids.uniq
+        ids.length == 1 && ids.first && by_visit[ids.first]&.visit&.guest_name.presence
+      end
+      name_for_row = lambda do |row|
+        id = row[:id] || row["id"]
+        seat = row[:seat] || row["seat"]
+        record = by_fish[id.to_i] if id
+        seat = seat.to_i if seat
+        if record && record[1] == seat
+          name_for_ids.call([record[2]])
+        elsif id.nil?
+          # Aggregate rankings are seat-based. Do not credit a single person
+          # if a seat has catches from different/unknown visits.
+          records = fish_by_seat[seat] || []
+          name_for_ids.call(records.map(&:last)) if records.present?
+        end
+      end
+      decorate = lambda do |row|
+        name = name_for_row.call(row)
+        row[:public_angler] = name if name.present?
+      end
+      Array(data[:seats]).each do |row|
+        link = Array(by_seat[row[:number]]).find { |x| x.released_at.nil? }
+        row[:public_angler] = link.visit.guest_name if link&.visit&.guest_name.present?
+      end
+      %i[history ranking count_ranking].each { |key| Array(data[key]).each(&decorate) }
+      Array(data[:category_rankings]).each { |g| Array(g[:rows]).each(&decorate) }
+      %i[biggest smallest most].each { |key| decorate.call(data[key]) if data[key] }
+      Array(data[:awards]).each do |award|
+        result = award["result"]
+        next unless result
+        # Duplicate: some manual result hashes are loaded directly from JSON.
+        row = result.dup
+        award["result"] = row
+        if award["manual"] || row["owner_adjusted"] || row[:owner_adjusted]
+          seat = row["seat"] || row[:seat]
+          time = row["caught_at"] || row[:caught_at] || row["confirmed_at"] || row[:confirmed_at]
+          moment = Time.iso8601(time.to_s) rescue nil
+          candidates = Array(by_seat[seat.to_i]) if seat
+          candidates ||= []
+          candidates = candidates.select { |x| x.visit.started_at <= moment && (!x.released_at || moment <= x.released_at) } if moment && candidates.length>1
+          name = name_for_ids.call(candidates.map(&:visit_id))
+          row[:public_angler] = name if name.present?
+        else
+          decorate.call(row)
+        end
+      end
+      grants = GiftGrant.where(gift_program_id: t.gift_programs.select(:id)).pluck(:id, :fish_ids).to_h
+      Array(data[:gifts]).each do |g|
+        Array(g[:grants]).each do |row|
+          ids = Array(grants[row[:id]]).map { |id| by_fish[id.to_i]&.last }
+          name = name_for_ids.call(ids)
+          row[:public_angler] = name if name.present?
+        end
+      end
+      data[:spontaneous_gifts] = Array(data[:spontaneous_gifts]).map do |gift|
+        row = gift.dup
+        stamp = Time.iso8601(gift["session_key"].to_s) rescue nil
+        matches = Array(by_seat[gift["seat"].to_i]) if gift["seat"]
+        matches ||= []
+        matches = matches.select { |x| stamp && x.visit.started_at.to_i == stamp.to_i } if matches.length>1
+        name = name_for_ids.call(matches.map(&:visit_id))
+        row["public_angler"] = name if name.present?
+        row
       end
     end
 

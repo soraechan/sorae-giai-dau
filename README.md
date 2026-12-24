@@ -1,3 +1,9 @@
+# sorae-giai-dau v0.1.29 Beta
+
+**Hướng dẫn hiện hành:** [NANG_CAP_0.1.29.md](NANG_CAP_0.1.29.md). Các phần dưới thuộc phiên bản cũ.
+
+---
+
 # sorae-giai-dau v0.1.28 Beta — điều hành tập trung và tài chính
 
 **Hướng dẫn hiện hành:** [NANG_CAP_0.1.28.md](NANG_CAP_0.1.28.md). Các phần bên dưới thuộc các bản trước, chỉ dùng tham khảo lịch sử.

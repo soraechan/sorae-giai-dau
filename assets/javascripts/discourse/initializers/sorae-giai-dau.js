@@ -1,3 +1,4 @@
+import LiveBoard from "../components/sorae-live-board";
 import { withPluginApi } from "discourse/lib/plugin-api";
 
 export default {
@@ -8,6 +9,7 @@ export default {
       return;
     }
 
+    container.register("component:sorae-live-weigh-shared", LiveBoard);
     withPluginApi("1.2.0", (api) => {
       // The feature also remains accessible directly at /giai-dau.
       if (typeof api.addCommunitySectionLink === "function") {

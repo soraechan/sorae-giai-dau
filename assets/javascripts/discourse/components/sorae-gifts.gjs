@@ -200,11 +200,11 @@ export default class Gifts extends Component {
             {{#if gift.showDelivery}}
               <div class="sl-gift-editor-panel">
                 <div class="sl-section-head"><h4>Quà chờ duyệt / trao</h4>{{#if gift.pendingDelivery}}<button class="sl-btn" type="button" disabled={{this.busy}} {{on "click" (fn this.deliverAll gift.id)}}>Trao tất cả đã duyệt</button>{{/if}}</div>
-                <ul class="sl-gift-owner-list">{{#each gift.pendingGrants key="id" as |g|}}<li><div><strong>Ô {{g.seat}} · {{g.fish_count}} cá</strong><small>{{if g.approved "Chờ trao" "Chờ duyệt"}}</small></div>{{#if g.approved}}<button class="sl-btn sl-primary" disabled={{this.busy}} type="button" {{on "click" (fn this.grant gift.id g.id "deliver")}}>Đã trao</button>{{else}}<button class="sl-btn" disabled={{this.busy}} type="button" {{on "click" (fn this.grant gift.id g.id "approve")}}>Duyệt</button>{{/if}}</li>{{else}}<li class="sl-muted">Không có phần quà đang chờ.</li>{{/each}}</ul>
+                <ul class="sl-gift-owner-list">{{#each gift.pendingGrants key="id" as |g|}}<li><div><strong>Ô {{g.seat}}{{#if g.public_angler}} · {{g.public_angler}}{{/if}} · {{g.fish_count}} cá</strong><small>{{if g.approved "Chờ trao" "Chờ duyệt"}}</small></div>{{#if g.approved}}<button class="sl-btn sl-primary" disabled={{this.busy}} type="button" {{on "click" (fn this.grant gift.id g.id "deliver")}}>Đã trao</button>{{else}}<button class="sl-btn" disabled={{this.busy}} type="button" {{on "click" (fn this.grant gift.id g.id "approve")}}>Duyệt</button>{{/if}}</li>{{else}}<li class="sl-muted">Không có phần quà đang chờ.</li>{{/each}}</ul>
               </div>
             {{/if}}
             <div class="sl-section-head sl-gift-history-head"><h4>Nhật ký quà tặng</h4>{{#if gift.moreLogs}}<button class="sl-text-btn" type="button" {{on "click" (fn this.toggleLogs gift.id)}}>{{if gift.allLogs "Thu gọn" "Xem tất cả"}}</button>{{/if}}</div>
-            <ul class="sl-gift-owner-list">{{#each gift.latestGrants key="id" as |g|}}<li><div><strong>Ô {{g.seat}} · {{g.fish_count}} cá</strong><small>{{g.time_label}}</small></div><span class="sl-gift-log-state" data-delivered={{g.delivered}}>{{if g.delivered "Đã trao" (if g.approved "Chờ trao" "Chờ duyệt")}}</span>{{#if g.financePath}}<a class="sl-btn" href={{g.financePath}}>Ghi chi</a>{{/if}}</li>{{else}}<li class="sl-muted">Chưa ghi nhận quà.</li>{{/each}}</ul>
+            <ul class="sl-gift-owner-list">{{#each gift.latestGrants key="id" as |g|}}<li><div><strong>Ô {{g.seat}}{{#if g.public_angler}} · {{g.public_angler}}{{/if}} · {{g.fish_count}} cá</strong><small>{{g.time_label}}</small></div><span class="sl-gift-log-state" data-delivered={{g.delivered}}>{{if g.delivered "Đã trao" (if g.approved "Chờ trao" "Chờ duyệt")}}</span>{{#if g.financePath}}<a class="sl-btn" href={{g.financePath}}>Ghi chi</a>{{/if}}</li>{{else}}<li class="sl-muted">Chưa ghi nhận quà.</li>{{/each}}</ul>
           </article>
           {{else}}
           <article class="sl-gift-card">
@@ -232,7 +232,7 @@ export default class Gifts extends Component {
             {{#if @data.display.gift_history}}<details class="sl-gift-grants"><summary>Nhật ký quà tặng</summary>
             <ul class="sl-gift-list">
               {{#each gift.grants as |g|}}
-                <li>Ô {{g.seat}} · {{g.fish_count}} cá · {{if g.delivered "Đã trao" (if g.approved "Chờ trao" "Chờ duyệt")}}
+                <li>Ô {{g.seat}}{{#if g.public_angler}} · {{g.public_angler}}{{/if}} · {{g.fish_count}} cá · {{if g.delivered "Đã trao" (if g.approved "Chờ trao" "Chờ duyệt")}}
                 </li>
               {{/each}}
             </ul>

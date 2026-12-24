@@ -90,7 +90,7 @@ export default class SpontaneousGifts extends Component {
     {{#unless @compact}}{{#if this.rows.length}}
       <details class="sl-spontaneous"><summary>Rung đột xuất ({{this.rows.length}})</summary>
         {{#each this.rows key="id" as |g|}}
-          <div class="sl-gift-card"><strong>Ô {{g.seat}} · {{g.title}}</strong><p>{{g.label}} · {{g.status}}</p>{{#if g.recipient}}<p>{{g.recipient}}</p>{{/if}}{{#if g.sponsor}}<p>{{g.sponsor}}</p>{{/if}}
+          <div class="sl-gift-card"><strong>Ô {{g.seat}}{{#if g.public_angler}} · {{g.public_angler}}{{/if}} · {{g.title}}</strong><p>{{g.label}} · {{g.status}}</p>{{#if g.recipient}}<p>{{g.recipient}}</p>{{/if}}{{#if g.sponsor}}<p>{{g.sponsor}}</p>{{/if}}
             {{#if g.financePath}}<a class="sl-btn" href={{g.financePath}}>Ghi chi</a>{{/if}}{{#if g.editable}}<button class="sl-btn" type="button" disabled={{this.busy}} {{on "click" (fn this.edit g)}}>Cập nhật</button>{{#unless g.delivered}}<button class="sl-btn" type="button" disabled={{this.busy}} {{on "click" (fn this.cancel g)}}>Hủy</button>{{/unless}}{{/if}}
           </div>
         {{/each}}
