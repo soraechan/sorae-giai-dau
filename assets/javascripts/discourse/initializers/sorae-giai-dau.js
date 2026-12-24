@@ -9,7 +9,9 @@ export default {
       return;
     }
 
-    container.register("component:sorae-live-weigh-shared", LiveBoard);
+    // Discourse passes a lookup-only container to this initializer.
+    // Share only the component class, never user data, without registering it in Ember.
+    globalThis[Symbol.for("vn.sorae.component.sorae-live-weigh-shared")] = LiveBoard;
     withPluginApi("1.2.0", (api) => {
       // The feature also remains accessible directly at /giai-dau.
       if (typeof api.addCommunitySectionLink === "function") {

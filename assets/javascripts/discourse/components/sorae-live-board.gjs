@@ -1,4 +1,3 @@
-import { getOwner } from "@ember/application";
 import DateTime from "./sorae-datetime";
 import { draftForm, scopeFor, clearDraft, visibleEditor } from "../lib/sorae-drafts";
 import { sectionNav } from "../lib/sorae-section-nav";
@@ -319,7 +318,7 @@ export default class LiveBoard extends Component {
   get reportPath() { return `/giai-dau/${this.data.id}/report.csv`; }
   get tv() { return this.args.tv; }
   get managerSeatPath(){return "/quan-ly-ho-cau?pond_id="+encodeURIComponent(this.args.managerPondId||"")+"&seat="+encodeURIComponent(this.activeSeat||1)+"&program_id="+encodeURIComponent(this.data.id);}
-  get sharedManagerSeat(){return this.showManage&&this.args.managerPondId&&(this.managerUsesSeats||(!this.currentSeat?.occupied&&!this.currentSeat?.reserved))?getOwner(this).factoryFor("component:sorae-manager-seat-shared")?.class:null;}
+  get sharedManagerSeat(){return this.showManage&&this.args.managerPondId&&(this.managerUsesSeats||(!this.currentSeat?.occupied&&!this.currentSeat?.reserved))?globalThis[Symbol.for("vn.sorae.component.sorae-manager-seat-shared")]:null;}
   @action sharedChanged(seat){this.activeSeat=Number(seat);requestAnimationFrame(()=>this.refresh(true));}
   @action sharedHistory(){this.seatHistoryOpen=!this.seatHistoryOpen;this.refresh(true);}
   get managerUsesSeats(){return this.data.manager_managed||this.currentSeat?.manager_linked;}
