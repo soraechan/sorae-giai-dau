@@ -37,7 +37,7 @@ export default class TournamentBoard extends Component {
   get directoryModel(){return this.directorySnapshot || this.args.model;}
   constructor(...args){
     super(...args);
-    if(!this.managerContext && this.canSwitch && new URLSearchParams(window.location.search).get("manage")!=="true") this.viewPublic();
+    if(this.canSwitch) this.viewPublic();
     this.directoryPoll=setInterval(()=>this.refreshDirectory(),60000);
     this.directoryPoll.unref?.();
   }
@@ -214,7 +214,7 @@ export default class TournamentBoard extends Component {
     // The LIVE child polls independently. Always fetch the current status and
     // allowed edits before opening the parent form, even after a just-started LIVE.
     const id = this.item.id;
-    return this.execute(`/giai-dau/${id}.json`, {}, "GET", (data) => {
+    return this.execute(`/giai-dau/${id}.json`, this.managerQuery, "GET", (data) => {
       if (!data.can_edit) {
         this.error = "Bạn không còn quyền chỉnh sửa giải này.";
         return;
@@ -351,15 +351,16 @@ export default class TournamentBoard extends Component {
   <template>
     <section class="sorae-giai-dau">
       <div class="sorae-top">
-        {{#if this.managerContext}}<a href={{this.managerHome}} class="sorae-kicker">← Điều hành hồ</a><a href={{this.allLink}}>Giải đấu của hồ</a><a class="btn" href={{this.managerFinance}}>Thu chi &amp; đối soát</a>{{else}}<a href="/giai-dau" class="sorae-kicker">Sorae Trực Tiếp</a>{{#if @model.manager_entry}}<a class="btn" href="/quan-ly-ho-cau">Quản lý hồ câu</a>{{/if}}{{#if this.item.manager_path}}<a class="btn" href={{this.item.manager_path}}>Điều hành trong Manager</a>{{/if}}{{/if}}
+        {{#if this.managerContext}}<a href={{this.managerHome}} class="sorae-kicker">← Điều hành hồ</a><a href={{this.allLink}}>Giải đấu của hồ</a>{{#unless this.preview}}<a class="btn" href={{this.managerFinance}}>Thu chi &amp; đối soát</a>{{/unless}}{{else}}<a href="/giai-dau" class="sorae-kicker">Sorae Trực Tiếp</a>{{#if @model.manager_entry}}<a class="btn" href="/quan-ly-ho-cau">Quản lý hồ câu</a>{{/if}}{{#unless this.preview}}{{#if this.item.manager_path}}<a class="btn" href={{this.item.manager_path}}>Điều hành trong Manager</a>{{/if}}{{/unless}}{{/if}}
         <div class="sorae-actions">
           {{#if this.item}}
             {{#unless @model.tv}}
               {{#unless this.editing}}
                 {{#unless this.preview}}{{#if this.item.can_delete}}
+                  <details class="sorae-owner-menu"><summary>⋯ Quản lý giải</summary><div class="sorae-owner-menu-actions">
                   <button type="button" class="btn" disabled={{this.busy}} {{on "click" this.toggleCopy}}>Sao chép giải đấu</button>
                   <button type="button" class="btn btn-danger" disabled={{this.busy}} {{on "click" (fn this.deleteTournament this.item.id this.item.title)}}>Xóa giải đấu</button>
-                {{/if}}{{/unless}}
+                  </div></details>{{/if}}{{/unless}}
               {{/unless}}
             {{/unless}}
           {{else}}
@@ -377,8 +378,8 @@ export default class TournamentBoard extends Component {
 
       {{#if this.canSwitch}}
         <div class="sorae-view-switch" aria-label="Chế độ xem">
-          <button type="button" class={{if this.preview "btn" "btn btn-primary"}} aria-pressed={{if this.preview "false" "true"}} {{on "click" this.viewManage}}>Điều hành chủ hồ</button>
-          <button type="button" class={{if this.preview "btn btn-primary" "btn"}} aria-pressed={{this.preview}} {{on "click" this.viewPublic}}>Xem như cần thủ</button>
+          <button type="button" class={{if this.preview "btn" "btn btn-primary"}} aria-pressed={{if this.preview "false" "true"}} {{on "click" this.viewManage}}>⚙ Điều hành chủ hồ</button>
+          <button type="button" class={{if this.preview "btn btn-primary" "btn"}} aria-pressed={{this.preview}} {{on "click" this.viewPublic}}>👁 Xem như cần thủ</button>
         </div>
         {{#if this.preview}}
           {{#if this.publicItem}}
@@ -389,6 +390,9 @@ export default class TournamentBoard extends Component {
         {{/if}}
       {{/if}}
       <div class="sorae-mode-panel" hidden={{this.preview}}>
+      {{#unless @model.tv}}{{#unless this.editing}}{{#if this.item.is_live}}{{#if this.item.can_edit}}
+        <div class="sorae-owner-settings"><button class="btn btn-primary" type="button" disabled={{this.busy}} {{on "click" this.openEdit}}>✎ Thông tin &amp; thiết lập giải</button></div>
+      {{/if}}{{/if}}{{/unless}}{{/unless}}
       {{#if this.error}}
         <div class="sorae-error" role="alert">{{this.error}}</div>
       {{/if}}

@@ -1,3 +1,4 @@
+import { getOwner } from "@ember/application";
 import DateTime from "./sorae-datetime";
 import { draftForm, scopeFor, clearDraft, visibleEditor } from "../lib/sorae-drafts";
 import { sectionNav } from "../lib/sorae-section-nav";
@@ -151,7 +152,7 @@ export default class LiveBoard extends Component {
   @action closeSuccess(){this.weighSuccess=null;if(this.args.onlyWeigh){this.args.onWeighClose?.();return;}this.activeSeat=null;this.refresh(true);document.getElementById("sorae-seat-section")?.scrollIntoView({block:"start"});}
   get categoryRankings(){return (this.data.category_rankings||[]).map(g=>({...g,title:g.kind==="smallest"?"Xếp hạng cá nhỏ nhất":"Xếp hạng cá lớn nhất",rows:g.rows.map(r=>this.decorate(r))}));}
   get multiRanking(){return this.categoryRankings.length>1;}
-  get tvCategoryRankings(){return this.categoryRankings.map(g=>({...g,rows:g.rows.slice(0,this.showMost?2:3)}));}
+  get tvCategoryRankings(){return (this.tvExpanded?this.categoryRankings:this.categoryRankings.slice(0,2)).map(g=>({...g,rows:this.tvExpanded?g.rows:g.rows.slice(0,2)}));}
   @tracked showAllHistory = false;
   @action toggleAllHistory(){this.showAllHistory=!this.showAllHistory;}
   get displayHistory(){return this.showManage||this.showAllHistory||this.activeSeat?this.history:this.history.slice(0,5);}
@@ -177,6 +178,8 @@ export default class LiveBoard extends Component {
   @tracked sessionEnd = "";
   @tracked alertSound = false;
   @tracked tvTheme = "auto";
+  @tracked tvExpanded = false;
+  @action toggleTVExpanded(){this.tvExpanded=!this.tvExpanded;}
   @action changeTVTheme(event) { this.tvTheme = event.target.value; }
   get draftScope(){return scopeFor(this,this.data.id);}
   get activeSeatKey(){return "seat-"+this.activeSeat+"-"+(this.sessionMode||"session");}
@@ -190,11 +193,11 @@ export default class LiveBoard extends Component {
   get mainSeatLabel(){return this.closedEvent?"Suất đã đặt":this.isOpen?"Đã nhận ô":"Đang câu";}
   get mainSeatCount(){return this.closedEvent?this.data.manual_count:this.data.occupied_count;}
   get tvAwards(){return this.awards.map(a=>({...a,weighClock:formatTime(a.result?.weight_grams == null && a.result?.caught_at ? a.result.caught_at : a.result?.weighed_at)}));}
-  get tvRanking(){return this.ranking.slice(0,this.showMost?3:5);}
-  get tvCountRanking(){return this.countRanking.slice(0,3);}
-  get tvRecent(){return this.history.slice(0,4);}
-  get tvGifts(){return (this.data.gifts||[]).slice(0,2).map(g=>({...g,limited:g.stock!==null&&g.stock!==undefined,paused:g.status==="Tạm dừng"}));}
-  get tvMoreGifts(){return Math.max(0,(this.data.gifts||[]).length-2);}
+  get tvRanking(){return this.tvExpanded?this.ranking:this.ranking.slice(0,this.showMost?2:3);}
+  get tvCountRanking(){return this.tvExpanded?this.countRanking:this.countRanking.slice(0,2);}
+  get tvRecent(){return this.tvExpanded?this.history:this.history.slice(0,3);}
+  get tvGifts(){return (this.tvExpanded?(this.data.gifts||[]):(this.data.gifts||[]).slice(0,2)).map(g=>({...g,limited:g.stock!==null&&g.stock!==undefined,paused:g.status==="Tạm dừng"}));}
+  get tvMoreGifts(){return Math.max(0,(this.data.gifts||[]).length-this.tvGifts.length);}
   get tvSpontaneous(){return (this.data.spontaneous_gifts||[]).filter(g=>!g.cancelled).slice(-1);}
   get tvHasGift(){return this.tvGifts.length||this.tvSpontaneous.length;}
   get tvHasResults(){return this.showRanking||this.showHistory;}
@@ -318,7 +321,7 @@ export default class LiveBoard extends Component {
   get reportPath() { return `/giai-dau/${this.data.id}/report.csv`; }
   get tv() { return this.args.tv; }
   get managerSeatPath(){return "/quan-ly-ho-cau?pond_id="+encodeURIComponent(this.args.managerPondId||"")+"&seat="+encodeURIComponent(this.activeSeat||1)+"&program_id="+encodeURIComponent(this.data.id);}
-  get sharedManagerSeat(){return this.showManage&&this.args.managerPondId&&(this.managerUsesSeats||(!this.currentSeat?.occupied&&!this.currentSeat?.reserved))?globalThis[Symbol.for("vn.sorae.component.sorae-manager-seat-shared")]:null;}
+  get sharedManagerSeat(){return this.showManage&&this.args.managerPondId&&(this.managerUsesSeats||(!this.currentSeat?.occupied&&!this.currentSeat?.reserved))?(globalThis[Symbol.for("vn.sorae.component.sorae-manager-seat-shared")]||getOwner(this).factoryFor("component:sorae-manager-seat-shared")?.class):null;}
   @action sharedChanged(seat){this.activeSeat=Number(seat);requestAnimationFrame(()=>this.refresh(true));}
   @action sharedHistory(){this.seatHistoryOpen=!this.seatHistoryOpen;this.refresh(true);}
   get managerUsesSeats(){return this.data.manager_managed||this.currentSeat?.manager_linked;}
@@ -377,14 +380,14 @@ export default class LiveBoard extends Component {
   get bulkHistory(){return (this.showManage||this.activeSeat||this.showAllHistory?(this.data.bulk_weights||[]):(this.data.bulk_weights||[]).slice(0,5)).map(g=>({...g,weightLabel:formatKg(g.weight_grams),residualLabel:formatKg(g.residual_grams)}));}
   get awards() {
     return (this.data.awards || []).map((a) => ({
-      ...a, financePath: this.args.managerPondId&&a.result?.seat&&(a.manual||a.confirmed||this.isFinished)?"/quan-ly-ho-cau?"+new URLSearchParams({pond_id:this.args.managerPondId,tab:"finance",program_id:this.data.id,expense_ref:"award:"+a.key,expense_name:"Thưởng "+a.title+" – ô "+a.result.seat,expense_category:"award"}).toString():null, fresh:this.fresh&&this.freshAwardKeys.includes(a.key), draftKey: (a.kind==="most"?"most-criteria-":"manual-award-")+a.key,
+      ...a, awardIcon:({biggest:"🏆",largest:"🏆",smallest:"🐟",most:"🐟",first:"⏱",last:"⏱",total:"⚖"})[a.kind]||"🏅", financePath: this.args.managerPondId&&a.result?.seat&&(a.manual||a.confirmed||this.isFinished)?"/quan-ly-ho-cau?"+new URLSearchParams({pond_id:this.args.managerPondId,tab:"finance",program_id:this.data.id,expense_ref:"award:"+a.key,expense_name:"Thưởng "+a.title+" – ô "+a.result.seat,expense_category:"award"}).toString():null, fresh:this.fresh&&this.freshAwardKeys.includes(a.key), draftKey: (a.kind==="most"?"most-criteria-":"manual-award-")+a.key,
       isCount: a.kind === "most",
       scopeAll: a.species_scope === "all", scopeSpecific:a.species_scope==="specific",scopeCommon:!a.species_scope||a.species_scope==="common",
       minKg: a.min_weight_grams==null?"":String(a.min_weight_grams/1000),
       countRule: a.kind==="most" ? ((a.species_scope==="all"?"Mọi loại cá":a.species_scope==="specific"?"Loại cá riêng":"Theo loại cá chung") + (a.min_weight_grams===0?" · Không yêu cầu cân":a.min_weight_grams==null?" · Ngưỡng cân theo chung":" · Từ "+formatKg(a.min_weight_grams))) : "",
       isWeight: (!a.manual && !["most","first","last"].includes(a.kind)) || (a.manual && a.kind === "total"),
       isManualTime: ["first","last"].includes(a.kind),
-      statusLabel: a.manual ? (a.result ? "Đã công bố" : "Chờ chủ hồ xác nhận") : (a.needs_reconfirm ? "Cần xác nhận lại" : a.confirmed && a.result ? "Đã xác nhận" : this.isFinished ? "Chung cuộc" : "Tạm thời"),
+      statusLabel: a.manual ? (a.result ? "Đã công bố" : "Chờ xác nhận") : (a.needs_reconfirm ? "Cần xác nhận lại" : a.confirmed && a.result ? "Đã xác nhận" : this.isFinished ? "Chung cuộc" : "Tạm thời"),
       canConfirm: this.canConfirmAwards || (this.showManage && this.isRunning && a.manual && ["total","first","last"].includes(a.kind)),
       editingMost: this.mostCriteriaKey===a.key,
       mostScopeAll: this.mostDraft.species_scope==="all", mostScopeCommon: this.mostDraft.species_scope==="common", mostScopeSpecific: this.mostDraft.species_scope==="specific",
@@ -1027,7 +1030,7 @@ export default class LiveBoard extends Component {
   <template>
     <section class={{if this.tv "sorae-live sorae-live-tv" "sorae-live"}} data-tv-theme={{this.tvTheme}} data-view={{this.viewMode}} id={{if this.tv "sorae-live-tv" (if @preview "sorae-public-detail" "sorae-live-detail")}}>
       {{#if this.tv}}
-        <div class="sl-tv-stage">
+        <div class="sl-tv-stage" data-expanded={{if this.tvExpanded "true" "false"}}>
           <header class="sl-tv-header">
             <div class="sl-tv-brand">
               {{#if this.data.pond_logo.url}}<img src={{this.data.pond_logo.url}} alt="Logo hồ" />{{/if}}
@@ -1035,7 +1038,7 @@ export default class LiveBoard extends Component {
               <div><div class="sl-live-status" data-status={{this.data.status}}>{{this.data.status_label}}</div><h1>{{this.data.title}}</h1><p>{{this.data.pond_name}} {{this.data.address}}</p></div>
             </div>
             {{#if this.display.schedule}}<div class="sl-tv-clock" data-tone={{this.timerTone}}><span>{{this.timerLabel}}</span><strong data-density={{this.tvClockDensity}}>{{this.timer}}</strong><small>{{this.startClock}} – {{this.endClock}}</small></div>{{/if}}
-            <div class="sl-tv-tools">
+            <div class="sl-tv-tools"><button type="button" class="sl-btn sl-tv-expand" aria-pressed={{this.tvExpanded}} {{on "click" this.toggleTVExpanded}}>{{if this.tvExpanded "Thu gọn" "Xem đủ"}}</button>
               <a class="sl-btn sl-icon-btn" href={{this.tvExit}} title="Thoát TV" aria-label="Thoát TV">↩</a>
               <button class="sl-btn sl-icon-btn" type="button" title="Toàn màn hình" aria-label="Toàn màn hình" {{on "click" this.fullscreen}}>⛶</button>
               <button class="sl-btn sl-icon-btn" type="button" title="Chuông báo cá" aria-label="Chuông báo cá" aria-pressed={{this.sound}} {{on "click" this.toggleSound}}>{{if this.sound "🔔" "🔕"}}</button>
@@ -1046,7 +1049,7 @@ export default class LiveBoard extends Component {
           {{#if this.showAwards}}<div class="sl-tv-awards" data-density={{this.tvAwardDensity}}>
             {{#each this.tvAwards key="key" as |a|}}
               <article data-kind={{a.kind}} data-fresh={{a.fresh}} data-result={{if a.result "yes" "no"}}>
-                <h2 title={{a.title}}>{{a.title}}</h2>
+                <h2 title={{a.title}}><span aria-hidden="true">{{a.awardIcon}}</span> {{a.title}}</h2>
                 {{#if a.needs_reconfirm}}<small>Cần xác nhận lại</small>{{/if}}
                 {{#if a.result}}
                   <div class="sl-tv-award-score">
@@ -1159,7 +1162,7 @@ export default class LiveBoard extends Component {
         <div class="sl-awards" data-editing-time={{if this.manualTimeEditorOpen "yes" "no"}}>
           {{#each this.awards key="key" as |award|}}
             <article class="sl-award" data-kind={{award.kind}}>
-              <div class="sl-award-head"><span>{{award.title}}</span><span>{{award.statusLabel}}</span></div>
+              <div class="sl-award-head"><span><span aria-hidden="true">{{award.awardIcon}}</span> {{award.title}}</span><span>{{award.statusLabel}}</span></div>
               {{#if award.criteria}}<p class="sl-muted">{{award.criteria}}</p>{{/if}}
               {{#if award.countRule}}<p class="sl-muted">{{award.countRule}}</p>{{/if}}
               {{#if award.species}}<p class="sl-muted">Loại cá: {{award.species}}</p>{{/if}}
@@ -1180,7 +1183,7 @@ export default class LiveBoard extends Component {
                   </div>
                 </div>
               {{else}}
-                <p class="sl-no-result">{{if award.manual "Chờ nhà hồ xác nhận" "Chưa có ô đủ điều kiện"}}</p>{{#if this.showManage}}{{#if award.isCount}}<small class="sl-muted">Kiểm tra loại cá, ngưỡng cân, giờ lên cá và ưu tiên mỗi ô một giải. Số đầu cá tổng không phải số cá tính giải.</small>{{/if}}{{/if}}
+                <p class="sl-no-result">{{if award.manual "Chưa công bố" "Chưa có ô đủ điều kiện"}}</p>{{#if this.showManage}}{{#if award.isCount}}<small class="sl-muted">Kiểm tra loại cá, ngưỡng cân, giờ lên cá và ưu tiên mỗi ô một giải. Số đầu cá tổng không phải số cá tính giải.</small>{{/if}}{{/if}}
               {{/if}}
               {{#if award.result.public_angler}}<div class="sl-award-angler">{{award.result.public_angler}}</div>{{/if}}
               <div class="sl-prize">{{if award.prize award.prize "Chưa công bố phần thưởng"}}</div>
