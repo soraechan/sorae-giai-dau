@@ -1116,14 +1116,14 @@ export default class LiveBoard extends Component {
           <div>
           <div class="sl-live-status" data-status={{this.data.status}}><span class="sl-status-dot" aria-hidden="true"></span>{{this.data.status_label}}</div>
           <h1>{{this.data.title}}</h1>
-          <p>{{#if this.data.pond_path}}<a href={{this.data.pond_path}}>{{this.data.pond_name}}</a>{{else}}{{this.data.pond_name}}{{/if}} · {{this.data.address}}</p>
-          {{#if this.data.owner_info}}<a class="sorae-owner" href={{this.data.owner_info.path}}>{{#if this.data.owner_info.avatar_url}}<img src={{this.data.owner_info.avatar_url}} alt="" loading="lazy"/>{{/if}}@{{this.data.owner_info.username}}</a>{{/if}}
+          <p class="sl-pond-name">{{#if this.data.pond_path}}<a href={{this.data.pond_path}}>{{this.data.pond_name}}</a>{{else}}{{this.data.pond_name}}{{/if}}</p>
+          <details class="sl-hero-info"><summary>Thông tin hồ &amp; BTC</summary><p>{{this.data.address}}</p>{{#if this.data.owner_info}}<a class="sorae-owner" href={{this.data.owner_info.path}}>{{#if this.data.owner_info.avatar_url}}<img src={{this.data.owner_info.avatar_url}} alt="" loading="lazy"/>{{/if}}@{{this.data.owner_info.username}}</a>{{/if}}</details>
           </div>
         </div>
         <div class="sl-header-actions">
-          <a class="sl-btn sl-icon-btn" href={{this.tvLink}} target="_blank" rel="noopener noreferrer" aria-label="Trình chiếu TV" title="Trình chiếu TV">🖥</a>
+          <a class="sl-btn sl-icon-btn" href={{this.tvLink}} target="_blank" rel="noopener noreferrer" aria-label="Trình chiếu TV" title="Trình chiếu TV">🖥 <span>TV</span></a>
           {{#if this.canShare}}<ShareTournament @id={{this.data.id}} @path={{this.sharePath}} @title={{this.data.title}} @live={{true}} @compact={{true}} />{{/if}}
-          <button class="sl-btn sl-icon-btn sl-sound-btn" type="button" aria-label="Chuông báo cá" title="Chuông báo cá" aria-pressed={{this.sound}} {{on "click" this.toggleSound}}>{{if this.sound "🔔" "🔕"}}</button>
+          <button class="sl-btn sl-icon-btn sl-sound-btn" type="button" aria-label="Chuông báo cá" title="Chuông báo cá" aria-pressed={{this.sound}} {{on "click" this.toggleSound}}>{{if this.sound "🔔" "🔕"}} <span>Chuông</span></button>
         </div>
       </header>
       {{#if this.display.schedule}}<div class="sl-time">
@@ -1601,11 +1601,11 @@ export default class LiveBoard extends Component {
                     {{/if}}
                   </div>
                 {{/if}}
+              <label class="sl-weigh-species">🐟 Loại cá<input name="species" list="sorae-report-species" maxlength="80" value={{this.weighSpecies}} {{on "input" this.setSpecies}} placeholder="Chọn hoặc nhập một loại cá" /></label>
+              <datalist id="sorae-report-species">{{#each this.speciesOptions as |name|}}<option value={{name}}></option>{{/each}}</datalist>
                 {{#if this.canBatch}}<div class="sl-fish-quantity"><label for="sorae-fish-quantity">Số cá vừa lên</label><div><button type="button" class="sl-btn" aria-label="Giảm số cá" {{on "click" (fn this.adjustFishQuantity -1)}}>−</button><input id="sorae-fish-quantity" name="fish_quantity" type="number" required min="1" max="50" step="1" value={{this.weighQuantity}} {{on "input" this.setQuantity}} inputmode="numeric" /><button type="button" class="sl-btn" aria-label="Tăng số cá" {{on "click" (fn this.adjustFishQuantity 1)}}>+</button></div></div>{{/if}}
                 {{#unless this.countOnly}}<div class="sl-weigh-weight" hidden={{if this.showWeighWeight false true}}><label>Trọng lượng {{#unless this.weightRequired}}(tùy chọn){{/unless}}<input name="weight_kg" type="number" disabled={{if this.showWeighWeight false true}} required={{this.weightRequired}} min={{this.weighMin}} max={{this.weighMax}} step={{this.weighStep}} value={{this.weighWeight}} {{on "input" (fn this.setWeighField "weighWeight")}} placeholder="0.00" inputmode="decimal" /></label><select name="weight_unit" aria-label="Đơn vị" {{on "change" this.setUnit}}><option value="kg" selected={{if this.weightUnitGrams false true}}>kg</option><option value="g" selected={{this.weightUnitGrams}}>g</option></select></div>{{/unless}}
               </div>
-              <label>Loại cá<input name="species" list="sorae-report-species" maxlength="80" value={{this.weighSpecies}} {{on "input" this.setSpecies}} placeholder="Chọn hoặc nhập một loại cá" /></label>
-              <datalist id="sorae-report-species">{{#each this.speciesOptions as |name|}}<option value={{name}}></option>{{/each}}</datalist>
               <div class="sl-weigh-time-box">
                 <div class="sl-time-edit"><span>Giờ ghi nhận · {{this.weighWhenLabel}}</span><button type="button" class="sl-btn" {{on "click" this.toggleWeighTime}}>Sửa giờ</button></div>
                 <div class="sl-weigh-extra" hidden={{if this.showWeighTime false true}}><label>Giờ ghi nhận / cân (trống = hiện tại)<DateTime @name="weighed_at" @value={{this.weighWhen}} @onChange={{this.setWeighWhen}} /></label><label>Giờ lên cá (nếu khác)<DateTime @name="caught_at" @value={{this.weighCaught}} @onChange={{fn this.setWeighField "weighCaught"}} /></label></div>
@@ -1617,7 +1617,7 @@ export default class LiveBoard extends Component {
                   </label><small class="sl-muted">Quà chỉ tính trong khung giờ hợp lệ. Nếu chương trình từng tạm dừng, hãy nhập giờ lên cá để hệ thống xác định cá lên ngoài khoảng tạm dừng.</small>
                 {{/if}}{{/if}}
               </div>
-              <div class="sl-photo-chooser">
+              <details class="sl-weigh-optional" open={{this.data.photo_required}}><summary>📎 {{if this.data.photo_required "Ảnh bắt buộc" "Ảnh tùy chọn"}} {{if this.photoData "(1)" "(0)"}}</summary><div class="sl-photo-chooser">
                 <label class="sl-photo-pick">📷 Chụp ảnh cân cá
                   <input id="sorae-camera-photo" name="camera_photo" type="file" accept="image/*" capture="environment" {{on "change" this.photoChange}} />
                 </label>
@@ -1630,7 +1630,7 @@ export default class LiveBoard extends Component {
               {{#if this.photoData}}
                 <div class="sl-photo-preview"><img src={{this.photoData}} alt="Ảnh minh chứng sẽ tải lên" /><div><strong>{{this.selectedFile}}</strong><p class="sl-muted">{{this.photoInfo}}</p><button class="sl-btn" type="button" {{on "click" this.clearPhoto}}>Bỏ ảnh</button></div></div>
               {{/if}}
-              <label>Ghi chú công khai (tùy chọn)<textarea name="weigh_note" maxlength="250" rows="2" value={{this.weighNote}} {{on "input" (fn this.setWeighField "weighNote")}} placeholder="Nhập ghi chú nếu có…"></textarea></label>
+              </details><details class="sl-weigh-optional"><summary>✎ Ghi chú tùy chọn</summary><label>Ghi chú công khai (tùy chọn)<textarea name="weigh_note" maxlength="250" rows="2" value={{this.weighNote}} {{on "input" (fn this.setWeighField "weighNote")}} placeholder="Nhập ghi chú nếu có…"></textarea></label></details>
               <p class="sl-muted">{{if this.data.photo_required "Bắt buộc có ảnh." "Ảnh không bắt buộc."}} Cá có cân báo từng con. Chỉ báo cá lên đúng giờ, không nhốt rọng.</p>
               <div data-sorae-draft-slot></div>
               </fieldset>

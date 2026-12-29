@@ -33,6 +33,7 @@ export default class TournamentBoard extends Component {
   get managerQuery(){return this.managerContext?{manager_pond_id:this.managerPondId}:{};}
   get trashLink(){return this.listURL({trash:true,page:null});}
   get untrashLink(){return this.listURL({trash:null,page:null});}
+  get canOwnerMenu(){return Boolean(this.item?.can_edit||this.item?.can_delete||this.item?.can_manage_operators||this.item?.can_manage);}
   get canSwitch(){return this.item?.is_live && this.item?.can_manage && !this.args.model.tv;}
   get directoryModel(){return this.directorySnapshot || this.args.model;}
   constructor(...args){
@@ -350,20 +351,10 @@ export default class TournamentBoard extends Component {
 
   <template>
     <section class="sorae-giai-dau">
-      <div class="sorae-top">
-        {{#if this.managerContext}}<a href={{this.managerHome}} class="sorae-kicker">← Điều hành hồ</a><a href={{this.allLink}}>Giải đấu của hồ</a>{{#unless this.preview}}<a class="btn" href={{this.managerFinance}}>Thu chi &amp; đối soát</a>{{/unless}}{{else}}<a href="/giai-dau" class="sorae-kicker">Sorae Trực Tiếp</a>{{#if @model.manager_entry}}<a class="btn" href="/quan-ly-ho-cau">Quản lý hồ câu</a>{{/if}}{{#unless this.preview}}{{#if this.item.manager_path}}<a class="btn" href={{this.item.manager_path}}>Điều hành trong Manager</a>{{/if}}{{/unless}}{{/if}}
+      <div class="sorae-top sorae-top-0133">
+        {{#if this.managerContext}}<a href={{this.managerHome}} class="sorae-kicker">← Điều hành hồ</a>{{#unless this.item}}<a href={{this.allLink}}>Giải đấu của hồ</a>{{/unless}}{{else}}<a href="/giai-dau" class="sorae-kicker">Sorae Trực Tiếp</a>{{#if @model.manager_entry}}<a class="btn" href="/quan-ly-ho-cau">Quản lý hồ câu</a>{{/if}}{{/if}}
         <div class="sorae-actions">
-          {{#if this.item}}
-            {{#unless @model.tv}}
-              {{#unless this.editing}}
-                {{#unless this.preview}}{{#if this.item.can_delete}}
-                  <details class="sorae-owner-menu"><summary>⋯ Quản lý giải</summary><div class="sorae-owner-menu-actions">
-                  <button type="button" class="btn" disabled={{this.busy}} {{on "click" this.toggleCopy}}>Sao chép giải đấu</button>
-                  <button type="button" class="btn btn-danger" disabled={{this.busy}} {{on "click" (fn this.deleteTournament this.item.id this.item.title)}}>Xóa giải đấu</button>
-                  </div></details>{{/if}}{{/unless}}
-              {{/unless}}
-            {{/unless}}
-          {{else}}
+          {{#unless this.item}}
             {{#unless this.creating}}
               {{#if @model.can_manage_trash}}
                 {{#if @model.trash}}<a class="btn" href={{this.untrashLink}}>Danh sách giải</a>{{else}}<a class="btn" href={{this.trashLink}}>Thùng rác</a>{{/if}}
@@ -372,7 +363,7 @@ export default class TournamentBoard extends Component {
                 <button type="button" class="btn btn-primary" {{on "click" this.openCreate}}>+ Tạo chương trình</button>
               {{/if}}
             {{/unless}}
-          {{/if}}
+          {{/unless}}
         </div>
       </div>
 
@@ -390,15 +381,21 @@ export default class TournamentBoard extends Component {
         {{/if}}
       {{/if}}
       <div class="sorae-mode-panel" hidden={{this.preview}}>
-      {{#unless @model.tv}}{{#unless this.editing}}{{#if this.item.is_live}}{{#if this.item.can_edit}}
-        <div class="sorae-owner-settings"><button class="btn btn-primary" type="button" disabled={{this.busy}} {{on "click" this.openEdit}}>✎ Thông tin &amp; thiết lập giải</button></div>
-      {{/if}}{{/if}}{{/unless}}{{/unless}}
+      {{#unless @model.tv}}{{#unless this.editing}}{{#if this.canOwnerMenu}}
+        <details class="sorae-owner-menu sorae-owner-menu-0133"><summary>⚙ Quản lý giải <span>Thiết lập &amp; thao tác</span></summary>
+          <div class="sorae-owner-menu-actions">
+            {{#if this.item.can_edit}}<button class="btn btn-primary" type="button" disabled={{this.busy}} {{on "click" this.openEdit}}>✎ Thông tin &amp; thiết lập giải</button>{{/if}}
+            {{#if this.managerContext}}<a class="btn" href={{this.managerFinance}}>↕ Thu chi &amp; đối soát</a><a class="btn" href={{this.allLink}}>🏆 Giải đấu của hồ</a>{{else}}{{#if this.item.manager_path}}<a class="btn" href={{this.item.manager_path}}>▦ Điều hành trong Manager</a>{{/if}}{{/if}}
+            {{#if this.item.can_delete}}<button type="button" class="btn" disabled={{this.busy}} {{on "click" this.toggleCopy}}>▣ Sao chép giải đấu</button><button type="button" class="btn btn-danger" disabled={{this.busy}} {{on "click" (fn this.deleteTournament this.item.id this.item.title)}}>🗑 Xóa giải đấu</button>{{/if}}
+          </div>
+          {{#if this.item.can_manage_operators}}<Operators @item={{this.item}} />{{/if}}
+        </details>
+      {{/if}}{{/unless}}{{/unless}}
       {{#if this.error}}
         <div class="sorae-error" role="alert">{{this.error}}</div>
       {{/if}}
 
       {{#unless this.item.is_live}}{{#if this.item.can_manage_privacy}}{{#unless @model.tv}}{{#unless this.editing}}<Privacy @item={{this.item}} @onRefresh={{this.reloadMedia}} />{{/unless}}{{/unless}}{{/if}}{{/unless}}
-      {{#if this.item.can_manage_operators}}{{#unless @model.tv}}{{#unless this.editing}}<Operators @item={{this.item}} />{{/unless}}{{/unless}}{{/if}}
       {{#if this.copying}}
         <form id="sorae-copy-form" class="sorae-form" {{draftForm this.copyScope "copy" true}} {{on "submit" this.copyTournament}}>
           <h2>Sao chép giải đấu</h2>

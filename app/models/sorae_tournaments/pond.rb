@@ -13,6 +13,12 @@ module ::SoraeTournaments
     validates :description, length: { maximum: 1000 }
     validates :slug, presence: true, uniqueness: true, length: { maximum: 180 }, format: { with: /\Aho-cau-[a-z0-9]+(?:-[a-z0-9]+)*\z/ }
 
+    def manager_archived?
+      defined?(::SoraeManager::Profile) &&
+        ActiveRecord::Base.connection.data_source_exists?("sorae_manager_profiles") &&
+        ::SoraeManager::Profile.where(pond_id: id).where.not(archived_at: nil).exists?
+    end
+
     after_save do
       if saved_change_to_logo_upload_id?
         ::UploadReference.ensure_exist!(upload_ids: [logo_upload_id].compact, target: self)

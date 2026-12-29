@@ -3,6 +3,8 @@ require "securerandom"
 module ::SoraeTournaments
   class RecurringCopy
     def self.create!(source, date)
+      source.pond&.lock!
+      return if source.pond&.manager_archived?
       offset = (date - source.starts_at.in_time_zone("Asia/Ho_Chi_Minh").to_date).to_i.days
       attrs = source.attributes.slice("title", "pond_name", "pond_id", "address", "fishing_type", "fee_vnd",
         "fee_text", "capacity", "rules", "rules_blocks", "rules_markdown", "prizes", "prizes_markdown", "mode", "program_kind", "recording_mode",

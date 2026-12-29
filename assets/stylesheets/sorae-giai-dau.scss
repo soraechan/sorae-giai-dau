@@ -1927,3 +1927,51 @@ body:has(.sorae-live[data-view="public"] .sl-seat-overlay) { overflow:hidden; }
     .sl-seat-result { gap:.35rem; padding:.45rem; }
   }
 }
+
+/* 0.1.33: compact operator header and touch-friendly catch form. */
+.sorae-giai-dau {
+  .sorae-top-0133 { margin:0 0 .45rem; padding:.25rem 0; gap:.3rem; }
+  .sorae-top-0133 .sorae-actions:empty { display:none; }
+  .sorae-owner-menu-0133 { margin:.35rem 0 .65rem; border:1px solid var(--primary-low); border-radius:10px; }
+  .sorae-owner-menu-0133 > summary { display:flex; gap:.5rem; align-items:center; justify-content:space-between; border:0; }
+  .sorae-owner-menu-0133 > summary span { font-size:.8rem; color:var(--primary-medium); font-weight:400; }
+  .sorae-owner-menu-0133 .sorae-owner-menu-actions { padding:.45rem; }
+  .sorae-owner-menu-0133 .sorae-owner-menu-actions > * { flex:1 1 42%; min-width:0; white-space:normal; }
+}
+.sorae-live:not(.sorae-live-tv) {
+  .sl-scoreboard-hero { padding:.7rem; }
+  .sl-header .sorae-brand-row { min-width:0; }
+  .sl-header h1 { margin:.15rem 0; line-height:1.18; overflow-wrap:anywhere; }
+  .sl-header .sl-pond-name { margin:.15rem 0; font-size:.88rem; }
+  .sl-hero-info { font-size:.78rem; color:var(--sl-muted); }
+  .sl-hero-info summary { cursor:pointer; }
+  .sl-header > .sl-header-actions { display:flex; flex-wrap:wrap; justify-content:flex-start; gap:.3rem; width:auto; }
+  .sl-header > .sl-header-actions .sl-icon-btn { flex:0 1 auto; width:auto; padding:.35rem .55rem; min-height:40px; font-size:.8rem; white-space:nowrap; }
+  .sl-primary-stats > div { padding:.4rem; }
+  .sl-event-controls { gap:.3rem; margin:.4rem 0; }
+  .sl-event-controls > .sl-btn { min-height:42px; padding:.45rem; font-size:.88rem; }
+  @media(max-width:640px) {
+    .sl-header { gap:.35rem; }
+    .sl-header > .sl-header-actions { width:100%; }
+    .sl-header > .sl-header-actions .sl-icon-btn { flex:1 1 auto; }
+    .sl-time { grid-template-columns:repeat(2,minmax(0,1fr)); gap:.15rem; }
+    .sl-time > .sl-countdown { grid-column:1/-1; grid-row:1; border:0; padding:.25rem; }
+    .sl-time > div:not(.sl-countdown) { font-size:.78rem; border:0; }
+    .sl-time > div:not(.sl-countdown) strong { font-size:.85rem; }
+    .sl-secondary-stats { gap:.2rem .5rem; font-size:.76rem; }
+    .sl-primary-stats > div small { font-size:.7rem; }
+  }
+}
+.sorae-live .sl-weigh-modal {
+  width:min(580px,96vw);
+  .sl-weigh-fields { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:.55rem; align-items:end; }
+  .sl-weigh-fields > :not(.sl-fish-quantity):not(.sl-weigh-weight) { grid-column:1/-1; }
+  .sl-weigh-fields:not(:has(.sl-fish-quantity)) > .sl-weigh-weight,.sl-weigh-fields:not(:has(.sl-weigh-weight:not([hidden]))) > .sl-fish-quantity { grid-column:1/-1; }
+  @media(max-width:360px) { .sl-weigh-fields > .sl-fish-quantity,.sl-weigh-fields > .sl-weigh-weight { grid-column:1/-1; } }
+  .sl-weigh-fields .sl-fish-quantity,.sl-weigh-fields .sl-weigh-weight { min-width:0; }
+  .sl-weigh-optional { border:1px solid var(--sl-border); border-radius:8px; padding:.45rem .55rem; }
+  .sl-weigh-optional summary { cursor:pointer; min-height:30px; }
+  .sl-weigh-optional[open] > :not(summary) { margin-top:.4rem; }
+  .sl-weight-form .sl-submit { background:#18734f; border-color:#18734f; color:#fff; }
+  @media(max-width:640px) { width:100%; max-width:100%; .sl-weight-form :is(input,select,textarea){font-size:16px;} }
+}

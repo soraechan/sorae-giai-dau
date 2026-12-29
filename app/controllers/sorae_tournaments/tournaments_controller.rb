@@ -185,6 +185,8 @@ module ::SoraeTournaments
         if pond
           profile = ::SoraeManager::Profile.lock.find_by(pond_id: pond.id)
           check!(profile.present?, "Kích hoạt quản lý hồ trước khi tạo chương trình.")
+          check!(!profile.archived_at, "Hồ đã lưu trữ. Khôi phục trước khi tạo giải.")
+          pond.lock!
           attrs.merge!(pond_id: pond.id, pond_name: pond.name, address: pond.address, capacity: profile.seat_count)
           attrs[:manager_managed] = attrs[:mode] == "live"
         end
@@ -258,9 +260,13 @@ module ::SoraeTournaments
         if pond
           profile = ::SoraeManager::Profile.find_by(pond_id: pond.id)
           check!(profile.present?, "Kích hoạt hồ trước khi sao chép.")
+          pond.lock!
+          check!(!pond.manager_archived?, "Hồ đã lưu trữ.")
           attrs.merge!("pond_id" => pond.id, "pond_name" => pond.name, "address" => pond.address,
             "capacity" => profile.seat_count, "manager_managed" => source.live?)
         end
+        source.pond&.lock!
+        check!(!source.pond&.manager_archived?, "Hồ đã lưu trữ.")
         created = Tournament.create!(attrs.merge("owner_id" => (pond&.owner_id || current_user.id), "status" => "open",
           "manual_count" => 0, "manual_award_results" => {}, "share_token" => (SecureRandom.hex(24) if source.visibility_mode == "link")))
         ids = {}
@@ -338,6 +344,7 @@ module ::SoraeTournaments
       t.with_lock do
         raise Discourse::InvalidAccess unless owner_manager?(t)
         raise Discourse::NotFound if t.deleted_at.nil?
+        check!(!t.pond&.manager_archived?, "Hồ đã lưu trữ. Khôi phục hồ trước.")
         deleted = t.deleted_at.iso8601
         t.update!(deleted_at: nil, deleted_by_id: nil)
         log_change!(t, "Khôi phục giải", { deleted_at: deleted }, { deleted_at: nil })
@@ -1401,7 +1408,10 @@ module ::SoraeTournaments
         end
         pond = Pond.create!(owner_id: t.owner_id, name: t.pond_name, address: t.address, slug: slug)
       end
-      t.update!(pond: pond)
+      pond.with_lock do
+        check!(!pond.manager_archived?, "Hồ đã lưu trữ. Khôi phục hồ trước.")
+        t.update!(pond: pond)
+      end
     end
 
     def gift_detail(t, manage)
@@ -1693,6 +1703,7 @@ module ::SoraeTournaments
     def with_visible_tournament_lock
       @tournament.with_lock do
         raise Discourse::NotFound if @tournament.deleted_at.present?
+        check!(!@tournament.pond&.manager_archived?, "Hồ đã lưu trữ. Khôi phục hồ trước khi chỉnh sửa.")
         # Recheck after the lock: another manager may have revoked the grant.
         raise Discourse::InvalidAccess unless manager?(@tournament)
         require_owner if %w[destroy privacy copy recurrence grant_operator revoke_operator].include?(action_name)

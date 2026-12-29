@@ -41,7 +41,7 @@ export default class TournamentQR extends Component {
     link.click();
   }
   <template>
-    {{#unless @always}}<button class={{if @compact "sl-btn sl-icon-btn" (if @live "sl-btn" "btn")}} type="button" aria-label={{this.buttonLabel}} title={{this.buttonLabel}} aria-expanded={{this.opened}} {{on "click" this.toggle}}>{{if @compact "▦" this.buttonLabel}}</button>{{/unless}}
+    {{#unless @always}}<button class={{if @compact "sl-btn sl-icon-btn" (if @live "sl-btn" "btn")}} type="button" aria-label={{this.buttonLabel}} title={{this.buttonLabel}} aria-expanded={{this.opened}} {{on "click" this.toggle}}>{{if @compact "▦ QR" this.buttonLabel}}</button>{{/unless}}
     {{#if this.visible}}
       <div class={{if @compact "sorae-qr-overlay" ""}} {{on "keydown" this.keydown}}>
       <div class={{if @compact "sorae-qr-card sorae-qr-modal" "sorae-qr-card"}} role={{if @compact "dialog" "group"}} aria-label="Mã QR giải đấu" aria-modal={{if @compact "true" "false"}}>
