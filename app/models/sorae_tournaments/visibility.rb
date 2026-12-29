@@ -101,6 +101,8 @@ module ::SoraeTournaments
         s.except!(:session_starts_at, :session_ends_at, :session_starts_iso, :session_ends_iso) unless f["sessions"]
         s.delete(:delivered_gifts) unless f["gifts"] && f["gift_history"] && f["gift_stock"]
         s.delete(:session_fish_count)
+        s.delete(:fish_summary) unless f["history"] && f["fish_count"]
+        Array(s[:fish_summary]).each { |r| r.delete(:grams) } unless f["total_weight"]
         s.except!(:count, :eligible_fish_count, :count_rank) unless f["fish_count"]
         s.except!(:eligible_fish_count, :count_rank) unless f["ranking"]
         s.except!(:weight_grams, :min_weight_grams) unless f["history"] || f["ranking"] || f["awards"]
