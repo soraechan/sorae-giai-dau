@@ -338,6 +338,7 @@ export default class LiveBoard extends Component {
   get tv() { return this.args.tv; }
   get managerSeatPath(){return "/quan-ly-ho-cau?pond_id="+encodeURIComponent(this.args.managerPondId||"")+"&seat="+encodeURIComponent(this.activeSeat||1)+"&program_id="+encodeURIComponent(this.data.id);}
   get selectedSeatCompetition(){return this.visibleSeats.find(s=>s.number===this.activeSeat);}
+  get managerProgramInfo(){const {id,title,mode,status,capacity,ends_at_iso}=this.data;return {id,title,mode,status,capacity,ends_at_iso};}
   get sharedManagerSeat(){return this.showManage&&this.args.managerPondId&&(this.managerUsesSeats||(!this.currentSeat?.occupied&&!this.currentSeat?.reserved))?(globalThis[Symbol.for("vn.sorae.component.sorae-manager-seat-shared")]||getOwner(this).factoryFor("component:sorae-manager-seat-shared")?.class):null;}
   @action sharedChanged(seat){this.activeSeat=Number(seat);requestAnimationFrame(()=>this.refresh(true));}
   @action sharedHistory(){this.seatHistoryOpen=!this.seatHistoryOpen;this.refresh(true);}
@@ -1318,7 +1319,7 @@ export default class LiveBoard extends Component {
             <div class="sl-section-head"><h3>{{this.seatTitle}} {{this.currentSeat.number}}{{#unless this.seatEditorOpen}}{{#if this.display.booked}} · {{this.seatStatus}}{{/if}}{{/unless}}</h3><button class="sl-btn sl-icon-btn" type="button" aria-label="Đóng" {{on "click" this.clearSeat}}>×</button></div>
             {{#if this.error}}<p class="sl-warning" role="alert">{{this.error}}</p>{{/if}}
             {{#if this.sharedManagerSeat}}
-              <this.sharedManagerSeat @embedded={{true}} @pondId={{this.args.managerPondId}} @programId={{this.data.id}} @seat={{this.currentSeat.number}} @onChanged={{this.sharedChanged}} @onWeigh={{this.openWeigh}} @onHistory={{this.sharedHistory}} @competitionInfo={{this.selectedSeatCompetition}} />
+              <this.sharedManagerSeat @embedded={{true}} @pondId={{this.args.managerPondId}} @programId={{this.data.id}} @programInfo={{this.managerProgramInfo}} @seat={{this.currentSeat.number}} @onChanged={{this.sharedChanged}} @onWeigh={{this.openWeigh}} @onHistory={{this.sharedHistory}} @competitionInfo={{this.selectedSeatCompetition}} />
               {{#if this.canReport}}{{#if this.lateSeatReceive}}<button type="button" class="sl-btn sl-primary" disabled={{this.busy}} {{on "click" (fn this.openWeigh this.currentSeat.number)}}>Báo cá bổ sung</button>{{/if}}{{/if}}
               <SpontaneousGifts @data={{this.data}} @seat={{this.currentSeat}} @manage={{this.showManage}} @compact={{true}} @onRefresh={{this.refreshMedia}} />
               {{#if this.canReport}}{{#unless this.countOnly}}<BulkWeight @data={{this.data}} @seat={{this.currentSeat}} @onIndividual={{this.openSeatCorrection}} @onRefresh={{this.refreshMedia}} />{{/unless}}{{/if}}

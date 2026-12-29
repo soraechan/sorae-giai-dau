@@ -13,7 +13,24 @@ const sym=Symbol.for("vn.sorae.component.sorae-manager-seat-shared"), component=
 globalThis[sym]=component;assert.equal(b.sharedManagerSeat,component);
 b.showManage=false;assert.equal(b.sharedManagerSeat,null);delete globalThis[sym];
 const board=fs.readFileSync(dir+"sorae-giai-dau-board.gjs","utf8");
-assert.match(board,/if\(this.canSwitch\) this.viewPublic\(\)/);
+assert.match(board,/if\(this.canSwitch && !this.managerContext\) this.viewPublic\(\)/);
 assert.match(board,/@preview=\{\{true\}\}/);
 assert.match(board,/hidden=\{\{this.preview\}\}/);
-console.log("PASS 030: award order, compact/expanded TV, shared component gate, default read-only preview.");
+console.log("PASS 030: award order, compact/expanded TV, shared component gate, default management in Manager and read-only public preview.");
+
+// 0.1.32: exercise constructor for the actual owner/public modes, not merely the template.
+const boardJS=board.replace(/^import .*$/gm,"").replace(/<template>[\s\S]*?<\/template>/g,"").replace(/@(tracked|action)\s+/g,"").replace("export default class","class");
+const Board=new Function("Component",boardJS+";return TournamentBoard;")(class{constructor(args){this.args=args;}willDestroy(){}});
+let publicCalls=0;
+Board.prototype.viewPublic=function(){publicCalls++;this.preview=true;};
+const own={id:42,title:"Giải",mode:"live",can_manage:true,can_edit:true};
+let owner=new Board({model:{item:own,manager_context:true,tv:false}});
+assert.equal(owner.preview,false);assert.equal(owner.item.can_edit,true);assert.equal(publicCalls,0);owner.willDestroy();
+let pub=new Board({model:{item:own,manager_context:false,tv:false}});
+assert.equal(pub.preview,true);assert.equal(publicCalls,1);pub.willDestroy();
+let viewer=new Board({model:{item:{...own,can_manage:false,can_edit:false},manager_context:true,tv:false}});
+assert.equal(viewer.canSwitch,false);assert.equal(viewer.item.can_edit,false);assert.equal(publicCalls,1);viewer.willDestroy();
+let tv=new Board({model:{item:own,manager_context:true,tv:true}});
+assert.equal(tv.canSwitch,false);assert.equal(publicCalls,1);tv.willDestroy();
+assert.match(src,/@programInfo=\{\{this.managerProgramInfo\}\}/);
+console.log("PASS 032: owner mode by default only in management context; public and TV behavior preserved; exact program shared.");

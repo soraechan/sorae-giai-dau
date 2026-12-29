@@ -37,7 +37,7 @@ export default class TournamentBoard extends Component {
   get directoryModel(){return this.directorySnapshot || this.args.model;}
   constructor(...args){
     super(...args);
-    if(this.canSwitch) this.viewPublic();
+    if(this.canSwitch && !this.managerContext) this.viewPublic();
     this.directoryPoll=setInterval(()=>this.refreshDirectory(),60000);
     this.directoryPoll.unref?.();
   }
