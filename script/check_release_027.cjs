@@ -1,0 +1,17 @@
+const fs=require("node:fs"), path=require("node:path"), assert=require("node:assert/strict");
+const read=p=>fs.readFileSync(path.join(__dirname,"..",p),"utf8");
+const controller=read("app/controllers/sorae_tournaments/tournaments_controller.rb");
+const audit=controller.split("def audit_display_key")[1].split("def cleanup_prize_photos!")[0];
+const template=read("assets/javascripts/discourse/components/sorae-change-log.gjs");
+assert.ok(audit.includes("token request_key session_key actor_id"));
+assert.ok(audit.includes('key.end_with?("_id", "_key")'));
+assert.ok(audit.includes('k == "result"'));
+assert.ok(audit.includes('datetime_display(Time.iso8601'));
+assert.ok(audit.includes('value.to_i / 1000.0'));
+assert.ok(!audit.includes(".to_json"));
+assert.equal(controller.match(/change_logs: manage \? change_log_detail\(t\) : \[\]/g).length,2);
+assert.ok(audit.includes(".limit(50)"));
+assert.ok(template.includes("change.before")&&template.includes("change.after")&&template.includes("entry.icon")&&template.includes("entry.actor"));
+assert.ok(!template.includes("{{{"));
+assert.ok(read("spec/requests/giai_dau_spec.rb").includes("new-secret-key"));
+console.log("PASS 027: audit allowlist, nested result formatting, time and weight, management guards, no raw JSON, escaped template (static checks only).");

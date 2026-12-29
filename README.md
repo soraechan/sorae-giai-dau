@@ -1,18 +1,6 @@
-# sorae-giai-dau v0.1.29 Beta
+# SORAE TRỰC TIẾP v0.1.27 Beta
 
-**Hướng dẫn hiện hành:** [NANG_CAP_0.1.29.md](NANG_CAP_0.1.29.md). Các phần dưới thuộc phiên bản cũ.
-
----
-
-# sorae-giai-dau v0.1.28 Beta — điều hành tập trung và tài chính
-
-**Hướng dẫn hiện hành:** [NANG_CAP_0.1.28.md](NANG_CAP_0.1.28.md). Các phần bên dưới thuộc các bản trước, chỉ dùng tham khảo lịch sử.
-
----
-
-# sorae-giai-dau v0.1.27 Beta — tích hợp hai plugin
-
-**Hướng dẫn hiện hành:** [NANG_CAP_0.1.27.md](NANG_CAP_0.1.27.md). Nội dung phần dưới là tài liệu của bản trước, chỉ dùng tham khảo lịch sử; quyền quản trị, thao tác trả ô/thu tiền và liên kết giải đã đổi.
+**Bản cập nhật nhật ký:** [NANG_CAP_0.1.27.md](NANG_CAP_0.1.27.md). Bản vá từ 0.1.26.
 
 ---
 

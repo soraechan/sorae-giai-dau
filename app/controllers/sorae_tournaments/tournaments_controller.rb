@@ -14,9 +14,9 @@ module ::SoraeTournaments
     requires_login except: [:index, :show, :slug_show, :pond_tournament]
     before_action :privacy_headers
     before_action :load_tournament, except: [:index, :create, :slug_show, :restore, :editor_image]
-    before_action :require_manager, only: [:destroy, :update, :update_info, :add_media, :remove_media, :manual_registration, :manual_withdraw, :decision, :result, :transition, :draw, :live_count, :weigh, :void_weighing, :correct_weighing, :requalify, :bulk_weight_candidates, :bulk_weight, :void_bulk_weight, :most_criteria, :seat_status, :manual_award, :copy, :gift_program, :gift_deliver, :report, :recurrence, :privacy, :spontaneous_gift]
+    before_action :require_manager, only: [:destroy, :update, :update_info, :add_media, :remove_media, :decision, :result, :transition, :draw, :live_count, :weigh, :void_weighing, :correct_weighing, :requalify, :bulk_weight_candidates, :bulk_weight, :void_bulk_weight, :most_criteria, :seat_status, :manual_award, :copy, :gift_program, :gift_deliver, :report, :recurrence, :privacy, :spontaneous_gift]
     before_action :require_owner, only: [:destroy, :privacy, :copy, :recurrence, :operators, :operator_search, :grant_operator, :revoke_operator]
-    before_action :require_registered_mode, only: [:register, :withdraw, :manual_registration, :manual_withdraw, :decision, :result, :draw]
+    before_action :require_registered_mode, only: [:register, :withdraw, :decision, :result, :draw]
     before_action :require_live_mode, only: [:live_count, :weigh, :void_weighing, :correct_weighing, :requalify, :bulk_weight_candidates, :bulk_weight, :void_bulk_weight, :most_criteria, :seat_status, :manual_award, :gift_program, :gift_deliver, :report, :recurrence, :spontaneous_gift]
     before_action :require_active_user, except: [:index, :show, :slug_show, :pond_tournament]
     rescue_from ActiveRecord::RecordInvalid, with: :validation_error
@@ -47,22 +47,15 @@ module ::SoraeTournaments
 
       # ApplicationController renders the normal Discourse Ember shell for HTML.
       page = [params[:page].to_i, 1].max.clamp(1, 10_000)
-      manager_pond = requested_manager_pond
       trash = params[:trash] == "true"
-      raise Discourse::InvalidAccess if manager_only? && !manager_pond && trash
       require_active_user if trash
       raise Discourse::InvalidAccess if trash && !can_create?
       scope = (trash ? Tournament.trashed.order(deleted_at: :desc, id: :desc) :
         Tournament.visible.order(created_at: :desc, id: :desc)).includes(:owner, :pond)
       scope = scope.where(owner_id: current_user.id) if trash && !site_admin?
-      scope = scope.where(pond_id: manager_pond.id, owner_id: manager_pond.owner_id) if manager_pond
       unless trash
         public_scope = scope.where(visibility_mode: "public")
-        scope = if manager_pond
-          scope
-        elsif manager_only?
-          public_scope
-        elsif site_admin?
+        scope = if site_admin?
           scope
         elsif active_member?
           public_scope.or(managed_scope(scope))
@@ -128,7 +121,7 @@ module ::SoraeTournaments
       items = scope.offset((page - 1) * 20).limit(21).to_a
       counts = Registration.where(tournament_id: items.map(&:id), status: "approved").group(:tournament_id).count
       rows = items.first(20).map do |t|
-        manage = management_view?(t)
+        manage = manager?(t)
         row = summary(t, counts.fetch(t.id, 0))
         unless trash
           row.merge!(list_preview(t, manage))
@@ -158,11 +151,9 @@ module ::SoraeTournaments
       author = rows.find { |r| r[:owner_info].present? }&.dig(:owner_info) if owner_filter.present?
       render json: {
         items: rows, totals: totals, server_now: list_now.iso8601, author: author, owner: (owner_filter if owner_filter.present?), mine: mine, q: query, status: status_filter,
-        pond: params[:pond], pond_name: (pond.name if pond && items.any? { |t| management_view?(t) || Visibility.flags(t)["identity"] }), pond_address: (pond.address if pond && items.any? { |t| management_view?(t) || Visibility.flags(t)["location"] }), day: params[:day], kind: params[:kind],
-        manager_pond: manager_pond && { id: manager_pond.id, name: manager_pond.name, address: manager_pond.address, capacity: ::SoraeManager::Profile.find_by(pond_id: manager_pond.id)&.seat_count },
-        manager_context: manager_pond.present?, manager_entry: manager_only? && manager_access?,
-        can_create: !trash && can_create? && (!manager_only? || manager_pond.present?),
-        can_manage_trash: can_create? && (!manager_only? || manager_pond.present?),
+        pond: params[:pond], pond_name: (pond.name if pond && items.any? { |t| manager?(t) || Visibility.flags(t)["identity"] }), pond_address: (pond.address if pond && items.any? { |t| manager?(t) || Visibility.flags(t)["location"] }), day: params[:day], kind: params[:kind],
+        can_create: !trash && can_create?,
+        can_manage_trash: can_create?,
         trash: trash,
         logged_in: current_user.present?,
         page: page,
@@ -179,19 +170,9 @@ module ::SoraeTournaments
       t = nil
       Tournament.transaction do
         attrs = tournament_params
-        pond = requested_manager_pond
-        raise Discourse::InvalidAccess if manager_only? && !pond
-        owner_id = pond&.owner_id || current_user.id
-        if pond
-          profile = ::SoraeManager::Profile.lock.find_by(pond_id: pond.id)
-          check!(profile.present?, "Kích hoạt quản lý hồ trước khi tạo chương trình.")
-          check!(!profile.has_attribute?(:archived_at) || profile.archived_at.nil?, "Hồ đã lưu trữ; khôi phục trong Manager trước.")
-          attrs.merge!(pond_id: pond.id, pond_name: pond.name, address: pond.address, capacity: profile.seat_count)
-          attrs[:manager_managed] = attrs[:mode] == "live"
-        end
-        previous = Tournament.visible.where(owner_id: owner_id, program_kind: attrs[:program_kind] || "tournament").where.not(visibility_fields: nil).order(updated_at: :desc).first
+        previous = Tournament.visible.where(owner_id: current_user.id, program_kind: attrs[:program_kind] || "tournament").where.not(visibility_fields: nil).order(updated_at: :desc).first
         mode = previous&.visibility_mode || "public"
-        t = Tournament.create!(attrs.merge(owner_id: owner_id, status: "open",
+        t = Tournament.create!(attrs.merge(owner_id: current_user.id, status: "open",
           visibility_mode: mode, visibility_fields: previous&.visibility_fields || Visibility.defaults(attrs[:program_kind]),
           share_token: (SecureRandom.hex(24) if mode == "link")))
         associate_pond!(t)
@@ -253,17 +234,7 @@ module ::SoraeTournaments
             AwardConfiguration::MANUAL_CONFIRM.include?(row["kind"]) ? row.merge("decision_mode" => "manual") : row
           end
         end
-        # Preserve exact pond ownership for Manager copies, including admin copies.
-        pond = requested_manager_pond
-        raise Discourse::InvalidAccess if pond && source.pond_id != pond.id
-        if pond
-          profile = ::SoraeManager::Profile.find_by(pond_id: pond.id)
-          check!(profile.present?, "Kích hoạt hồ trước khi sao chép.")
-          check!(!profile.has_attribute?(:archived_at) || profile.archived_at.nil?, "Hồ đã lưu trữ; khôi phục trong Manager trước.")
-          attrs.merge!("pond_id" => pond.id, "pond_name" => pond.name, "address" => pond.address,
-            "capacity" => profile.seat_count, "manager_managed" => source.live?)
-        end
-        created = Tournament.create!(attrs.merge("owner_id" => (pond&.owner_id || current_user.id), "status" => "open",
+        created = Tournament.create!(attrs.merge("owner_id" => current_user.id, "status" => "open",
           "manual_count" => 0, "manual_award_results" => {}, "share_token" => (SecureRandom.hex(24) if source.visibility_mode == "link")))
         ids = {}
         source.media_items.where(kind: %w[event_logo pond_logo prize_photo rule_photo]).includes(:upload).each do |media|
@@ -322,10 +293,6 @@ module ::SoraeTournaments
     # reserved public slug. All public routes and manager mutations exclude trash.
     def destroy
       with_visible_tournament_lock do
-        check!(!manager_links(@tournament)&.where(released_at: nil)&.exists?, "Trả các ô liên kết Manager trước khi xóa giải.")
-        if defined?(::SoraeManager::Booking) && ::SoraeManager::Booking.column_names.include?("tournament_id")
-          check!(!::SoraeManager::Booking.exists?(tournament_id: @tournament.id,status: "reserved"),"Hủy đặt ô trong Manager trước khi xóa giải.")
-        end
         check!(params[:confirm] == "true", "Hãy xác nhận xóa giải đấu.")
         @tournament.update!(deleted_at: Time.current, deleted_by_id: current_user.id)
         log_change!(@tournament, "Xóa giải vào thùng rác", {}, { deleted_at: @tournament.deleted_at.iso8601 })
@@ -354,7 +321,6 @@ module ::SoraeTournaments
         check!(!@tournament.registrations.exists?, "Đã có người đăng ký. Không được thay đổi điều lệ hoặc thông tin giải.")
         check!(!@tournament.weighings.exists?, "Giải đã có kết quả cân.")
         attrs = tournament_params
-        fixed_manager_fields!(@tournament, attrs)
         if @tournament.mode != attrs[:mode] || @tournament.program_kind != attrs[:program_kind]
           check!(!@tournament.gift_programs.exists?, "Chương trình đã có cấu hình quà. Không đổi loại.")
           check!(@tournament.manual_count.zero? && !@tournament.seat_events.exists?, "Giải đã có suất đặt hoặc lịch sử nhận ô. Không thể đổi chế độ.")
@@ -482,35 +448,7 @@ module ::SoraeTournaments
       success
     end
 
-    def manual_registration
-      with_visible_tournament_lock do
-        check!(@tournament.status == "open", "Chỉ bổ sung cần thủ trước khi chốt danh sách.")
-        username = params[:username].to_s.strip.delete_prefix("@")[0,100].downcase
-        user = User.find_by(username_lower: username)
-        check!(user && user.id.positive? && user.active? && !user.staged? && !user.suspended?, "Không tìm thấy tài khoản hợp lệ.")
-        r = @tournament.registrations.find_or_initialize_by(user_id: user.id)
-        check!(r.new_record? || %w[withdrawn rejected].include?(r.status), "Cần thủ đã đăng ký.")
-        choice = params[:decision] == "approved" ? "approved" : "pending"
-        check!(choice != "approved" || @tournament.approved.count < @tournament.capacity, "Giải đã đủ số ô.")
-        r.update!(status: choice, seat: nil, weight_grams: nil, fish_count: nil)
-        log_change!(@tournament, "Chủ hồ thêm đăng ký", {}, { username: user.username, status: choice })
-      end
-      success
-    end
-
-    def manual_withdraw
-      with_visible_tournament_lock do
-        check!(@tournament.status == "open", "Chỉ hủy đăng ký khi chưa chốt danh sách.")
-        r = registration
-        check!(%w[pending approved].include?(r.status), "Đăng ký không còn hiệu lực.")
-        r.update!(status: "withdrawn")
-        log_change!(@tournament, "Chủ hồ hủy đăng ký", {}, { registration_id: r.id })
-      end
-      success
-    end
-
     def register
-      raise Discourse::InvalidAccess if manager_only?
       with_visible_tournament_lock do
         check!(@tournament.registration_open?, "Giải đã ngừng nhận đăng ký.")
         r = @tournament.registrations.find_or_initialize_by(user_id: current_user.id)
@@ -522,7 +460,6 @@ module ::SoraeTournaments
     end
 
     def withdraw
-      raise Discourse::InvalidAccess if manager_only?
       with_visible_tournament_lock do
         check!(@tournament.status == "open", "Đã chốt danh sách. Vui lòng liên hệ chủ giải.")
         r = @tournament.registrations.find_by(user_id: current_user.id)
@@ -590,17 +527,6 @@ module ::SoraeTournaments
         seat = parse_number(params[:seat])
         check!(seat.between?(1, @tournament.capacity), "Ô câu không tồn tại.")
         action = params[:seat_action]
-        target_seat = params[:target_seat].to_i
-        # Historical participation does not open a physical fishing visit.
-        # It remains available at settlement; all active seat commands stay in Manager.
-        if action == "supplement"
-          check!(!manager_seat_linked?(@tournament, seat) && !manager_booking?(@tournament, seat), "Ô đã có lượt/đặt chỗ Manager. Kiểm tra lịch sử trước khi bổ sung.")
-        else
-          check!(!@tournament.manager_managed? && !manager_seat_linked?(@tournament, seat) &&
-            !manager_booking?(@tournament, seat) &&
-            !(target_seat > 0 && (manager_seat_linked?(@tournament, target_seat) || manager_booking?(@tournament,target_seat))),
-            "Ô dùng SORAE Manager. Nhận, nối, đổi và trả ô trong mục Điều hành hồ.")
-        end
         if action == "supplement"
           supplement_seat!(@tournament, seat, label: params[:angler_label], start_at: params[:session_starts_at],
             confirmed: params[:participation_confirm])
@@ -749,17 +675,6 @@ module ::SoraeTournaments
         note = qualification_note(@tournament, species, grams, caught_at)
         photo = receive_photo(params[:photo_data])
         check!(!@tournament.photo_required || photo.present?, "Giải này yêu cầu ảnh xác nhận khi cân cá.")
-        visit_id = manager_catch_visit(@tournament, seat, caught_at, confirmed_from, confirmed_until)
-        if @tournament.manager_managed? || visit_id || manager_booking?(@tournament, seat)
-          check!(params[:quick_receive] != "true", "Nhận hoặc liên kết ô trong Manager trước khi báo cá.")
-          # A late historical report may exist without a financial visit. Explicitly
-          # marked supplementation is permitted, and reported as unlinked for reconciliation.
-          historical = late_supplement_allowed?(@tournament) && !manager_seat_linked?(@tournament, seat) &&
-            !manager_booking?(@tournament, seat) && (params[:quick_supplement] == "true" ||
-              @tournament.seat_events.exists?(seat: seat, action: "supplement"))
-          check!(visit_id.present? || historical, "Chưa xác định lượt câu trong Manager. Nhận/ liên kết ô hoặc bổ sung lịch sử khi tổng kết.")
-          check!(params[:quick_supplement] != "true" || historical, "Ô đã có lượt Manager. Báo cá theo lượt.")
-        end
         if params[:quick_supplement] == "true"
           supplement_seat!(@tournament, seat, label: params[:quick_name], start_at: params[:quick_start],
             confirmed: params[:quick_participation_confirm], expected_reserved: params[:quick_reserved])
@@ -771,12 +686,17 @@ module ::SoraeTournaments
             seat: seat, weight_grams: grams, species: species, weighed_at: weighed_at, caught_at: caught_at,
             catch_confirmed_from: confirmed_from, catch_confirmed_until: confirmed_until,
             qualified: note.nil?, qualification_note: note, photo_upload: photo, weigh_note: weigh_note,
-            verified_by_id: current_user.id, request_key: index.zero? ? key : nil, manager_visit_id: visit_id,
+            verified_by_id: current_user.id, request_key: index.zero? ? key : nil,
           )
         end
         reconcile_manual_awards!(@tournament)
         GiftAllocation.refresh!(@tournament)
-        log_change!(@tournament, "Báo cá / cân cá", {}, { seat: seat, fish_count: quantity, request_key: key, operation_at: Time.current.iso8601(6) })
+        # Retain the idempotency key in storage, not the display payload.
+        # Capture only facts known at reporting time; old records are not backfilled from mutable fish/seat rows.
+        person = @tournament.seat_assignments.occupied.find_by(seat: seat)
+        log_change!(@tournament, "Báo cá / cân cá", {}, { seat: seat, angler_label: person&.angler_label,
+          fish_count: quantity, species: species, weight_grams: grams, caught_at: caught_at&.iso8601,
+          weighed_at: weighed_at.iso8601, request_key: key, operation_at: Time.current.iso8601(6) })
       end
       success
     end
@@ -924,16 +844,7 @@ module ::SoraeTournaments
           group.update!(residual_grams: bulk_residual!(group.weight_grams, weights))
           log_change!(t, "Điều chỉnh phần cân tổng ##{group.id}", prior_group, bulk_weight_row(group, true), reason)
         end
-        manager_visit_id = r.manager_visit_id
-        if t.manager_managed? || manager_visit_id || manager_seat_linked?(t, seat)
-          if seat != r.seat || caught != r.caught_at || keep_window != r.confirmed_window?
-            prior_visit_id = manager_visit_id
-            manager_visit_id = manager_catch_visit(t, seat, caught, (r.catch_confirmed_from if keep_window), (r.catch_confirmed_until if keep_window))
-            supplemental = !prior_visit_id && t.seat_events.exists?(seat: seat, action: "supplement") && !manager_seat_linked?(t, seat)
-            check!(manager_visit_id.present? || supplemental, "Không xác định được lượt Manager cho thời gian/ô đã sửa.")
-          end
-        end
-        r.update!(seat: seat, weight_grams: grams, species: species, weighed_at: timestamp, caught_at: caught, manager_visit_id: manager_visit_id,
+        r.update!(seat: seat, weight_grams: grams, species: species, weighed_at: timestamp, caught_at: caught,
           catch_confirmed_from: (r.catch_confirmed_from if keep_window), catch_confirmed_until: (r.catch_confirmed_until if keep_window),
           weigh_note: params[:weigh_note].to_s.strip.presence, qualified: qualification.nil?, qualification_note: qualification)
         log_change!(t, "Đính chính lượt cân ##{r.id}", before, snapshot_weighing(r), reason)
@@ -1316,75 +1227,8 @@ module ::SoraeTournaments
       response.headers["Referrer-Policy"] = "no-referrer"
     end
 
-    def manager_access?
-      defined?(::SoraeManager) && ::SoraeManager.respond_to?(:allowed?) && ::SoraeManager.allowed?(current_user)
-    end
-
-    def manager_only?
-      SiteSetting.sorae_giai_dau_manager_only && SiteSetting.respond_to?(:sorae_manager_enabled) && SiteSetting.sorae_manager_enabled
-    end
-
-    def requested_manager_pond
-      return nil if params[:manager_pond_id].blank?
-      raise Discourse::InvalidAccess unless manager_access?
-      scope = site_admin? ? Pond.all : Pond.where(owner_id: current_user.id)
-      scope.find_by(id: params[:manager_pond_id]) || raise(Discourse::NotFound)
-    end
-
-    def management_view?(t)
-      pond = requested_manager_pond
-      if pond
-        raise Discourse::NotFound unless t.pond_id == pond.id && t.owner_id == pond.owner_id
-        return manager?(t)
-      end
-      !manager_only? && manager?(t)
-    end
-
     def authorize_view!(t)
-      # Owner preview of a private program requires the authorized Manager context.
-      privileged = management_view?(t)
-      # Existing management API mutations keep their role checks.
-      privileged ||= !%w[index show slug_show pond_tournament].include?(action_name) && manager?(t)
-      raise Discourse::NotFound unless privileged || Visibility.allowed?(t, params[:access])
-    end
-
-    def manager_links(t)
-      return nil unless defined?(::SoraeManager::TournamentVisit) &&
-        ActiveRecord::Base.connection.data_source_exists?("sorae_manager_tournament_visits")
-      ::SoraeManager::TournamentVisit.where(tournament_id: t.id)
-    end
-
-    def manager_seat_linked?(t, seat)
-      manager_links(t)&.where(seat: seat, released_at: nil)&.exists?
-    end
-
-    def manager_booking?(t, seat)
-      return false unless defined?(::SoraeManager::Booking) &&
-        ::SoraeManager::Booking.column_names.include?("tournament_id")
-      ::SoraeManager::Booking.where(tournament_id: t.id, seat: seat, status: "reserved").exists?
-    end
-
-    def manager_catch_visit(t, seat, caught_at, from, until_time)
-      links = manager_links(t)
-      return nil unless links
-      # A historical weigh-in may be attributed only when its entire confirmed interval
-      # fits exactly one linked visit. Never guess across a seat turnover.
-      lo = caught_at || from
-      hi = caught_at || until_time
-      return nil unless lo && hi
-      matches = links.where(seat: seat).includes(:visit).select do |link|
-        (link.released_at.nil? || hi <= link.released_at) &&
-          link.visit.started_at <= lo
-      end
-      # Newly linked existing visits can report a catch from the physical session start
-      # when the seat has only one historical link and no ambiguous earlier occupant.
-      if matches.empty? && links.where(seat: seat).count == 1
-        link = links.where(seat: seat, released_at: nil).first
-        matches = [link] if link && link.visit.started_at <= lo
-      end
-      check!(matches.size <= 1, "Giờ cá lên trùng nhiều lượt câu. Chọn giờ chính xác.")
-      check!(matches.present? || !manager_seat_linked?(t, seat), "Giờ lên cá không khớp lượt câu Manager.")
-      matches.first&.visit_id
+      raise Discourse::NotFound unless manager?(t) || Visibility.allowed?(t, params[:access])
     end
 
     def associate_pond!(t)
@@ -1651,7 +1495,6 @@ module ::SoraeTournaments
     def can_create?
       return false unless active_member?
       return true if current_user.admin?
-      return manager_access? if manager_only? || params[:manager_pond_id].present?
       group = Group.find_by(name: SiteSetting.sorae_giai_dau_nhom_chu_ho)
       group.present? && GroupUser.exists?(group_id: group.id, user_id: current_user.id)
     end
@@ -1665,7 +1508,7 @@ module ::SoraeTournaments
     end
 
     def manager?(t)
-      owner_manager?(t) || (!manager_only? && active_member? && t.operators.exists?(user_id: current_user.id))
+      owner_manager?(t) || (active_member? && t.operators.exists?(user_id: current_user.id))
     end
 
     def managed_scope(scope)
@@ -1706,16 +1549,7 @@ module ::SoraeTournaments
 
     # Never drop a numbered seat with recorded occupancy, a weigh-in, or a registered
     # participant. Schedule edits retain catches and recalculate time eligibility.
-    def fixed_manager_fields!(t, attrs)
-      return unless t.manager_managed?
-      check!(!attrs.key?(:capacity) || attrs[:capacity].to_i == t.capacity, "Sơ đồ dùng chung với Manager. Không đổi số ô trong giải.")
-      check!(!attrs.key?(:mode) || attrs[:mode] == "live", "Không đổi chế độ của chương trình đã dùng Manager.")
-      attrs[:pond_name] = t.pond.name if attrs.key?(:pond_name)
-      attrs[:address] = t.pond.address if attrs.key?(:address)
-    end
-
     def validate_schedule_changes!(attrs)
-      fixed_manager_fields!(@tournament, attrs)
       t = @tournament
       schedule_changed = [:starts_at, :ends_at, :capacity].any? { |key| attrs.key?(key) && attrs[key] != t.public_send(key) }
       return unless schedule_changed
@@ -1796,36 +1630,126 @@ module ::SoraeTournaments
       log_change!(t, "Gỡ giải thủ công bị trùng ô", before, remaining, "Bảng xếp hạng tự động đã thay đổi; cần xác nhận lại.")
     end
 
+    # Presentation allowlist only. Stored audit rows, deduplication keys and
+    # manage/public permission checks are unchanged.
     AUDIT_LABELS = {
-      "title" => "Tên giải", "pond_name" => "Tên hồ", "address" => "Địa chỉ",
-      "starts_at" => "Bắt đầu", "ends_at" => "Kết thúc", "stopped_at" => "Dừng thi đấu", "caught_at" => "Giờ lên cá", "capacity" => "Tổng số ô",
-      "seat" => "Ô câu", "weight_grams" => "Trọng lượng (g)", "fish_count" => "Số cá",
-      "species" => "Loại cá", "weighed_at" => "Giờ cân", "weigh_note" => "Ghi chú",
-      "qualified" => "Đủ điều kiện", "qualification_note" => "Lý do không tính",
-      "voided_at" => "Giờ hủy lượt cân", "void_reason" => "Lý do hủy",
-      "rules" => "Điều lệ", "rules_blocks" => "Định dạng và ảnh điều lệ",
-      "fee_text" => "Giá ca câu", "prizes" => "Giải thưởng", "award_categories" => "Hạng mục",
+      "title" => "Tên giải / thưởng", "pond_name" => "Tên hồ", "address" => "Địa chỉ",
+      "starts_at" => "Bắt đầu", "ends_at" => "Kết thúc", "session_starts_at" => "Nhận ô", "session_ends_at" => "Hết ca", "operation_at" => "Giờ thao tác", "stopped_at" => "Dừng thi đấu", "caught_at" => "Giờ lên cá", "capacity" => "Tổng số ô",
+      "seat" => "Ô câu", "target_seat" => "Ô đến", "angler_label" => "Cần thủ", "recipient" => "Người nhận",
+      "weight_grams" => "Trọng lượng", "fish_count" => "Số cá", "species" => "Loại cá",
+      "weighed_at" => "Giờ cân", "weigh_note" => "Ghi chú", "qualified" => "Đủ điều kiện", "qualification_note" => "Lý do không tính",
+      "voided_at" => "Giờ hủy lượt cân", "void_reason" => "Lý do hủy", "voided" => "Đã hủy",
+      "rules" => "Điều lệ", "rules_blocks" => "Định dạng và ảnh điều lệ", "rules_markdown" => "Soạn điều lệ định dạng",
+      "fee_text" => "Giá ca câu", "prizes" => "Giải thưởng", "prizes_markdown" => "Soạn giải thưởng định dạng", "award_categories" => "Hạng mục",
       "published_at" => "Giờ công bố", "status" => "Trạng thái", "affected" => "Số lượt thay đổi",
-      "confirmed_auto_awards" => "Kết quả giải xác nhận", "manual_award_results" => "Kết quả giải thủ công", "deleted_at" => "Giờ xóa", "label" => "Tên khoản thu", "fee_vnd" => "Phải thu", "deposit_vnd" => "Đã cọc", "paid_vnd" => "Đã thu", "note" => "Ghi chú riêng",
+      "confirmed_auto_awards" => "Kết quả giải xác nhận", "manual_award_results" => "Kết quả giải thủ công",
+      "deleted_at" => "Giờ xóa", "label" => "Tên khoản thu", "fee_vnd" => "Phải thu", "deposit_vnd" => "Đã cọc", "paid_vnd" => "Đã thu",
+      "note" => "Ghi chú", "value" => "Phần thưởng", "kind" => "Loại", "sponsor" => "Nhà tài trợ",
+      "delivered" => "Đã trao", "delivered_at" => "Giờ trao", "public_value" => "Công khai giá trị", "cancelled" => "Đã hủy", "cancel_reason" => "Lý do hủy",
+      "username" => "Tài khoản", "operation" => "Thao tác", "stock" => "Số quà", "stock_delta" => "Số quà bổ sung",
+      "mode" => "Chế độ", "fields" => "Quyền hiển thị", "fishing_type" => "Hình thức câu", "recording_mode" => "Cách ghi nhận cá",
+      "qualifying_species" => "Loại cá tính giải", "min_weight_grams" => "Trọng lượng tối thiểu", "target_grams" => "Trọng lượng mục tiêu",
+      "one_award_per_seat" => "Mỗi ô một giải", "photo_required" => "Bắt buộc có ảnh", "seat_warning_minutes" => "Nhắc hết ca (phút)",
+      "award_biggest" => "Giải cá to nhất", "award_smallest" => "Giải cá nhỏ nhất", "prize" => "Giá trị giải", "criteria" => "Tiêu chí",
+      "priority" => "Ưu tiên", "tie_break" => "Cách xử lý đồng hạng", "species_scope" => "Phạm vi loại cá", "decision_mode" => "Cách xác nhận",
+      "confirmed_at" => "Giờ xác nhận", "catch_confirmed_from" => "Khoảng xác nhận từ", "catch_confirmed_until" => "Khoảng xác nhận đến",
+      "catch_time_confirmed" => "Đã xác nhận giờ lên cá", "owner_adjusted" => "Chủ hồ điều chỉnh",
+      "residual_grams" => "Trọng lượng bổ sung", "time_label" => "Thời gian", "pause_windows" => "Khoảng tạm dừng",
+      "start" => "Bắt đầu", "end" => "Kết thúc", "from" => "Từ", "to" => "Đến",
+      "identity" => "Thông tin giải", "location" => "Địa điểm", "schedule" => "Lịch thi đấu", "sessions" => "Ca câu", "ranking" => "Xếp hạng",
+      "gifts" => "Rung / quà", "awards" => "Giải thưởng", "photos" => "Ảnh"
+    }.freeze
+    AUDIT_ENUMS = {
+      "status" => STATUS_TEXT,
+      "kind" => { "biggest" => "Cá to nhất", "smallest" => "Cá nhỏ nhất", "most" => "Nhiều cá nhất", "total" => "Tổng trọng lượng lớn nhất", "first" => "Cá lên đầu tiên", "last" => "Cá lên cuối cùng", "nearest" => "Cá gần mục tiêu", "cash" => "Tiền", "gift" => "Hiện vật", "secret" => "Bí mật", "pending" => "Chưa xác định", "encouragement" => "Khuyến khích", "custom" => "Tùy chỉnh" },
+      "mode" => { "live" => "Trực tiếp", "registered" => "Đăng ký", "public" => "Công khai", "private" => "Riêng tư", "link" => "Theo đường dẫn" },
+      "recording_mode" => { "count" => "Số lượng", "weight" => "Trọng lượng", "mixed" => "Kết hợp", "flexible" => "Linh hoạt" },
+      "operation" => { "pause" => "Tạm dừng", "resume" => "Tiếp tục", "add_stock" => "Bổ sung quà", "cancel" => "Hủy", "deliver" => "Trao quà", "undo" => "Hoàn tác" },
+      "decision_mode" => { "automatic" => "Tự động", "manual" => "Thủ công" },
+      "species_scope" => { "common" => "Theo bộ lọc chung", "all" => "Mọi loại cá" },
+      "tie_break" => { "earliest" => "Lên sớm hơn", "latest" => "Lên muộn hơn" }
     }.freeze
 
-    def audit_value(value)
+    def audit_display_key(key, award_names)
+      return nil if %w[id token request_key session_key actor_id user_id].include?(key) || key.end_with?("_id", "_key")
+      AUDIT_LABELS[key] || award_names[key]
+    end
+
+    def audit_value(key, value, award_names, depth = 0)
+      return "—" if value.nil? || value == ""
+      return "Có" if value == true
+      return "Không" if value == false
+      return "Đã lưu nội dung" if depth > 5 || key == "rules_blocks"
       case value
-      when nil then "—"
-      when true then "Có"
-      when false then "Không"
-      when Hash, Array then value.to_json.truncate(300)
-      else value.to_s.truncate(400)
+      when Hash
+        parts = value.filter_map do |raw_key, v|
+          k = raw_key.to_s
+          if k == "result"
+            audit_value(k, v, award_names, depth + 1)
+          elsif (label = audit_display_key(k, award_names))
+            "#{label}: #{audit_value(k, v, award_names, depth + 1)}" unless v.nil? || v == ""
+          end
+        end
+        parts.present? ? parts.join(" · ").truncate(900) : "Không có thông tin hiển thị"
+      when Array
+        return "Không có" if value.empty?
+        value.first(20).map { |v| audit_value(key, v, award_names, depth + 1) }.join(" / ").truncate(1200)
+      else
+        if key.end_with?("_at") || %w[catch_confirmed_from catch_confirmed_until start end from to].include?(key)
+          begin
+            return datetime_display(Time.iso8601(value.to_s))
+          rescue ArgumentError
+            return "Không rõ thời gian"
+          end
+        end
+        if key.end_with?("_grams") && value.to_s.match?(/\A\d+\z/)
+          return "#{(value.to_i / 1000.0).to_s.sub(/\.0\z/, "").tr(".", ",")} kg"
+        end
+        if key == "value" || key.end_with?("_vnd")
+          # Textual gift names are retained; numeric money gets integer grouping.
+          return "#{value.to_s.reverse.scan(/.{1,3}/).join(",").reverse}đ" if value.to_s.match?(/\A\d+\z/)
+        end
+        return AUDIT_ENUMS[key].fetch(value.to_s, "Khác") if AUDIT_ENUMS.key?(key)
+        value.to_s.truncate(400)
       end
     end
 
     def change_log_detail(t)
+      award_names = AwardConfiguration::AUTOMATIC.merge(
+        AwardConfiguration.effective(t).to_h { |row| [row["key"], row["title"].presence || "Hạng mục"] })
       t.change_logs.includes(:actor).order(id: :desc).limit(50).map do |log|
-        changes = (log.before_data.keys | log.after_data.keys).map do |key|
-          { label: AUDIT_LABELS.fetch(key, key), before: audit_value(log.before_data[key]), after: audit_value(log.after_data[key]) }
+        raw_action = log.action.to_s
+        award_action = raw_action.match?(/hạng mục|giải thủ công|kết quả tự động/i)
+        changes = (log.before_data.keys | log.after_data.keys).filter_map do |key|
+          before = log.before_data[key]
+          after = log.after_data[key]
+          label = audit_display_key(key, award_names)
+          # Old custom award keys may no longer be in the current categories.
+          label ||= "Hạng mục cũ" if award_action && key.match?(/\A(?:manual|custom|award)[-_]/) && !key.end_with?("_id", "_key") && ([before,after].any? { |x| x.is_a?(Hash) })
+          next unless label
+          before_text = audit_value(key, before, award_names)
+          after_text = audit_value(key, after, award_names)
+          next if before_text == after_text && before == after
+          { label: label, before: before_text, after: after_text, added: before.nil?, removed: after.nil? }
         end
-        { id: log.id, action: log.action, reason: log.reason, actor: log.actor&.username || "Tài khoản đã xóa",
-          time: datetime_display(log.created_at), changes: changes }
+        action = raw_action.sub(/\A(Rung đột xuất)\s+[a-f0-9-]{12,}\z/i, '\1')
+        tone, icon = if action.match?(/hủy|xóa|gỡ/i)
+          ["red", "✕"]
+        elsif action.match?(/rung|quà/i)
+          ["purple", "🎁"]
+        elsif action.match?(/giải thưởng|hạng mục|kết quả|trao giải|giải thủ công/i)
+          ["amber", "🏆"]
+        elsif action.match?(/cân|báo cá|lượt cá/i)
+          ["teal", "🐟"]
+        elsif action.match?(/bắt đầu/i)
+          ["green", "▶"]
+        elsif action.match?(/kết thúc/i)
+          ["amber", "⚑"]
+        else
+          ["blue", "◷"]
+        end
+        { id: log.id, action: action, reason: log.reason, actor: log.actor&.username || "Tài khoản đã xóa",
+          time: datetime_display(log.created_at), changes: changes, tone: "sl127-audit-#{tone}", icon: icon }
       end
     end
 
@@ -2191,8 +2115,7 @@ module ::SoraeTournaments
 
     def list_field_sql(field)
       raise ArgumentError unless %w[identity location schedule].include?(field)
-      return "TRUE" if requested_manager_pond || (!manager_only? && site_admin?)
-      return "(visibility_fields IS NULL OR visibility_fields ->> '#{field}' = 'true')" if manager_only?
+      return "TRUE" if site_admin?
       owner = can_create? ? Tournament.connection.quote(current_user.id) : "NULL"
       operator = active_member? ? " OR sorae_tournaments.id IN (SELECT tournament_id FROM sorae_tournament_operators WHERE user_id = #{Tournament.connection.quote(current_user.id)})" : ""
       "(visibility_fields IS NULL OR visibility_fields ->> '#{field}' = 'true' OR owner_id = #{owner}#{operator})"
@@ -2302,18 +2225,9 @@ module ::SoraeTournaments
 
     def detail(t)
       authorize_view!(t)
-      manage = management_view?(t) && params[:tv] != "true" && params[:view] != "public"
+      manage = manager?(t) && params[:tv] != "true" && params[:view] != "public"
       data = raw_detail(t, manage)
-      add_manager_public_names!(data, t) if t.live?
       data[:can_delete] = false unless manage
-      if manager_only?
-        data[:registration_open] = false unless manage
-        data.delete(:own_registration) unless manage
-        data[:manager_path] = "/quan-ly-ho-cau/giai-dau?pond_id=#{t.pond_id}&id=#{t.id}" if !manage && params[:tv] != "true" &&
-          t.pond_id && manager_access? && (site_admin? || t.owner_id == current_user.id)
-      end
-      data[:manager_managed] = t.manager_managed? if manage
-      data[:manager_pond_id] = t.pond_id if manage && params[:manager_pond_id].present?
       if manage
         data[:can_manage_operators] = owner_manager?(t)
         data[:can_manage_privacy] = owner_manager?(t)
@@ -2321,87 +2235,6 @@ module ::SoraeTournaments
           visibility_fields: Visibility.flags(t), share_path: Visibility.share_path(t))
       else
         Visibility.filter(data, t)
-      end
-    end
-
-    # Public display names only. Resolve from the exact linked visit, never
-    # from the current occupant of a historically reused seat. No contact,
-    # financial data or linkage IDs are included in the public response.
-    def add_manager_public_names!(data, t)
-      links = manager_links(t)
-      return unless links
-      links = links.includes(:visit).to_a
-      return if links.empty?
-      by_visit = links.index_by(&:visit_id)
-      by_seat = links.group_by(&:seat)
-      fish = t.weighings.pluck(:id, :seat, :manager_visit_id)
-      by_fish = fish.index_by(&:first)
-      fish_by_seat = t.weighings.valid_records.pluck(:id, :seat, :manager_visit_id).group_by { |r| r[1] }
-      name_for_ids = lambda do |ids|
-        ids = ids.uniq
-        ids.length == 1 && ids.first && by_visit[ids.first]&.visit&.guest_name.presence
-      end
-      name_for_row = lambda do |row|
-        id = row[:id] || row["id"]
-        seat = row[:seat] || row["seat"]
-        record = by_fish[id.to_i] if id
-        seat = seat.to_i if seat
-        if record && record[1] == seat
-          name_for_ids.call([record[2]])
-        elsif id.nil?
-          # Aggregate rankings are seat-based. Do not credit a single person
-          # if a seat has catches from different/unknown visits.
-          records = fish_by_seat[seat] || []
-          name_for_ids.call(records.map(&:last)) if records.present?
-        end
-      end
-      decorate = lambda do |row|
-        name = name_for_row.call(row)
-        row[:public_angler] = name if name.present?
-      end
-      Array(data[:seats]).each do |row|
-        link = Array(by_seat[row[:number]]).find { |x| x.released_at.nil? }
-        row[:public_angler] = link.visit.guest_name if link&.visit&.guest_name.present?
-      end
-      %i[history ranking count_ranking].each { |key| Array(data[key]).each(&decorate) }
-      Array(data[:category_rankings]).each { |g| Array(g[:rows]).each(&decorate) }
-      %i[biggest smallest most].each { |key| decorate.call(data[key]) if data[key] }
-      Array(data[:awards]).each do |award|
-        result = award["result"]
-        next unless result
-        # Duplicate: some manual result hashes are loaded directly from JSON.
-        row = result.dup
-        award["result"] = row
-        if award["manual"] || row["owner_adjusted"] || row[:owner_adjusted]
-          seat = row["seat"] || row[:seat]
-          time = row["caught_at"] || row[:caught_at] || row["confirmed_at"] || row[:confirmed_at]
-          moment = Time.iso8601(time.to_s) rescue nil
-          candidates = Array(by_seat[seat.to_i]) if seat
-          candidates ||= []
-          candidates = candidates.select { |x| x.visit.started_at <= moment && (!x.released_at || moment <= x.released_at) } if moment && candidates.length>1
-          name = name_for_ids.call(candidates.map(&:visit_id))
-          row[:public_angler] = name if name.present?
-        else
-          decorate.call(row)
-        end
-      end
-      grants = GiftGrant.where(gift_program_id: t.gift_programs.select(:id)).pluck(:id, :fish_ids).to_h
-      Array(data[:gifts]).each do |g|
-        Array(g[:grants]).each do |row|
-          ids = Array(grants[row[:id]]).map { |id| by_fish[id.to_i]&.last }
-          name = name_for_ids.call(ids)
-          row[:public_angler] = name if name.present?
-        end
-      end
-      data[:spontaneous_gifts] = Array(data[:spontaneous_gifts]).map do |gift|
-        row = gift.dup
-        stamp = Time.iso8601(gift["session_key"].to_s) rescue nil
-        matches = Array(by_seat[gift["seat"].to_i]) if gift["seat"]
-        matches ||= []
-        matches = matches.select { |x| stamp && x.visit.started_at.to_i == stamp.to_i } if matches.length>1
-        name = name_for_ids.call(matches.map(&:visit_id))
-        row["public_angler"] = name if name.present?
-        row
       end
     end
 
@@ -2499,12 +2332,6 @@ module ::SoraeTournaments
       seat_max_weights = t.recording_mode != "count" ? seat_weight_scope.where.not(weight_grams: nil).group(:seat).maximum(:weight_grams) : {}
       seat_min_weights = t.recording_mode != "count" ? seat_weight_scope.where.not(weight_grams: nil).group(:seat).minimum(:weight_grams) : {}
       reserved = t.seat_assignments.where(reserved: true).index_by(&:seat)
-      manager_seats = manage ? (manager_links(t)&.where(released_at: nil)&.pluck(:seat) || []) : []
-      manager_reservations = if manage && defined?(::SoraeManager::Booking) && ::SoraeManager::Booking.column_names.include?("tournament_id")
-        ::SoraeManager::Booking.where(tournament_id: t.id,status: "reserved").pluck(:seat)
-      else
-        []
-      end
       # Show only the latest valid evidence image for a seat; the full journal retains each image.
       photo_by_seat = valid.where.not(photo_upload_id: nil)
         .select("DISTINCT ON (seat) sorae_tournament_weighings.*")
@@ -2569,7 +2396,7 @@ module ::SoraeTournaments
           person = occupied[n]
           photo = photo_by_seat[n]&.photo_upload
           {
-            number: n, manager_linked: manage && (manager_seats.include?(n) || manager_reservations.include?(n)), count: seat_counts.fetch(n, 0), delivered_gifts: delivered_by_seat.fetch(n, 0),
+            number: n, count: seat_counts.fetch(n, 0), delivered_gifts: delivered_by_seat.fetch(n, 0),
             session_fish_count: manage && person&.session_starts_at ? Array(session_fish[n]).count { |_, caught, weighed, from, until_at| (from || caught || weighed) >= person.session_starts_at && (!person.session_ends_at || (until_at || caught || weighed) <= person.session_ends_at) } : nil,
             occupied: person.present?, angler_label: person ? person.angler_label : supplements[n]&.angler_label, reserved: reserved.key?(n),
             supplemented: supplements.key?(n),

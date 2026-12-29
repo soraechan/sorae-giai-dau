@@ -372,6 +372,25 @@ RSpec.describe SoraeTournaments::TournamentsController, type: :request do
     expect(response.parsed_body.values_at("status", "weigh_count", "capacity")).to eq(["running", 1, 60])
   end
 
+  it "formats old award audit snapshots without exposing technical tokens or changing stored history" do
+    id = create_live
+    t = SoraeTournaments::Tournament.find(id)
+    log = t.change_logs.create!(action: "Xác nhận / sửa kết quả hạng mục", actor_id: owner.id,
+      before_data: { "biggest" => { "token" => "old-secret-key", "result" => { "seat" => 2, "weight_grams" => 2500 } } },
+      after_data: { "biggest" => { "token" => "new-secret-key", "result" => { "seat" => 3, "weight_grams" => 4500, "confirmed_at" => "2026-12-28T03:20:00Z", "confirmed_by_id" => owner.id } }, "request_key" => "private-request-key" })
+    get "/giai-dau/#{id}.json"
+    expect(response.status).to eq(200)
+    row = response.parsed_body["change_logs"].find { |entry| entry["id"] == log.id }
+    expect(row["changes"].first["label"]).to eq("Cá to nhất")
+    expect(row["changes"].first["before"]).to include("Ô câu: 2", "2,5 kg")
+    expect(row["changes"].first["after"]).to include("Ô câu: 3", "4,5 kg", "10:20")
+    expect(row.to_json).not_to include("new-secret-key", "old-secret-key", "private-request-key", "confirmed_by_id")
+    expect(log.reload.after_data["biggest"]["token"]).to eq("new-secret-key")
+    sign_in(spectator)
+    get "/giai-dau/#{id}.json"
+    expect(response.parsed_body["change_logs"]).to eq([])
+  end
+
   it "supports correction, schedule edits and reopening a finished event with change history" do
     id = create_live
     start_live(id)
