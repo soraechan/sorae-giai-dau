@@ -20,6 +20,33 @@ module ::SoraeTournaments
     validates :seat_limit, numericality: { only_integer: true, in: 1..3000 }, allow_nil: true
     validates :fish_per_gift, numericality: { only_integer: true, in: 1..3000 }
     validates :min_weight_grams, numericality: { only_integer: true, in: 0..1000000 }
+    RULE_FIELDS = %w[title reward starts_at ends_at species min_weight_grams fish_per_gift seat_limit manual stackable].freeze
+
+    def current_rule
+      attributes.slice(*RULE_FIELDS).merge("starts_at" => starts_at.iso8601(6), "ends_at" => ends_at.iso8601(6)).merge("from" => effective_from&.iso8601(6), "until" => nil)
+    end
+
+    def revise!(attrs, now)
+      if persisted? && (now >= starts_at || grants.exists? || effective_from.present?) && RULE_FIELDS.any? { |key| attrs[key.to_sym] != public_send(key) }
+        raise ArgumentError, "Đã đạt giới hạn lịch sử điều chỉnh." if rule_history.size >= 500
+        # Existing entitlements retain their original reward, even when not delivered.
+        grants.active.where(delivered_at: nil).update_all(locked_entitlement: true)
+        update!(attrs.merge(rule_history: rule_history + [current_rule.merge("until" => now.iso8601(6))], effective_from: now))
+      else
+        update!(attrs)
+      end
+    end
+
+    def rule_for(record)
+      first = record.confirmed_window? ? record.catch_confirmed_from : (record.caught_at || record.weighed_at)
+      last = record.confirmed_window? ? record.catch_confirmed_until : first
+      (rule_history + [current_rule]).find do |rule|
+        from = rule["from"] && Time.iso8601(rule["from"].to_s)
+        finish = rule["until"] && Time.iso8601(rule["until"].to_s)
+        (!from || first >= from) && (!finish || last < finish)
+      end
+    end
+
     def paused?
       pause_windows.last.present? && pause_windows.last["until"].nil?
     end

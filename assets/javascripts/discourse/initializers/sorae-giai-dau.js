@@ -1,3 +1,4 @@
+import GiftConsole from "../components/sorae-gift-console";
 import LiveBoard from "../components/sorae-live-board";
 import { withPluginApi } from "discourse/lib/plugin-api";
 
@@ -9,9 +10,8 @@ export default {
       return;
     }
 
-    // Discourse passes a lookup-only container to this initializer.
-    // Share only the component class, never user data, without registering it in Ember.
     globalThis[Symbol.for("vn.sorae.component.sorae-live-weigh-shared")] = LiveBoard;
+    globalThis[Symbol.for("vn.sorae.component.sorae-gifts-shared")] = GiftConsole;
     withPluginApi("1.2.0", (api) => {
       // The feature also remains accessible directly at /giai-dau.
       if (typeof api.addCommunitySectionLink === "function") {

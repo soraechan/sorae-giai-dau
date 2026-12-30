@@ -140,12 +140,15 @@ module ::SoraeTournaments
         g[:status] = "Chương trình quà" unless f["gift_stock"] && f["schedule"]
         g.except!(:starts_at, :ends_at, :starts_label, :ends_label) unless f["schedule"]
         g.delete(:photo_url) unless f["photos"]
-        Array(g[:grants]).each { |r| r.delete(:fish_count) unless f["fish_count"] }
+        Array(g[:grants]).each do |r|
+          r.delete(:fish_count) unless f["fish_count"]
+          r.delete(:time_label) unless f["schedule"]
+        end
         g.delete(:grants) unless f["gift_history"]
       end
       data.delete(:spontaneous_gifts) unless f["gift_history"]
       Array(data[:spontaneous_gifts]).each do |g|
-        g.except!("recipient", "session_key", "note", "actor_id", "updated_by_id", "cancel_reason")
+        g.except!("recipient", "session_key", "note", "actor_id", "updated_by_id", "cancel_reason", "delivered_snapshot", "delivered_by_id", "delivered_by")
         g.delete("value") if g["kind"] == "secret"
         g.except!("value", "kind") unless g["public_value"]
         g.except!("created_at", "updated_at", "delivered_at") unless f["schedule"]

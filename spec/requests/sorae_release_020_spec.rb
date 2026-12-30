@@ -127,4 +127,39 @@ RSpec.describe SoraeTournaments::TournamentsController, type: :request do
     post "/giai-dau/#{t.id}/gift-program.json", params: { gift_id: p.id, operation: "add_stock", stock_delta: "1", request_key: SecureRandom.uuid }
     expect(response.status).to eq(403)
   end
+
+  it "keeps prior gift names, handles explicit batches and partial adjustment without replay" do
+    t = create_program(species: "", minimum: "0")
+    attrs = { title: "Tặng gà", reward: "Một con gà", starts_at: local(t.starts_at),
+      ends_at: local(t.ends_at), stock: "10", manual: "true" }
+    post "/giai-dau/#{t.id}/gift-program.json", params: attrs
+    expect(response.status).to eq(200)
+    p = t.gift_programs.last
+    start(t)
+    report_fish(t, seat: 1, species: "Cá chép", quantity: 2)
+    prior_ids = p.grants.order(:id).pluck(:id)
+    expect(prior_ids.size).to eq(2)
+    travel 1.minute do
+      post "/giai-dau/#{t.id}/gift-program.json", params: attrs.merge(gift_id: p.id, operation: "edit", title: "Tặng cám", reward: "Một túi cám")
+      expect(response.status).to eq(200)
+      report_fish(t, seat: 1, species: "Cá chép")
+      expect(p.grants.where(id: prior_ids).map(&:reward_label).uniq).to eq(["Một con gà"])
+      expect(p.grants.order(:id).last.reward_label).to eq("Một túi cám")
+      key = SecureRandom.uuid
+      req = { gift_id: p.id, operation: "approve_batch", grant_ids: prior_ids.join(","), request_key: key }
+      2.times do
+        post "/giai-dau/#{t.id}/gift-deliver.json", params: req
+        expect(response.status).to eq(200)
+      end
+      expect(p.grants.where(approved: true).count).to eq(2)
+      post "/giai-dau/#{t.id}/gift-deliver.json", params: {gift_id: p.id, operation: "deliver_batch", grant_ids: prior_ids.first.to_s, request_key: SecureRandom.uuid}
+      expect(response.status).to eq(200)
+      expect(p.grants.where.not(delivered_at: nil).count).to eq(1)
+      post "/giai-dau/#{t.id}/gift-deliver.json", params: {gift_id: p.id, operation: "adjust", grant_ids: prior_ids.join(","), delta: "-1", reason: "Điều chỉnh quà chưa trao", request_key: SecureRandom.uuid}
+      expect(response.status).to eq(200)
+      expect(p.grants.where.not(revoked_at: nil).count).to eq(1)
+      expect(p.grants.where.not(delivered_at: nil).count).to eq(1)
+      expect(p.grants.active.count).to eq(2)
+    end
+  end
 end

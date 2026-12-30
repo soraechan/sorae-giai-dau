@@ -290,7 +290,7 @@ module ::SoraeTournaments
         associate_pond!(created)
         source.gift_programs.each do |gift|
           shift = created.starts_at - source.starts_at
-          created.gift_programs.create!(gift.attributes.except("id","tournament_id","created_at","updated_at","stopped_at","pause_windows","permanently_stopped").merge(
+          created.gift_programs.create!(gift.attributes.except("id","tournament_id","created_at","updated_at","stopped_at","pause_windows","permanently_stopped","rule_history","effective_from").merge(
             "starts_at" => gift.starts_at + shift, "ends_at" => gift.ends_at + shift))
         end
       end
@@ -1043,20 +1043,24 @@ module ::SoraeTournaments
           operation = params[:operation].presence
           check!([nil, "stock", "edit"].include?(operation), "Thao tác không hợp lệ.")
           check!(p.persisted? || operation.nil?, "Không tìm thấy chương trình.")
-          check!(stock.nil? || stock >= p.grants.count, "Số quà không được thấp hơn số đã ghi nhận, kể cả chờ duyệt và chờ trao.")
-          if operation == "edit"
-            check!(!p.grants.exists?, "Đã ghi nhận quà. Chỉ có thể cập nhật số lượng, ảnh hoặc dừng chương trình.")
-          end
+          check!(stock.nil? || stock >= p.grants.active.count, "Số quà không được thấp hơn số đã ghi nhận, kể cả chờ duyệt và chờ trao.")
           if p.persisted? && (operation == "stock" || (operation.nil? && p.grants.exists?))
+            old_stock = p.stock
             p.update!(stock: stock)
+            log_change!(t, "Điều chỉnh tổng quà ##{p.id}", { stock: old_stock }, { stock: p.stock })
           else
-            p.update!(title: params[:title].to_s.strip, reward: params[:reward].to_s.strip,
+            before = p.persisted? ? p.current_rule.merge("stock" => p.stock) : {}
+            check!(p.rule_history.size < 500 || !p.persisted?, "Đã đạt giới hạn lịch sử điều chỉnh.")
+            attrs = { title: params[:title].to_s.strip, reward: params[:reward].to_s.strip,
               starts_at: parse_datetime(params[:starts_at]), ends_at: parse_datetime(params[:ends_at]),
               stock: stock, species: params[:species].to_s.strip.presence,
               min_weight_grams: parse_kg(params[:min_weight_kg].presence || "0"),
               fish_per_gift: parse_number(params[:fish_per_gift].presence || "1"),
               seat_limit: params[:seat_limit].presence && parse_number(params[:seat_limit]),
-              manual: params[:manual] == "true", stackable: params[:stackable] != "false")
+              manual: params[:manual] == "true", stackable: params[:stackable] != "false" }
+            edit = p.persisted?
+            p.revise!(attrs, Time.current)
+            log_change!(t, "Điều chỉnh chương trình quà ##{p.id}", before, p.current_rule.merge("stock" => p.stock)) if edit
           end
         end
         GiftAllocation.refresh!(t)
@@ -1066,21 +1070,81 @@ module ::SoraeTournaments
 
     def gift_deliver
       with_visible_tournament_lock do
-        p = @tournament.gift_programs.find(params[:gift_id])
-        if params[:operation] == "deliver_all"
-          count = p.grants.where(approved: true, delivered_at: nil).update_all(delivered_at: Time.current, delivered_by_id: current_user.id, updated_at: Time.current)
-          log_change!(@tournament, "Trao tất cả quà", {}, { gift_id: p.id, affected: count })
+        t = @tournament
+        p = t.gift_programs.find(params[:gift_id])
+        operation = params[:operation].to_s
+        if %w[approve_batch deliver_batch adjust].include?(operation)
+          key = params[:request_key].to_s
+          check!(/\A[a-zA-Z0-9-]{16,64}\z/.match?(key), "Mã yêu cầu không hợp lệ.")
+          raw = params[:grant_ids].to_s
+          check!(raw.length <= 150_000 && raw.match?(/\A\d+(,\d+)*\z/), "Chọn ít nhất một phần quà hợp lệ.")
+          ids = raw.split(",").map(&:to_i).uniq.sort
+          check!(ids.length <= 10000, "Tối đa 10.000 phần mỗi thao tác.")
+          signature = { "grant_ids" => ids, "operation" => operation, "delta" => params[:delta].to_s, "reason" => params[:reason].to_s.strip }
+          action = "Quản lý lượt quà ##{p.id}"
+          previous = t.change_logs.where(action: action, actor_id: current_user.id).where("after_data ->> 'request_key' = ?", key).first
+          if previous
+            check!(previous.after_data["signature"] == signature, "Yêu cầu đã dùng với nội dung khác.")
+            next
+          end
+          grants = p.grants.where(id: ids).order(:id).to_a
+          check!(grants.length == ids.length, "Danh sách quà đã thay đổi. Tải lại trước khi xác nhận.")
+          now = Time.current
+          if operation == "adjust"
+            reason = correction_reason!
+            GiftAllocation.refresh!(t)
+            grants = p.grants.where(id: ids).order(:id).to_a
+            check!(grants.length == ids.length && grants.none?(&:revoked_at), "Danh sách quà đã thay đổi. Tải lại.")
+            group = grants.map { |g| [g.session_key, g.reward_label, g.title_label] }.uniq
+            check!(group.length == 1 && group.first.first.present?, "Chỉ điều chỉnh một lượt câu và một loại quà mỗi lần.")
+            session, reward, title = group.first
+            matching = p.grants.active.where(session_key: session, reward_snapshot: reward, title_snapshot: title).to_a
+            check!(matching.map(&:id).sort == ids, "Có quà mới hoặc thay đổi. Tải lại trước khi điều chỉnh.")
+            delta = Integer(params[:delta].to_s, exception: false)
+            check!(delta && delta != 0 && delta.abs <= 1000, "Điều chỉnh từ 1 đến 1.000 phần.")
+            if delta.positive?
+              check!(p.stock.nil? || p.grants.active.count + delta <= p.stock, "Không đủ quà. Hãy bổ sung tổng số trước.")
+              anchor = grants.last
+              delta.times do
+                p.grants.create!(seat: anchor.seat, fish_ids: [], manual_adjustment: true, locked_entitlement: true,
+                  approved: !p.manual, session_key: session, recipient_snapshot: anchor.recipient_snapshot,
+                  reward_snapshot: reward, title_snapshot: title, stackable_snapshot: p.stackable)
+              end
+            else
+              removable = grants.reject(&:delivered_at).sort_by { |g| [g.approved ? 1 : 0, -g.id] }
+              check!(removable.length >= -delta, "Không giảm quá số quà chưa trao.")
+              removable.first(-delta).each { |g| g.update!(revoked_at: now, locked_entitlement: true) }
+            end
+            log_change!(t, action, { total: matching.size }, { request_key: key, signature: signature, seat: grants.last.seat,
+              reward: reward, gift_id: p.id, operation: operation, total: matching.size + delta, delta: delta }, reason)
+          else
+            check!(grants.none?(&:revoked_at), "Có quà đã hủy. Tải lại trước khi xác nhận.")
+            if operation == "approve_batch"
+              changed = grants.reject { |g| g.approved || g.delivered_at }
+              changed.each { |g| g.update!(approved: true, approved_by_id: current_user.id, approved_at: now) }
+            else
+              check!(grants.all?(&:approved), "Hãy duyệt tất cả phần quà được chọn trước.")
+              changed = grants.reject(&:delivered_at)
+              changed.each { |g| g.update!(delivered_at: now, delivered_by_id: current_user.id) }
+            end
+            log_change!(t, action, {}, { request_key: key, signature: signature, gift_id: p.id, affected: changed.size,
+              reward: changed.map(&:reward_label).uniq.join(", "), seats: changed.map(&:seat).uniq.sort.join(", "), operation: operation })
+          end
+        elsif operation == "deliver_all"
+          # Compatibility with older clients. New clients submit explicit IDs.
+          count = p.grants.active.where(approved: true, delivered_at: nil).update_all(delivered_at: Time.current, delivered_by_id: current_user.id, updated_at: Time.current)
+          log_change!(t, "Trao tất cả quà", {}, { gift_id: p.id, affected: count })
         else
-          g = p.grants.find(params[:grant_id])
+          g = p.grants.active.find(params[:grant_id])
           check!(!g.delivered_at, "Quà này đã trao.")
-          case params[:operation]
+          case operation
           when "approve"
-            g.update!(approved: true)
-            log_change!(@tournament, "Duyệt quà", {}, { gift_id: p.id, seat: g.seat, approved: true })
+            g.update!(approved: true, approved_by_id: current_user.id, approved_at: Time.current)
+            log_change!(t, "Duyệt quà", {}, { gift_id: p.id, seat: g.seat, approved: true })
           when "deliver"
             check!(g.approved, "Hãy xác nhận quà trước.")
             g.update!(delivered_at: Time.current, delivered_by_id: current_user.id)
-            log_change!(@tournament, "Trao quà", {}, { gift_id: p.id, seat: g.seat, delivered: true })
+            log_change!(t, "Trao quà", {}, { gift_id: p.id, seat: g.seat, delivered: true, reward: g.reward_label })
           else raise RuleViolation, "Thao tác không hợp lệ."
           end
         end
@@ -1117,7 +1181,7 @@ module ::SoraeTournaments
         when "gifts"
           out << ["Chương trình", "Quà", "Ô câu", "Số cá", "Đã duyệt", "Đã trao"]
           t.gift_programs.includes(:grants).each do |p|
-            p.grants.each { |g| out << [safe.call(p.title), safe.call(p.reward), g.seat, g.fish_ids.length, g.approved, (datetime_display(g.delivered_at) if g.delivered_at)] }
+            p.grants.active.each { |g| out << [safe.call(g.title_label), safe.call(g.reward_label), g.seat, g.fish_ids.length, g.approved, (datetime_display(g.delivered_at) if g.delivered_at)] }
           end
         else
         out << ["Ô câu", "Loại cá", "Gram", "Giờ lên cá", "Giờ ghi nhận/cân", "Hủy", "Số cá", "Đã cân"]
@@ -1329,7 +1393,11 @@ module ::SoraeTournaments
           check!(!row["delivered"] || delivered, "Không thể bỏ xác nhận quà đã trao.")
           row.merge!({ "title" => title, "kind" => kind, "value" => value, "public_value" => params[:public_value] == "true",
             "sponsor" => AwardConfiguration.field(params[:sponsor], 100), "note" => AwardConfiguration.field(params[:note], 250), "delivered" => delivered })
-          row["delivered_at"] ||= Time.current.iso8601 if delivered
+          if delivered
+            row["delivered_at"] ||= Time.current.iso8601
+            row["delivered_by_id"] ||= current_user.id unless before["delivered"]
+            row["delivered_snapshot"] ||= { "title" => (before["delivered"] ? before["title"] : title), "value" => (before["delivered"] ? before["value"] : value) }
+          end
         end
         row["updated_by_id"] = current_user.id
         row["updated_at"] = Time.current.iso8601
@@ -1438,21 +1506,37 @@ module ::SoraeTournaments
     end
 
     def gift_detail(t, manage)
-      t.gift_programs.order(:id).includes(:grants, :photo_upload).map do |p|
-        grants = p.grants.to_a
+      programs = t.gift_programs.order(:id).includes(:grants, :photo_upload).to_a
+      all = programs.flat_map { |p| p.grants.to_a }
+      sessions = GiftAllocation::Sessions.new(t) if manage
+      fish = t.weighings.to_a.index_by(&:id) if manage
+      actors = manage ? User.where(id: all.flat_map { |g| [g.delivered_by_id, g.approved_by_id] }.compact.uniq).pluck(:id, :username).to_h : {}
+      programs.map do |p|
+        grants = p.grants.to_a.reject(&:revoked_at)
         delivered = grants.count(&:delivered_at)
         { id: p.id, title: p.title, reward: p.reward, species: (p.species if manage), photo_url: (Discourse.store.cdn_url(p.photo_upload.url) if p.photo_upload && !p.photo_upload.secure?), starts_at: datetime_local(p.starts_at), ends_at: datetime_local(p.ends_at),
           starts_label: datetime_display(p.starts_at), ends_label: datetime_display(p.ends_at), stock: p.stock,
           remaining: p.stock && [p.stock - grants.size, 0].max, allocated: grants.size, delivered: delivered,
           stopped: p.stopped_at.present?, confirmed_cutoff: (datetime_local([p.ends_at, p.stopped_at, catch_cutoff(t)].compact.min) if manage), status: (p.stopped_at ? "Đã dừng" : Time.current >= p.ends_at ? "Hết giờ" : p.paused? ? "Tạm dừng" : Time.current < p.starts_at ? "Sắp diễn ra" : p.stock && grants.size >= p.stock ? "Hết quà" : "Đang diễn ra"),
-          grants: (manage ? grants.sort_by(&:id) : grants.select(&:approved).sort_by(&:id).last(50)).map { |g|
-            { id: g.id, seat: g.seat, approved: g.approved, delivered: g.delivered_at.present?, fish_count: g.fish_ids.size }
-              .merge(manage ? { time_label: datetime_display(g.created_at) } : {})
+          grants: (manage ? p.grants.to_a.sort_by(&:id) : grants.select(&:approved).sort_by(&:id).last(50)).map { |g|
+            row = { time_label: datetime_display(g.delivered_at || g.created_at), id: g.id, seat: g.seat, approved: g.approved, delivered: g.delivered_at.present?, fish_count: g.fish_ids.size, reward: g.reward_label, program_title: g.title_label }
+            if manage
+              session, name = sessions.for_grant(g, fish)
+              catch_record = fish[g.weighing_id]
+              row[:catch_time_label] = datetime_display(catch_record.caught_at || catch_record.weighed_at) if catch_record && !catch_record.confirmed_window?
+              row[:catch_time_label] = "Xác nhận đúng giờ" if catch_record&.confirmed_window?
+              row.merge!(time_label: datetime_display(g.delivered_at || g.created_at), delivered_at: g.delivered_at&.iso8601,
+                registered_at: g.created_at.iso8601, approved_at: g.approved_at&.iso8601, delivered_by: actors[g.delivered_by_id], approved_by: actors[g.approved_by_id],
+                session_key: session, recipient: g.recipient_snapshot.presence || name,
+                visit_id: (session.delete_prefix("visit:").to_i if session.start_with?("visit:")),
+                revoked: g.revoked_at.present?, manual_adjustment: g.manual_adjustment, fish_ids: g.fish_ids)
+            end
+            row
           }
         }.merge(manage ? {
           can_pause: %w[open running].include?(t.status) && Time.current >= p.starts_at && Time.current < [p.ends_at, t.ends_at].min && !p.stopped_at && !p.paused? && !p.permanently_stopped,
           can_resume: %w[open running].include?(t.status) && Time.current < [p.ends_at, t.ends_at].min && !p.permanently_stopped && (p.paused? || p.stopped_at.present?),
-          can_edit: grants.empty?, min_weight_kg: (p.min_weight_grams / 1000.0).to_s,
+          can_edit: t.status != "cancelled", min_weight_kg: (p.min_weight_grams / 1000.0).to_s,
           fish_per_gift: p.fish_per_gift, seat_limit: p.seat_limit, manual: p.manual, stackable: p.stackable,
           pending_approval: grants.count { |g| !g.delivered_at && !g.approved },
           pending_delivery: grants.count { |g| !g.delivered_at && g.approved },
@@ -1464,7 +1548,7 @@ module ::SoraeTournaments
       return {} unless manage
       { occupied: t.seat_assignments.occupied.count, reservations: t.seat_assignments.where(reserved: true).count,
         valid_weighings: t.weighings.valid_records.count, total_grams: combined_total_grams(t),
-        gift_count: GiftGrant.where(gift_program_id: t.gift_programs.select(:id)).count }
+        gift_count: GiftGrant.active.where(gift_program_id: t.gift_programs.select(:id)).count }
     end
 
     def transition_live!(target)
@@ -2254,7 +2338,7 @@ module ::SoraeTournaments
         if program
           data[:preview_gift] = { title: program.title, reward: program.reward }
           if flags["gift_stock"]
-            allocated = program.grants.count
+            allocated = program.grants.active.count
             data[:preview_gift].merge!(remaining: program.stock && [program.stock - allocated, 0].max,
               limited: !program.stock.nil?, delivered: program.grants.where.not(delivered_at: nil).count)
           end
@@ -2560,6 +2644,7 @@ module ::SoraeTournaments
       bulk_only_count = bulk_members.empty? ? 0 : valid.where(id: bulk_members, weight_grams: nil).count
       bulk_history = params[:seat].present? ? bulk_scope.where(seat: seat) : bulk_scope
       primary_most = categories.find { |c| c["kind"] == "most" }
+      spontaneous_actors = manage ? User.where(id: t.spontaneous_gifts.filter_map { |g| g["delivered_by_id"] }.uniq).pluck(:id, :username).to_h : {}
 
       summary(t).merge(
         rules: t.rules, rules_blocks: rules_detail(t), rules_html: (PrettyText.cook(t.rules) if t.rules_markdown && t.rules_blocks.blank?), change_logs: manage ? change_log_detail(t) : [], rules_markdown: t.rules_markdown, prizes: t.prizes, prizes_markdown: t.prizes_markdown, prizes_html: (PrettyText.cook(t.prizes) if t.prizes_markdown && t.prizes.present?), can_manage: manage, can_edit: manage,
@@ -2577,7 +2662,7 @@ module ::SoraeTournaments
         total_grams: (combined_total_grams(t) if t.recording_mode == "weight" || valid.where.not(weight_grams: nil).exists? || bulk_scope.exists?),
         bulk_weights: bulk_history.order(id: :desc).limit(50).map { |g| bulk_weight_row(g, manage) },
         weighed_count: valid.where.not(weight_grams: nil).count, bulk_only_count: bulk_only_count,
-        spontaneous_gifts: manage ? t.spontaneous_gifts : t.spontaneous_gifts.reject { |g| g["cancelled"] }.map(&:dup),
+        spontaneous_gifts: manage ? t.spontaneous_gifts.map { |g| g.merge("delivered_by" => spontaneous_actors[g["delivered_by_id"]]) } : t.spontaneous_gifts.reject { |g| g["cancelled"] }.map(&:dup),
 
         show_biggest: kinds.include?("biggest"), show_smallest: kinds.include?("smallest"),
         show_most: kinds.include?("most") || t.recording_mode != "weight", ranking_smallest: direction == :asc,

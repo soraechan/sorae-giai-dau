@@ -31,8 +31,8 @@ module ::SoraeTournaments
       "stock" => "Tổng phần quà", "stock_delta" => "Số quà bổ sung", "public_value" => "Công khai giá trị quà",
       "username" => "Tài khoản", "residual_grams" => "Cân chưa phân bổ", "time_label" => "Thời gian cân",
       "manual_count" => "Số ô đã đặt", "operation" => "Thao tác", "fish_per_gift" => "Số cá đổi quà",
-      "seat_limit" => "Giới hạn quà mỗi ô", "manual" => "Duyệt thủ công", "stackable" => "Cho nhận đồng thời",
-      "gift_id" => "Chương trình quà", "recurrence_days" => "Ngày lặp", "recurrence_auto" => "Tự động tạo giải",
+      "seat_limit" => "Giới hạn quà mỗi lượt câu", "manual" => "Duyệt thủ công", "stackable" => "Cho nhận đồng thời",
+      "gift_id" => "Chương trình quà", "reward" => "Tên quà", "total" => "Tổng phần quà của lượt", "delta" => "Điều chỉnh số phần", "seats" => "Các ô", "from" => "Áp dụng từ", "recurrence_days" => "Ngày lặp", "recurrence_auto" => "Tự động tạo giải",
     }.freeze
     VISIBILITY_LABELS = {
       "identity" => "Thông tin giải/hồ", "location" => "Địa điểm", "schedule" => "Lịch thi đấu", "capacity" => "Số ô",
@@ -49,7 +49,7 @@ module ::SoraeTournaments
       "species_scope" => { "all" => "Mọi loại cá", "common" => "Theo điều kiện chung", "specific" => "Loại cá riêng" },
       "tie_break" => { "earliest" => "Cá lên sớm hơn", "latest" => "Cá lên muộn hơn" },
       "decision_mode" => { "automatic" => "Tự động", "manual" => "Chủ hồ xác nhận" },
-      "operation" => { "pause" => "Tạm dừng", "resume" => "Tiếp tục", "stop" => "Dừng", "add_stock" => "Bổ sung quà", "stock" => "Bổ sung quà", "edit" => "Chỉnh sửa", "deliver_all" => "Trao tất cả", "deliver" => "Trao quà", "cancel" => "Hủy", "approve" => "Duyệt", "remove_photo" => "Gỡ ảnh", "photo" => "Cập nhật ảnh" },
+      "operation" => { "pause" => "Tạm dừng", "resume" => "Tiếp tục", "stop" => "Dừng", "add_stock" => "Bổ sung quà", "stock" => "Bổ sung quà", "edit" => "Chỉnh sửa", "deliver_all" => "Trao tất cả", "approve_batch" => "Duyệt các phần đã chọn", "deliver_batch" => "Trao các phần đã chọn", "adjust" => "Điều chỉnh số lượng", "deliver" => "Trao quà", "cancel" => "Hủy", "approve" => "Duyệt", "remove_photo" => "Gỡ ảnh", "photo" => "Cập nhật ảnh" },
     }.freeze
     RESULT_FIELDS = %w[seat weight_grams fish_count species recipient note caught_at weighed_at confirmed_at owner_adjusted catch_time_confirmed].freeze
     RESULT_ACTIONS = ["Cập nhật giải thủ công", "Gỡ giải thủ công bị trùng ô", "Xác nhận / sửa kết quả hạng mục", "Chốt kết quả tự động"].freeze
@@ -95,6 +95,8 @@ module ::SoraeTournaments
           result_diff(hash(old), hash(new_value), titles)
         when "fields"
           scalar_diff(hash(old), hash(new_value), labels: VISIBILITY_LABELS, prefix: "Hiển thị")
+        when "signature", "delivered_by_id", "delivered_snapshot"
+          []
         when "pause_windows"
           [message("Khoảng tạm dừng đã được cập nhật")]
         else
@@ -215,7 +217,7 @@ module ::SoraeTournaments
       if key == "gift_id"
         return @gift_titles[raw.to_s] || "Chương trình quà"
       end
-      if key.end_with?("_at") || %w[catch_confirmed_from catch_confirmed_until].include?(key)
+      if key.end_with?("_at") || key == "from" || %w[catch_confirmed_from catch_confirmed_until].include?(key)
         stamp = Time.zone.parse(raw.to_s)
         return stamp.in_time_zone("Asia/Ho_Chi_Minh").strftime("%d/%m/%Y · %H:%M") if stamp
         return "Thời gian đã ghi nhận"

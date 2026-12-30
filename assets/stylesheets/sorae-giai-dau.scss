@@ -2275,3 +2275,29 @@ body:has(.sorae-live[data-view="public"] .sl-seat-overlay) { overflow:hidden; }
   p { overflow-wrap:anywhere; margin:.5rem 0; }
   .sorae-viewer-head,.sorae-viewer-nav { display:flex; align-items:center; justify-content:space-between; gap:.5rem; flex-wrap:wrap; padding:.4rem 0; }
 }
+
+/* 0.1.40: shared gift workflow, original rules formatting and event banner. */
+.sorae-live {
+  .sl-event-banner { width:100%; display:flex; justify-content:center; margin:.35rem 0; min-width:0; }
+  .sl-event-banner img { display:block; width:min(100%,318px); height:auto; max-height:255px; object-fit:contain; border-radius:10px; }
+  .sl-gift-visit { border:1px solid var(--primary-low); border-radius:9px; padding:.65rem; margin:.55rem 0; min-width:0; overflow-wrap:anywhere; }
+  .sl-gift-visit-head,.sl-gift-visit-stats,.sl-gift-bulk,.sl-gift-inline { display:flex; gap:.5rem; flex-wrap:wrap; align-items:center; min-width:0; }
+  .sl-gift-visit-head b { margin-inline-start:auto; color:var(--primary); }
+  .sl-gift-visit-stats { font-size:.88rem; margin:.5rem 0; }
+  .sl-gift-visit-stats span { padding:.22rem .42rem; border-radius:5px; background:var(--primary-very-low); }
+  .sl-gift-inline label { flex:1 1 7rem; min-width:0; }
+  .sl-gift-inline input,.sl-gift-journal input { width:100%; min-width:0; box-sizing:border-box; }
+  .sl-gift-inline .sl-btn,.sl-gift-bulk .sl-btn { white-space:normal; min-height:40px; }
+  .sl-gift-visit details { margin-top:.5rem; }
+  .sl-gift-journal-filters { display:grid; grid-template-columns:repeat(auto-fit,minmax(min(100%,8rem),1fr)); gap:.5rem; }
+  .sl-gift-owner-list li { flex-wrap:wrap; overflow-wrap:anywhere; }
+  .sl-gift-owner-list li > div { min-width:0; }
+  .sorae-rules-content { min-width:0; overflow-wrap:break-word; }
+  .sorae-rules-content .cooked { max-width:100%; overflow-x:auto; }
+  .sorae-rules-content .cooked p { white-space:pre-line; margin:.65em 0; line-height:1.55; }
+  .sorae-rules-content .cooked ul,.sorae-rules-content .cooked ol { padding-inline-start:1.6em; margin:.65em 0; }
+  .sorae-rules-content .cooked img { max-width:100%; height:auto; }
+  .sorae-rules-content .cooked table { max-width:none; }
+}
+.sorae-gift-console .sl-gift-grid[data-manager="true"] { grid-template-columns:minmax(0,1fr); }
+@media(max-width:600px) { .sorae-live .sl-event-banner img { width:min(100%,318px); max-height:220px; } .sorae-live .sl-gift-inline .sl-btn { flex:1 1 100%; } }

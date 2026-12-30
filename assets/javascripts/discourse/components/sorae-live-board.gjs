@@ -613,7 +613,7 @@ export default class LiveBoard extends Component {
       delivered_gifts: s.delivered_gifts || 0,
       rank_badge: medals[s.top_rank] || "",
       latest: s.number === this.data.latest_seat,
-      has_gift: (this.data.spontaneous_gifts || []).some(g=>g.seat===s.number&&!g.cancelled) || (this.data.gifts||[]).some(g=>(g.grants||[]).some(r=>r.seat===s.number)),
+      has_gift: (this.data.spontaneous_gifts || []).some(g=>g.seat===s.number&&!g.cancelled) || (this.data.gifts||[]).some(g=>(g.grants||[]).some(r=>r.seat===s.number&&!r.revoked)),
       selected: s.number === this.activeSeat,
       selected_for_weigh: s.number === this.draftSeat,
       option_label: `Ô ${s.number}${(s.public_angler||s.angler_label) ? " · " + (s.public_angler||s.angler_label) : ""}`,
@@ -1214,7 +1214,7 @@ export default class LiveBoard extends Component {
       <header class="sl-header sl-header-v38">
         <div class="sorae-brand-row sl-brand-v38"><div class="sl-brand-logos">
           {{#if this.data.pond_logo.url}}<img src={{this.data.pond_logo.url}} alt="Logo hồ câu" />{{/if}}
-          {{#if this.data.event_logo.url}}<img src={{this.data.event_logo.url}} alt="Logo giải câu" />{{/if}}</div>
+          </div>
           <div class="sl-brand-text">
           <div class="sl-live-status" data-status={{this.data.status}}><span class="sl-status-dot" aria-hidden="true"></span>{{this.data.status_label}}</div>
           <h1>{{this.data.title}}</h1>
@@ -1222,6 +1222,7 @@ export default class LiveBoard extends Component {
           <details class="sl-hero-info"><summary>Thông tin hồ &amp; BTC</summary><p>{{this.data.address}}</p>{{#if this.data.owner_info}}<a class="sorae-owner" href={{this.data.owner_info.path}}>{{#if this.data.owner_info.avatar_url}}<img src={{this.data.owner_info.avatar_url}} alt="" loading="lazy"/>{{/if}}@{{this.data.owner_info.username}}</a>{{/if}}</details>
           </div>
         </div>
+        {{#if this.data.event_logo.url}}<div class="sl-event-banner"><img src={{this.data.event_logo.url}} alt="Banner giải câu" /></div>{{/if}}
         <div class="sl-header-actions">
           <a class="sl-btn sl-icon-btn" href={{this.tvLink}} target="_blank" rel="noopener noreferrer" aria-label="Trình chiếu TV" title="Trình chiếu TV">🖥 <span>TV</span></a>
           {{#if this.canShare}}<ShareTournament @id={{this.data.id}} @path={{this.sharePath}} @title={{this.data.title}} @live={{true}} @compact={{true}} />{{/if}}

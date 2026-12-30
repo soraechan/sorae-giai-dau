@@ -63,7 +63,7 @@ export default class SpontaneousGifts extends Component {
     if(this.busy)return;
     this.busy=true;this.error="";
     try{
-      await ajax(`/giai-dau/${this.args.data.id}/spontaneous-gift.json`,{type:"POST",data});
+      await ajax(`/giai-dau/${this.args.data.id}/spontaneous-gift.json`,{type:"POST",data:{...data,...(this.args.data.manager_pond_id?{manager_pond_id:this.args.data.manager_pond_id}:{})}});
       if(form) clearDraft(form); this.draft=null; await this.args.onRefresh();
     }catch(e){this.error=e?.jqXHR?.responseJSON?.errors?.join(" ")||"Không lưu được phần quà.";}
     finally{this.busy=false;}

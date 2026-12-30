@@ -38,7 +38,7 @@ module ::SoraeTournaments
         created.update!(rules_blocks: blocks)
       end
       source.gift_programs.each do |gift|
-        created.gift_programs.create!(gift.attributes.except("id", "tournament_id", "created_at", "updated_at", "stopped_at", "pause_windows", "permanently_stopped").merge(
+        created.gift_programs.create!(gift.attributes.except("id", "tournament_id", "created_at", "updated_at", "stopped_at", "pause_windows", "permanently_stopped", "rule_history", "effective_from").merge(
           "starts_at" => gift.starts_at + offset, "ends_at" => gift.ends_at + offset))
       end
       created
