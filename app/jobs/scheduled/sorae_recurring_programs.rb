@@ -12,6 +12,7 @@ module ::Jobs
         begin
           source.with_lock do
             next if source.deleted_at || source.status == "cancelled" || !source.recurrence_auto
+            next if ::SoraeTournaments::Safe.revoked?(source.owner_id) || source.safe_state == "suspended"
             if defined?(::SoraeManager::Profile) && ::SoraeManager::Profile.column_names.include?("archived_at")
               next if ::SoraeManager::Profile.where(pond_id: source.pond_id).where.not(archived_at: nil).exists?
             end

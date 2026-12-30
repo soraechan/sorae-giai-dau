@@ -134,7 +134,7 @@ export default class LiveBoard extends Component {
     return [...new Map(names.map(n=>[n.normalize("NFC").toLocaleLowerCase("vi-VN"),n])).values()];
   }
   @tracked repairMessage="";
-  get canRequalify(){return this.showManage&&(this.isRunning||this.isSettling);}
+  get canRequalify(){return this.data.safe?.allowed === true && this.showManage&&(this.isRunning||this.isSettling);}
   @action requalify(){
     if(!this.canRequalify||!window.confirm("Xét lại toàn bộ lượt cá của chương trình theo điều kiện hiện tại? Xếp hạng và quà chưa trao có thể thay đổi; quà đã trao và dữ liệu cá vẫn được giữ."))return;
     this.repairMessage="";
@@ -367,7 +367,7 @@ export default class LiveBoard extends Component {
   get tv() { return this.args.tv; }
   get managerSeatPath(){return "/quan-ly-ho-cau?pond_id="+encodeURIComponent(this.args.managerPondId||"")+"&seat="+encodeURIComponent(this.activeSeat||1)+"&program_id="+encodeURIComponent(this.data.id);}
   get selectedSeatCompetition(){return this.visibleSeats.find(s=>s.number===this.activeSeat);}
-  get managerProgramInfo(){const {id,title,mode,status,capacity,ends_at_iso}=this.data;return {id,title,mode,status,capacity,ends_at_iso};}
+  get managerProgramInfo(){const {id,title,mode,status,capacity,ends_at_iso,safe}=this.data;return {id,title,mode,status,capacity,ends_at_iso,safe};}
   get sharedManagerSeat(){return this.showManage&&this.args.managerPondId&&(this.managerUsesSeats||(!this.currentSeat?.occupied&&!this.currentSeat?.reserved))?(globalThis[Symbol.for("vn.sorae.component.sorae-manager-seat-shared")]||getOwner(this).factoryFor("component:sorae-manager-seat-shared")?.class):null;}
   @action sharedChanged(seat){this.activeSeat=Number(seat);requestAnimationFrame(()=>this.refresh(true));}
   @action sharedHistory(){this.seatHistoryOpen=!this.seatHistoryOpen;this.refresh(true);}
@@ -375,6 +375,7 @@ export default class LiveBoard extends Component {
   get detailLink() { return this.data.public_path || `/giai-dau?id=${this.data.id}`; }
   get tvLink() { const path=this.sharePath || this.detailLink; return path + (path.includes("?") ? "&" : "?") + "tv=true"; }
   get isOpen() { return this.data.status === "open"; }
+  get safeOperations(){return this.data.safe?.allowed === true;}
   get isRunning() { return this.data.status === "running"; }
   get isFinished() { return this.data.status === "finished"; }
   get isSettling() { return this.data.status === "settling"; }
@@ -400,11 +401,11 @@ export default class LiveBoard extends Component {
     this.perform(() => ajax(`/giai-dau/${this.data.id}/seat-status.json`,{type:"POST",data:{seat:this.currentSeat.number,seat_action:"unreserve"}}));
   }
   get showManage() { return this.data.can_manage && !this.tv && !this.args.preview; }
-  get canChangeCount() { return this.showManage && (this.isOpen || this.isRunning); }
+  get canChangeCount() { return this.data.safe?.allowed === true && this.showManage && (this.isOpen || this.isRunning); }
   get showBiggest() { return this.data.show_biggest; }
   get showSmallest() { return this.data.show_smallest; }
   get showMost() { return this.data.show_most; }
-  get canConfirmAwards() { return this.showManage && (this.isRunning || this.isSettling || this.isFinished); }
+  get canConfirmAwards() { return this.data.safe?.allowed === true && this.showManage && (this.isRunning || this.isSettling || this.isFinished); }
   get hasManualAwards() { return (this.data.awards || []).some((a) => a.manual); }
   get canEditMost(){return this.showManage && (this.isOpen || this.isRunning || this.isSettling);}
   @tracked mostCriteriaKey = null;
@@ -667,9 +668,9 @@ export default class LiveBoard extends Component {
   // Vacancy does not depend on the clock. Keep the option list stable while typing.
   get vacantSeats() { return (this.data.seats||[]).filter((s) => !s.occupied && !s.reserved); }
   get nonOccupiedSeats() { return this.seats.filter((s) => !s.occupied); }
-  get canManageSeats() { return !this.data.manager_managed && !this.currentSeat?.manager_linked && this.showManage && (this.isOpen || this.isRunning); }
+  get canManageSeats() { return this.data.safe?.allowed === true && !this.data.manager_managed && !this.currentSeat?.manager_linked && this.showManage && (this.isOpen || this.isRunning); }
   get lateSeatReceive(){return this.isSettling || (this.isRunning && this.now + this.offset >= Date.parse(this.data.catch_cutoff_iso||this.data.ends_at_iso));}
-  get canReceiveSeat(){return (!this.data.manager_managed || this.lateSeatReceive) && !this.currentSeat?.manager_linked && this.showManage && (this.isOpen||this.isRunning||this.isSettling);}
+  get canReceiveSeat(){return this.data.safe?.allowed === true && (!this.data.manager_managed || this.lateSeatReceive) && !this.currentSeat?.manager_linked && this.showManage && (this.isOpen||this.isRunning||this.isSettling);}
   get quickSeat(){return this.seats.find(s=>s.number===this.draftSeat);}
   get canSupplementCurrentSeat(){return this.canReceiveSeat && !this.currentSeat?.occupied && !(this.lateSeatReceive&&this.currentSeat?.supplemented);}
   get hasSupplementedSeats(){return this.seats.some(s=>s.supplemented);}
@@ -696,7 +697,7 @@ export default class LiveBoard extends Component {
     const ms=Date.parse(this.quickStart+"+07:00");
     if(Number.isFinite(ms))this.quickEnd=this.localDate(ms+hours*3600000);
   }
-  get canReport() { return this.showManage && (this.isRunning || this.isSettling); }
+  get canReport() { return this.data.safe?.allowed === true && this.showManage && (this.isRunning || this.isSettling); }
   get weighLocked() { return this.busy || this.uploadFailed; }
   get seatHistory() { return this.history.filter(r=>r.seat===this.activeSeat); }
   get submittingPhoto() { return this.busy || this.photoBusy; }
@@ -757,6 +758,7 @@ export default class LiveBoard extends Component {
       }
       if(JSON.stringify(result.gifts||[])!==JSON.stringify(before.gifts||[])||JSON.stringify(result.spontaneous_gifts||[])!==JSON.stringify(before.spontaneous_gifts||[])){this.freshGift=true;this.freshUntil=Date.now()+5000;}else{this.freshGift=false;}
       this.data = result;
+      if(JSON.stringify(result.safe)!==JSON.stringify(before.safe))this.args.onSafeChange?.(result.safe);
       this.draftCount = result.manual_count;
       this.offset = Date.parse(result.server_now) - Date.now();
       this.sync_error = false;
@@ -764,7 +766,7 @@ export default class LiveBoard extends Component {
     } catch (error) {
       if (seq !== this.sequence || this.isDestroying || this.isDestroyed) { return; }
       const status = error?.jqXHR?.status || error?.status;
-      if (status === 404 || status === 403) {
+      if (status === 404 || status === 403 || (status === 422 && !this.showManage)) {
         // Deleted events must not continue to display stale rankings on TVs.
         window.location.assign("/giai-dau");
         return;
@@ -802,6 +804,7 @@ export default class LiveBoard extends Component {
   }
 
   @action transition(target) {
+    if(target!=="cancelled" && !this.data.safe?.allowed){this.error="SORAE SAFE: Gửi duyệt và chờ quản trị viên trước khi điều hành.";return;}
     const messages = {
       running: "Bắt đầu thi đấu? Không cần duyệt danh sách hay bốc thăm.",
       settling: "Kết thúc giờ thi đấu và chuyển sang tổng kết? Vẫn cân được cá đã lên đúng giờ.",
@@ -1169,10 +1172,10 @@ export default class LiveBoard extends Component {
       {{/if}}
       {{#if this.showManage}}
         <div class="sl-event-controls">
-          {{#if this.isOpen}}<button type="button" class="sl-btn sl-primary" disabled={{this.busy}} {{on "click" (fn this.transition "running")}}>▶ {{if this.data.competition "Bắt đầu giải đấu" "Bắt đầu chương trình"}}</button><span class="sl-muted">Nút Báo cá xuất hiện sau khi bắt đầu.</span>{{/if}}
-          {{#if this.isRunning}}<button type="button" class="sl-btn sl-danger-action" disabled={{this.busy}} {{on "click" (fn this.transition "settling")}}>■ Kết thúc {{if this.data.competition "thi đấu" "giờ chương trình"}}</button>{{/if}}
-          {{#if this.isSettling}}<button type="button" class="sl-btn sl-primary" disabled={{this.busy}} {{on "click" (fn this.transition "finished")}}>{{if this.data.competition "🏆 Trao giải & công bố kết quả" "Hoàn tất chương trình"}}</button><span class="sl-muted">Vẫn cân bổ sung cá lên đúng giờ.</span>{{/if}}
-          {{#if this.isFinished}}<button type="button" class="sl-btn" disabled={{this.busy}} {{on "click" (fn this.transition "reopened")}}>↶ Mở lại tổng kết</button>{{/if}}
+          {{#if this.isOpen}}<button type="button" class="sl-btn sl-primary" disabled={{if this.safeOperations this.busy true}} {{on "click" (fn this.transition "running")}}>▶ {{if this.data.competition "Bắt đầu giải đấu" "Bắt đầu chương trình"}}</button><span class="sl-muted">Nút Báo cá xuất hiện sau khi bắt đầu.</span>{{/if}}
+          {{#if this.isRunning}}<button type="button" class="sl-btn sl-danger-action" disabled={{if this.safeOperations this.busy true}} {{on "click" (fn this.transition "settling")}}>■ Kết thúc {{if this.data.competition "thi đấu" "giờ chương trình"}}</button>{{/if}}
+          {{#if this.isSettling}}<button type="button" class="sl-btn sl-primary" disabled={{if this.safeOperations this.busy true}} {{on "click" (fn this.transition "finished")}}>{{if this.data.competition "🏆 Trao giải & công bố kết quả" "Hoàn tất chương trình"}}</button><span class="sl-muted">Vẫn cân bổ sung cá lên đúng giờ.</span>{{/if}}
+          {{#if this.isFinished}}<button type="button" class="sl-btn" disabled={{if this.safeOperations this.busy true}} {{on "click" (fn this.transition "reopened")}}>↶ Mở lại tổng kết</button>{{/if}}
         </div>
       {{/if}}
       {{#if this.sync_error}}

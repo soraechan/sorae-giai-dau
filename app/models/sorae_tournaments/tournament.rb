@@ -55,6 +55,7 @@ module ::SoraeTournaments
     validates :capacity, numericality: { only_integer: true, greater_than: 0, less_than_or_equal_to: 500 }
     validates :fee_vnd, numericality: { only_integer: true, greater_than_or_equal_to: 0, less_than_or_equal_to: 100_000_000 }
     validates :status, inclusion: { in: STATUSES }
+    before_destroy :prevent_safe_hold_delete
     before_validation :assign_public_slug, on: :create
     validates :public_slug, presence: true, uniqueness: true, length: { maximum: 260 }, format: { with: /\A[a-z0-9]+(?:-[a-z0-9]+)+\z/ }
     validate :dates_in_order
@@ -75,6 +76,13 @@ module ::SoraeTournaments
     }
 
     private
+
+    def prevent_safe_hold_delete
+      if safe_hold
+        errors.add(:base, "SORAE SAFE: Dữ liệu đang được lưu giữ.")
+        throw(:abort)
+      end
+    end
 
     def sync_editor_uploads
       raw = [rules_markdown ? rules : nil, prizes_markdown ? prizes : nil].compact.join("\n")

@@ -14,11 +14,13 @@ module ::SoraeTournaments
       end
     end
     def self.allowed?(t, token)
+      return false unless Safe.allowed?(t) && t.safe_digest == Safe.digest(t)
       return true if t.visibility_mode == "public"
       t.visibility_mode == "link" && t.share_token.present? &&
         ActiveSupport::SecurityUtils.secure_compare(t.share_token, token.to_s)
     end
     def self.share_path(t)
+      return nil unless Safe.allowed?(t) && t.safe_digest == Safe.digest(t)
       return nil if t.visibility_mode == "private"
       return (flags(t)["identity"] ? "/giai-dau/#{t.public_slug}" : "/giai-dau?id=#{t.id}") if t.visibility_mode == "public"
       "/giai-dau?id=#{t.id}&access=#{t.share_token}"

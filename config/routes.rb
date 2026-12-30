@@ -5,6 +5,14 @@ SoraeTournaments::Engine.routes.draw do
   get "/list" => "tournaments#index", defaults: { format: :json }
   post "/editor-image" => "tournaments#editor_image", defaults: { format: :json }
   post "/create" => "tournaments#create", defaults: { format: :json }
+  get "/safe/admin" => "tournaments#safe_admin", defaults: { format: :json }
+  post "/safe/global" => "tournaments#safe_global", defaults: { format: :json }
+  post "/safe/restrict" => "tournaments#safe_restrict", defaults: { format: :json }
+  post "/safe/resolve-report" => "tournaments#safe_resolve_report", defaults: { format: :json }
+  post "/:id/safe-submit" => "tournaments#safe_submit", defaults: { format: :json }
+  post "/:id/safe-review" => "tournaments#safe_review", defaults: { format: :json }
+  post "/:id/safe-hold" => "tournaments#safe_hold", defaults: { format: :json }
+  post "/:id/safe-report" => "tournaments#safe_report", defaults: { format: :json }
   get "/:id" => "tournaments#show", defaults: { format: :json }, constraints: { id: /\d+/ }
   put "/:id" => "tournaments#update", defaults: { format: :json }
   delete "/:id" => "tournaments#destroy", defaults: { format: :json }, constraints: { id: /\d+/ }
