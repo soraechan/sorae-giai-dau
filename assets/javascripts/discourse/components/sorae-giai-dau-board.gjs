@@ -1,4 +1,3 @@
-import SoraeSafe from "./sorae-safe";
 import DateTime from "./sorae-datetime";
 import { draftForm, scopeFor, clearDraft, visibleEditor } from "../lib/sorae-drafts";
 import Component from "@glimmer/component";
@@ -35,7 +34,7 @@ export default class TournamentBoard extends Component {
   get trashLink(){return this.listURL({trash:true,page:null});}
   get untrashLink(){return this.listURL({trash:null,page:null});}
   get canOwnerMenu(){return Boolean(this.item?.can_edit||this.item?.can_delete||this.item?.can_manage_operators||this.item?.can_manage);}
-  get canSwitch(){return this.item?.is_live && this.item?.can_manage && this.item?.safe?.allowed && !this.args.model.tv;}
+  get canSwitch(){return this.item?.is_live && this.item?.can_manage && !this.args.model.tv;}
   get directoryModel(){return this.directorySnapshot || this.args.model;}
   constructor(...args){
     super(...args);
@@ -92,7 +91,7 @@ export default class TournamentBoard extends Component {
       ...t,
       fee_label: t.display?.location === false ? "" : t.fee_text || (t.fee_vnd ? VND.format(t.fee_vnd) : "Miễn phí"),
       is_live: t.mode === "live",
-      can_register: t.safe?.allowed && t.logged_in && t.registration_open && (!own || own.status === "withdrawn"),
+      can_register: t.logged_in && t.registration_open && (!own || own.status === "withdrawn"),
       can_withdraw: t.status === "open" && own && ["pending", "approved"].includes(own.status),
       is_open: t.status === "open",
       can_draw: t.status === "closed" && !t.drawn,
@@ -144,8 +143,6 @@ export default class TournamentBoard extends Component {
       hasActions: Boolean(t.share_path || t.can_delete || t.can_manage),
       statusBucket: t.list_bucket || (t.status === "settling" ? "settling" : t.status === "running" ? "running" : t.status === "finished" ? "finished" : t.status === "cancelled" ? "cancelled" : "upcoming"),
       kindLabel: ({tournament:"Giải đấu",event:"Sự kiện Rung / quà",daily:"Hoạt động hồ câu"})[t.program_kind] || "Giải đấu",
-      safeTone:t.safe?.state==="approved"&&!t.safe?.allowed?"pending":t.safe?.state,
-      safeLabel: (!t.safe?.allowed && t.safe ? ({draft:"📝 Nháp",pending:"⏳ Chờ duyệt",changes:"✎ Cần bổ sung",rejected:"✕ Từ chối",suspended:"⛔ Đình chỉ",approved:"⏸ Tạm dừng"}[t.safe.state]||"🛡 Chưa duyệt") : (t.safe?.allowed && (this.managerContext || t.can_manage) ? "✓ Đã duyệt" : "")),
       privateLabel: t.visibility_mode === "private" ? "Riêng tư" : t.visibility_mode === "link" ? "Chỉ qua liên kết" : "",
       hasWeighCount: Number.isFinite(t.weigh_count),
       isRunning: t.status === "running",
@@ -212,7 +209,6 @@ export default class TournamentBoard extends Component {
     this.error = "";
   }
 
-  @action updateSafe(safe){if(this.item?.id)this.editSnapshot={...this.item,safe};}
   @action async reloadMedia() { if(!this.item?.id)return; const access=new URLSearchParams(window.location.search).get("access"); const data=await ajax(`/giai-dau/${this.item.id}.json`,{data:{...this.managerQuery,...(access?{access}:{})}});if(!visibleEditor(document.querySelector(".sorae-giai-dau"),true))this.editSnapshot=data; }
   @action openEdit() {
     if (this.busy || !this.item?.id) { return; }
@@ -371,7 +367,6 @@ export default class TournamentBoard extends Component {
         </div>
       </div>
 
-      {{#unless this.item}}{{#if @model.safe_admin}}<SoraeSafe @admin={{true}} />{{/if}}{{/unless}}
       {{#if this.canSwitch}}
         <div class="sorae-view-switch" aria-label="Chế độ xem">
           <button type="button" class={{if this.preview "btn" "btn btn-primary"}} aria-pressed={{if this.preview "false" "true"}} {{on "click" this.viewManage}}>⚙ Điều hành chủ hồ</button>
@@ -386,7 +381,6 @@ export default class TournamentBoard extends Component {
         {{/if}}
       {{/if}}
       <div class="sorae-mode-panel" hidden={{this.preview}}>
-      {{#unless @model.tv}}{{#unless this.editing}}{{#if this.item}}<SoraeSafe @item={{this.item}} />{{/if}}{{/unless}}{{/unless}}
       {{#unless @model.tv}}{{#unless this.editing}}{{#if this.canOwnerMenu}}
         <details class="sorae-owner-menu sorae-owner-menu-0133"><summary>⚙ Quản lý giải <span>Thiết lập &amp; thao tác</span></summary>
           <div class="sorae-owner-menu-actions">
@@ -419,7 +413,7 @@ export default class TournamentBoard extends Component {
       {{else if this.editing}}
         <TournamentForm @item={{this.item}} @onSave={{this.save}} @onCancel={{this.cancelForm}} @busy={{this.busy}} />
       {{else if this.item.is_live}}
-        <LiveBoard @item={{this.item}} @managerPondId={{this.managerPondId}} @initialSeat={{@model.seat}} @tv={{@model.tv}} @paused={{this.preview}} @onSafeChange={{this.updateSafe}} @onEdit={{this.openEdit}} />
+        <LiveBoard @item={{this.item}} @managerPondId={{this.managerPondId}} @initialSeat={{@model.seat}} @tv={{@model.tv}} @paused={{this.preview}} @onEdit={{this.openEdit}} />
       {{else if this.item}}
         <div class="sorae-hero">
           <div class="sorae-status" data-status={{this.item.status}}>{{this.item.status_label}}</div>
@@ -574,7 +568,6 @@ export default class TournamentBoard extends Component {
                     <div class="sorae-directory-badges">
                       <span class="sorae-status" data-status={{t.statusBucket}}>{{t.status_label}}</span>
                       {{#if t.privateLabel}}<span class="sorae-directory-private">{{t.privateLabel}}</span>{{/if}}
-                      {{#if t.safeLabel}}<span class="sorae-safe-list-badge" data-state={{t.safeTone}}>{{t.safeLabel}}</span>{{/if}}
                     </div>
                     <h3><a class="sorae-directory-main-link" href={{t.link}}>{{t.title}}</a></h3>
                     {{#if t.pond_name}}<p class="sorae-location">{{#if t.pond_path}}<a class="sorae-directory-secondary-link" href={{t.pond_path}}>{{t.pond_name}}</a>{{else}}{{t.pond_name}}{{/if}}</p>{{/if}}

@@ -4,7 +4,6 @@ module ::SoraeTournaments
     # Caller must hold the tournament row lock. Delivered gifts are historical
     # records and are never revoked by a later correction or late weigh-in.
     def self.refresh!(t)
-      return unless Safe.allowed?(t) && t.safe_digest == Safe.digest(t)
       programs = t.gift_programs.order(:id).to_a
       return if programs.empty?
       fish = t.weighings.valid_records.to_a.sort_by { |r| [r.caught_at || r.weighed_at, r.id] }
