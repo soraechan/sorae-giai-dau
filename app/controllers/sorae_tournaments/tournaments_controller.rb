@@ -13,7 +13,7 @@ module ::SoraeTournaments
     requires_plugin PLUGIN_NAME
     requires_login except: [:index, :show, :slug_show, :pond_tournament]
     before_action :privacy_headers
-    before_action :load_tournament, except: [:index, :create, :slug_show, :restore, :editor_image, :safe_admin, :safe_review, :safe_hold, :safe_global, :safe_restrict, :safe_resolve_report]
+    before_action :load_tournament, except: [:index, :create, :slug_show, :restore, :editor_image]
     before_action :require_manager, only: [:destroy, :update, :update_info, :add_media, :remove_media, :manual_registration, :manual_withdraw, :decision, :result, :transition, :draw, :live_count, :weigh, :void_weighing, :correct_weighing, :requalify, :bulk_weight_candidates, :bulk_weight, :void_bulk_weight, :most_criteria, :seat_status, :manual_award, :copy, :gift_program, :gift_deliver, :report, :recurrence, :privacy, :spontaneous_gift]
     before_action :require_owner, only: [:destroy, :privacy, :copy, :recurrence, :operators, :operator_search, :grant_operator, :revoke_operator]
     before_action :require_registered_mode, only: [:register, :withdraw, :manual_registration, :manual_withdraw, :decision, :result, :draw]
@@ -38,7 +38,7 @@ module ::SoraeTournaments
     }.freeze
 
     class RuleViolation < StandardError; end
-    rescue_from RuleViolation, Safe::Error do |e|
+    rescue_from RuleViolation do |e|
       render json: { errors: [e.message] }, status: :unprocessable_entity
     end
 
@@ -57,7 +57,7 @@ module ::SoraeTournaments
       scope = scope.where(owner_id: current_user.id) if trash && !site_admin?
       scope = scope.where(pond_id: manager_pond.id, owner_id: manager_pond.owner_id) if manager_pond
       unless trash
-        public_scope = Safe.public_scope(scope.where(visibility_mode: "public"))
+        public_scope = scope.where(visibility_mode: "public")
         scope = if manager_pond
           scope
         elsif manager_only?
@@ -130,7 +130,6 @@ module ::SoraeTournaments
       rows = items.first(20).map do |t|
         manage = management_view?(t)
         row = summary(t, counts.fetch(t.id, 0))
-        row[:safe] = Safe.status(t, manage: manage)
         unless trash
           row.merge!(list_preview(t, manage))
           row[:list_bucket] = case t.status
@@ -165,7 +164,7 @@ module ::SoraeTournaments
         can_create: !trash && can_create? && (!manager_only? || manager_pond.present?),
         can_manage_trash: can_create? && (!manager_only? || manager_pond.present?),
         trash: trash,
-        logged_in: current_user.present?, safe_admin: site_admin?,
+        logged_in: current_user.present?,
         page: page,
         has_more: items.length > 20,
       }
@@ -177,14 +176,12 @@ module ::SoraeTournaments
 
     def create
       raise Discourse::InvalidAccess unless can_create?
-      Safe.check!(!Safe.revoked?(current_user.id), "Tài khoản đã bị khóa tạo giải.")
       t = nil
       Tournament.transaction do
         attrs = tournament_params
         pond = requested_manager_pond
         raise Discourse::InvalidAccess if manager_only? && !pond
         owner_id = pond&.owner_id || current_user.id
-        Safe.check!(!Safe.revoked?(owner_id), "Chủ hồ đã bị khóa tạo giải.")
         if pond
           profile = ::SoraeManager::Profile.lock.find_by(pond_id: pond.id)
           check!(profile.present?, "Kích hoạt quản lý hồ trước khi tạo chương trình.")
@@ -229,7 +226,6 @@ module ::SoraeTournaments
     # Clone reusable settings and public graphics, never people, money, or results.
     def copy
       source = @tournament
-      Safe.check!(!Safe.revoked?(source.owner_id) && !Safe.revoked?(current_user.id), "Tài khoản đã bị khóa tạo giải.")
       created = nil
       with_visible_tournament_lock do
         attrs = source.attributes.slice("title", "pond_name", "address", "fishing_type", "fee_vnd",
@@ -330,7 +326,6 @@ module ::SoraeTournaments
     # reserved public slug. All public routes and manager mutations exclude trash.
     def destroy
       with_visible_tournament_lock do
-        Safe.check!(!@tournament.safe_hold, "Dữ liệu đang được lưu giữ. Liên hệ quản trị viên.")
         check!(!manager_links(@tournament)&.where(released_at: nil)&.exists?, "Trả các ô liên kết Manager trước khi xóa giải.")
         if defined?(::SoraeManager::Booking) && ::SoraeManager::Booking.column_names.include?("tournament_id")
           check!(!::SoraeManager::Booking.exists?(tournament_id: @tournament.id,status: "reserved"),"Hủy đặt ô trong Manager trước khi xóa giải.")
@@ -1332,131 +1327,7 @@ module ::SoraeTournaments
       success
     end
 
-    # SORAE SAFE - independent moderation, including private programs and trash.
-    def safe_admin
-      raise Discourse::InvalidAccess unless site_admin?
-      page = [params[:page].to_i, 1].max.clamp(1, 10_000)
-      scope = Tournament.all
-      state = params[:state].to_s
-      scope = scope.where(safe_state: state) if Safe::STATES.include?(state)
-      rows = scope.order(Arel.sql("CASE safe_state WHEN 'pending' THEN 0 WHEN 'suspended' THEN 1 WHEN 'changes' THEN 2 ELSE 3 END"), updated_at: :desc, id: :desc).offset((page - 1) * 30).limit(31).to_a
-      audit_page = [params[:audit_page].to_i, 1].max.clamp(1, 10_000)
-      audit_rows = SafeAudit.order(id: :desc).offset((audit_page - 1) * 50).limit(51).to_a
-      reports = SafeAudit.where(operation: "report").order(Arel.sql("CASE WHEN EXISTS (SELECT 1 FROM sorae_safe_audits resolved WHERE resolved.operation = 'resolve_report' AND resolved.details ->> 'report_id' = sorae_safe_audits.id::text) THEN 1 ELSE 0 END"), id: :desc).limit(50)
-      render json: {
-        paused: SiteSetting.sorae_safe_paused, page: page, has_more: rows.size > 30, audit_page: audit_page, audit_more: audit_rows.size > 50,
-        counts: Tournament.group(:safe_state).count,
-        items: rows.first(30).map { |t| { id: t.id, title: t.title, pond_name: t.pond_name, pond_id: t.pond_id,
-          owner_id: t.owner_id, owner: t.owner&.username, revoked: Safe.revoked?(t.owner_id), deleted: t.deleted_at.present?,
-          safe: Safe.status(t, manage: true), snapshot: Safe.snapshot(t) } },
-        reports: reports.map { |r| r.slice(:id, :tournament_id, :actor_id, :reason, :created_at, :details).merge(resolved: SafeAudit.where(operation: "resolve_report").where("details ->> 'report_id' = ?", r.id.to_s).exists?) },
-        audit: audit_rows.first(50).map { |r| r.slice(:id, :tournament_id, :actor_id, :operation, :reason, :created_at, :details) }
-      }
-    end
-
-    def safe_submit
-      require_owner
-      @tournament.with_lock do
-        raise Discourse::NotFound if @tournament.deleted_at.present?
-        raise Discourse::InvalidAccess unless owner_manager?(@tournament)
-        Safe.check!(!@tournament.pond&.manager_archived?, "Hồ đã lưu trữ.")
-        Safe.submit!(@tournament, current_user, params)
-      end
-      safe_notify_admins("Hồ sơ giải #{@tournament.id} vừa gửi duyệt. Vào SORAE SAFE để kiểm tra.")
-      render json: { safe: Safe.status(@tournament, manage: true) }
-    end
-
-    def safe_review
-      raise Discourse::InvalidAccess unless site_admin?
-      t = Tournament.find(params[:id])
-      t.with_lock { Safe.review!(t, current_user, params) }
-      render json: { safe: Safe.status(t, manage: true) }
-    end
-
-    def safe_hold
-      raise Discourse::InvalidAccess unless site_admin?
-      t = Tournament.find(params[:id])
-      reason = Safe.text!(params[:reason], "lý do lưu giữ", 1500)
-      t.with_lock do
-        Safe.check!(params[:revision].to_s == t.safe_revision.to_s, "Hồ sơ đã thay đổi. Tải lại.")
-        Safe.check!(%w[true false].include?(params[:hold].to_s), "Trạng thái không hợp lệ.")
-        Safe.hold!(t, current_user, params[:hold].to_s == "true", reason)
-      end
-      render json: { safe: Safe.status(t, manage: true) }
-    end
-
-    def safe_global
-      raise Discourse::InvalidAccess unless site_admin?
-      reason = Safe.text!(params[:reason], "lý do", 1500)
-      Safe.check!(%w[true false].include?(params[:paused].to_s), "Trạng thái không hợp lệ.")
-      paused = params[:paused].to_s == "true"
-      SiteSetting.sorae_safe_paused = paused
-      Safe.audit!(nil, current_user.id, paused ? "global_pause" : "global_resume", reason)
-      success
-    end
-
-    def safe_restrict
-      raise Discourse::InvalidAccess unless site_admin?
-      user = User.find(params[:user_id])
-      reason = Safe.text!(params[:reason], "lý do", 1500)
-      Safe.check!(%w[true false].include?(params[:revoked].to_s), "Trạng thái không hợp lệ.")
-      revoked = params[:revoked].to_s == "true"
-      SafeRestriction.transaction do
-        row = SafeRestriction.find_or_create_by!(user_id: user.id)
-        row.with_lock do
-          row.update!(revoked: revoked, reason: reason)
-          if revoked
-            Tournament.where(owner_id: user.id, safe_state: %w[pending approved]).order(:id).lock.each do |t|
-              t.update!(safe_state: "changes", safe_digest: nil, safe_revision: t.safe_revision + 1, safe_reason: "Chủ giải bị khóa quyền tổ chức. Cần duyệt lại sau khi xử lý.")
-              Safe.audit!(t, current_user.id, "organizer_revoked", reason)
-            end
-          end
-          Safe.audit!(nil, current_user.id, revoked ? "revoke_organizer" : "restore_organizer", reason, { user_id: user.id })
-        end
-      end
-      success
-    end
-
-    def safe_report
-      t = @tournament
-      RateLimiter.new(current_user, "sorae-safe-report", 5, 1.hour).performed!
-      reason = Safe.text!(params[:reason], "nội dung phản ánh", 1500)
-      t.with_lock do
-        raise Discourse::NotFound unless t.deleted_at.nil? && Visibility.allowed?(t, params[:access])
-        Safe.audit!(t, current_user.id, "report", reason, { state: t.safe_state })
-        # Preserve evidence until a moderator resolves the report and releases the hold.
-        unless t.safe_hold
-          t.update!(safe_hold: true, safe_revision: t.safe_revision + 1)
-          Safe.audit!(t, current_user.id, "report_hold", "Giữ dữ liệu khi nhận phản ánh")
-        end
-      end
-      safe_notify_admins("Có phản ánh về giải ##{t.id}. Vào SORAE SAFE để xử lý.")
-      success
-    end
-
-    def safe_resolve_report
-      raise Discourse::InvalidAccess unless site_admin?
-      report = SafeAudit.find_by!(id: params[:report_id], operation: "report")
-      reason = Safe.text!(params[:reason], "kết quả xử lý", 1500)
-      t = Tournament.find_by(id: report.tournament_id)
-      Safe.check!(t.present?, "Không còn dữ liệu giải.")
-      t.with_lock do
-        Safe.check!(!SafeAudit.where(operation: "resolve_report").where("details ->> 'report_id' = ?", report.id.to_s).exists?, "Phản ánh đã xử lý.")
-        Safe.audit!(t, current_user.id, "resolve_report", reason, { report_id: report.id })
-      end
-      success
-    end
-
     private
-
-    def safe_notify_admins(message)
-      # Queue is authoritative; PM delivery failure cannot undo a submitted case.
-      admins = User.where(admin: true, active: true, staged: false).where("id > 0").pluck(:username)
-      return if admins.empty?
-      PostCreator.create!(Discourse.system_user, title: "SORAE SAFE: Có hồ sơ cần xử lý", raw: "#{message}\n\n/giai-dau", archetype: Archetype.private_message, target_usernames: admins.join(","))
-    rescue StandardError => e
-      Rails.logger.warn("SORAE SAFE notification: #{e.class}")
-    end
 
     def privacy_headers
       response.headers["Cache-Control"] = "private, no-store"
@@ -1492,8 +1363,6 @@ module ::SoraeTournaments
       privileged = management_view?(t)
       # Existing management API mutations keep their role checks.
       privileged ||= !%w[index show slug_show pond_tournament].include?(action_name) && manager?(t)
-      privileged = false if params[:tv] == "true"
-      privileged = false if params[:view] == "public" && !Safe.allowed?(t)
       raise Discourse::NotFound unless privileged || Visibility.allowed?(t, params[:access])
     end
 
@@ -1849,30 +1718,7 @@ module ::SoraeTournaments
         # Recheck after the lock: another manager may have revoked the grant.
         raise Discourse::InvalidAccess unless manager?(@tournament)
         require_owner if %w[destroy privacy copy recurrence grant_operator revoke_operator].include?(action_name)
-        safe_config = %w[update update_info most_criteria gift_program add_media remove_media spontaneous_gift].include?(action_name)
-        safe_cleanup = (action_name == "transition" && params[:target] == "cancelled") ||
-          (action_name == "gift_program" && %w[stop pause].include?(params[:operation])) ||
-          %w[withdraw manual_withdraw].include?(action_name)
-        safe_admin_actions = %w[destroy copy privacy recurrence grant_operator revoke_operator].include?(action_name)
-        if safe_config
-          Safe.check!(@tournament.safe_state != "suspended" || safe_cleanup, "Giải đang đình chỉ. Không sửa hồ sơ trước khi quản trị viên xử lý.")
-          Safe.guard!(@tournament) if action_name == "gift_program" && params[:operation] == "resume"
-          before_safe = Safe.snapshot(@tournament)
-          if action_name == "spontaneous_gift" && params[:delivered] == "true"
-            Safe.guard!(@tournament)
-            Safe.check!(@tournament.safe_declaration["spontaneous"].present? && @tournament.safe_declaration["reward_type"] != "none", "Chưa khai báo Rung/quà đột xuất trong hồ sơ duyệt.")
-          end
-        elsif !safe_cleanup && !safe_admin_actions
-          Safe.check!(!Safe.revoked?(current_user.id), "Tài khoản đã bị khóa điều hành giải.")
-          Safe.guard!(@tournament)
-        end
         yield
-        if before_safe
-          if action_name == "spontaneous_gift" && params[:delivered] == "true"
-            Safe.check!(before_safe == Safe.snapshot(@tournament), "Lưu Rung/quà trước, gửi duyệt lại rồi mới xác nhận trao.")
-          end
-          Safe.invalidate!(@tournament, current_user.id, before_safe)
-        end
         if %w[gift_program add_media remove_media decision draw].include?(action_name)
           action_labels = { "gift_program" => "Quản lý chương trình quà", "add_media" => "Thêm ảnh", "remove_media" => "Gỡ ảnh", "decision" => "Duyệt đăng ký", "draw" => "Bốc thăm" }
           log_change!(@tournament, action_labels.fetch(action_name), {}, { seat: params[:seat], gift_id: params[:gift_id], operation: params[:operation], operation_at: Time.current.iso8601(6) }.compact)
@@ -2459,12 +2305,7 @@ module ::SoraeTournaments
     def detail(t)
       authorize_view!(t)
       manage = management_view?(t) && params[:tv] != "true" && params[:view] != "public"
-      raise Discourse::NotFound unless manage || (Safe.allowed?(t) && t.safe_digest == Safe.digest(t))
       data = raw_detail(t, manage)
-      data[:safe] = Safe.status(t, manage: manage)
-      data[:safe_admin] = site_admin? if manage
-      data[:safe_can_submit] = owner_manager?(t) if manage
-      data[:registration_open] = false unless Safe.allowed?(t)
       add_manager_public_names!(data, t) if t.live?
       data[:can_delete] = false unless manage
       if manager_only?
