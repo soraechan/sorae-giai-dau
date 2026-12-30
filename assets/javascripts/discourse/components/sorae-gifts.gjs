@@ -12,28 +12,6 @@ export default class Gifts extends Component {
   get draftScope() { return scopeFor(this,this.args.data.id); }
   @tracked editing = false;
   @tracked editingGift=null;
-  @tracked giftDraft={};
-  @tracked unlimitedStock=true;
-  @tracked needsWeight=false;
-  @tracked advancedOpen=false;
-  @tracked manualGift=false;
-  @tracked stackGift=true;
-  @action toggleAdvanced(e){this.advancedOpen=e.target.open;}
-  @action setGiftFlag(field,e){this[field]=e.target.checked;}
-  initializeGift(gift={}){
-    this.giftDraft={title:gift.title||"",reward:gift.reward||"",stock:gift.stock==null?"":String(gift.stock),min_weight_kg:String(gift.min_weight_kg??0),fish_per_gift:String(gift.fish_per_gift??1),species:gift.species||"",seat_limit:gift.seat_limit??""};
-    this.manualGift=Boolean(gift.manual);this.stackGift=gift.stackable!==false;
-    this.unlimitedStock=gift.stock==null;
-    this.needsWeight=Number(gift.min_weight_kg)>0;
-    this.advancedOpen=Boolean(gift.manual||gift.stackable===false||gift.seat_limit||gift.species);
-  }
-  @action setGiftField(field,e){this.giftDraft={...this.giftDraft,[field]:e.target.value};}
-  @action chooseStock(e){this.unlimitedStock=e.target.checked;this.giftDraft={...this.giftDraft,stock:this.unlimitedStock?"":this.giftDraft.stock};}
-  @action chooseWeight(e){this.needsWeight=e.target.checked;this.giftDraft={...this.giftDraft,min_weight_kg:this.needsWeight?"":"0"};}
-  @action restoreGift(e){const f=e.detail||{};this.giftDraft={...this.giftDraft,...f};this.unlimitedStock=f.stock==null||f.stock==="";this.needsWeight=Number(f.min_weight_kg)>0;this.manualGift=f.manual===true;this.stackGift=f.stackable!==false;this.advancedOpen=Boolean(f.manual||f.stackable===false||f.seat_limit||f.species);}
-  get stockRequired(){return !this.unlimitedStock;}
-  get previewStock(){return this.unlimitedStock?"Không giới hạn":this.giftDraft.stock||"Chưa nhập";}
-  get previewWeight(){return this.needsWeight?(this.giftDraft.min_weight_kg||"…")+" kg trở lên":"Không yêu cầu cân";}
   @tracked scheduleOpen=false;
   @tracked panels={};
   @tracked expandedLogs={};
@@ -48,7 +26,7 @@ export default class Gifts extends Component {
   @action toggleLogs(id){this.expandedLogs={...this.expandedLogs,[id]:!this.expandedLogs[id]};}
   @action edit(gift){
     if(this.busy||!gift.can_edit)return;
-    this.editingGift=gift;this.initializeGift(gift);this.dates={start:gift.starts_at,end:gift.ends_at};this.editing=true;
+    this.editingGift=gift;this.dates={start:gift.starts_at,end:gift.ends_at};this.editing=true;
     requestAnimationFrame(()=>document.getElementById("sorae-gift-edit-form")?.scrollIntoView({block:"start",behavior:"smooth"}));
   }
   get editDraftKey(){return this.editingGift?"gift-edit-"+this.editingGift.id:"gift-create";}
@@ -56,6 +34,7 @@ export default class Gifts extends Component {
   get giftForm(){return this.editingGift||{};}
   get createManual(){return Boolean(this.giftForm.manual);}
   get createStackable(){return this.editingGift?Boolean(this.giftForm.stackable):true;}
+  get showAdvancedOnEdit(){return Boolean(this.editingGift&&(this.giftForm.species||this.giftForm.seat_limit||this.createManual||!this.createStackable));}
   @action addStock(id,e){e.preventDefault();return this.send("gift-program",{gift_id:id,operation:"add_stock",stock_delta:new FormData(e.currentTarget).get("stock_delta"),request_key:this.stockKeys[id]},e.currentTarget);}
 
   @tracked busy = false;
@@ -98,7 +77,7 @@ export default class Gifts extends Component {
     catch(e) { this.error = e.jqXHR?.responseJSON?.errors?.join(" ") || "Không tạo được chương trình."; }
     finally { this.busy = false; }
   }
-  @action toggle() { if(!this.editing){this.editingGift=null;this.initializeGift();this.dates={start:this.args.data.starts_at||"",end:this.args.data.ends_at||""};}this.editing = !this.editing; }
+  @action toggle() { if(!this.editing){this.editingGift=null;this.dates={start:this.args.data.starts_at||"",end:this.args.data.ends_at||""};}this.editing = !this.editing; }
   async send(path, data, form) {
     if (this.busy) { return; }
     this.busy = true; this.error = "";
@@ -119,8 +98,6 @@ export default class Gifts extends Component {
     event.preventDefault();
     const data = Object.fromEntries(new FormData(event.currentTarget));
     data.stackable ||= "false";
-    if(this.unlimitedStock)data.stock="";
-    if(!this.needsWeight)data.min_weight_kg="0";
     if(this.editingGift){data.operation="edit";data.gift_id=this.editingGift.id;}
     return this.send("gift-program", data,event.currentTarget);
   }
@@ -163,30 +140,28 @@ export default class Gifts extends Component {
         </div>
       {{/if}}{{/if}}
       {{#if @manage}}{{#if this.editing}}{{#each this.editVersions key="@identity" as |version|}}
-        <form class="sl-gift-form sl-gift-editor-panel sl-gift-v37" id="sorae-gift-edit-form" {{draftForm this.draftScope this.editDraftKey true}} {{on "sorae-restore" this.restoreGift}} {{on "submit" this.save}}>
+        <form class="sl-gift-form sl-gift-editor-panel sl-gift-v38" id="sorae-gift-edit-form" {{draftForm this.draftScope this.editDraftKey true}} {{on "submit" this.save}}>
           <h3>{{if this.editingGift "Chỉnh sửa chương trình quà" "Tạo chương trình quà"}}</h3>
-          <fieldset><legend>🎁 Quà tặng</legend>
-            <label>Tên chương trình<input name="title" required maxlength="100" value={{this.giftDraft.title}} {{on "input" (fn this.setGiftField "title")}} placeholder="Rung sáng / Lên cá tặng gà" /></label>
-            <label>Phần quà<input name="reward" required maxlength="200" value={{this.giftDraft.reward}} {{on "input" (fn this.setGiftField "reward")}} placeholder="1 con gà / 100.000 đ" /></label>
-            <label class="sl-gift-checkbox"><input type="checkbox" checked={{this.unlimitedStock}} {{on "change" this.chooseStock}} /> Không giới hạn số quà</label>
-            <label hidden={{this.unlimitedStock}}>Số phần quà<input name="stock" type="number" min="0" max="10000" required={{this.stockRequired}} value={{this.giftDraft.stock}} {{on "input" (fn this.setGiftField "stock")}} /></label>
-          </fieldset>
-          <fieldset><legend>🕒 Thời gian</legend>
-            <div class="sl-gift-fields"><label>Bắt đầu (giờ Việt Nam)<DateTime @name="starts_at" @value={{this.dates.start}} @required={{true}} @onChange={{fn this.setDate "start"}} /></label>
-            <label>Kết thúc (giờ Việt Nam)<DateTime @name="ends_at" @value={{this.dates.end}} @required={{true}} @onChange={{fn this.setDate "end"}} /></label></div>
-          </fieldset>
-          <fieldset><legend>🐟 Điều kiện nhận quà</legend>
-            <label>Số cá đổi một phần quà<input name="fish_per_gift" type="number" min="1" max="3000" value={{this.giftDraft.fish_per_gift}} {{on "input" (fn this.setGiftField "fish_per_gift")}} required /></label>
-            <label class="sl-gift-checkbox"><input type="checkbox" checked={{this.needsWeight}} {{on "change" this.chooseWeight}} /> Yêu cầu cân tối thiểu</label>
-            <label hidden={{if this.needsWeight false true}}>Trọng lượng tối thiểu (kg)<input name="min_weight_kg" type="number" min={{if this.needsWeight "0.001" "0"}} max="1000" step="0.001" required={{this.needsWeight}} value={{this.giftDraft.min_weight_kg}} {{on "input" (fn this.setGiftField "min_weight_kg")}} /></label>
-            <details open={{this.advancedOpen}} {{on "toggle" this.toggleAdvanced}}><summary>⚙ Điều kiện nâng cao</summary>
-              <label>Loại cá (trống = mọi loại)<input name="species" maxlength="80" value={{this.giftDraft.species}} {{on "input" (fn this.setGiftField "species")}} placeholder="Các loại cách nhau bằng dấu phẩy" /></label>
-              <label>Giới hạn phần quà mỗi ô (trống = không giới hạn)<input name="seat_limit" type="number" min="1" max="3000" value={{this.giftDraft.seat_limit}} {{on "input" (fn this.setGiftField "seat_limit")}} /></label>
-              <label class="sl-gift-checkbox"><input type="checkbox" name="manual" value="true" checked={{this.manualGift}} {{on "change" (fn this.setGiftFlag "manualGift")}} /> Chủ hồ duyệt quà</label>
-              <label class="sl-gift-checkbox"><input type="checkbox" name="stackable" value="true" checked={{this.stackGift}} {{on "change" (fn this.setGiftFlag "stackGift")}} /> Cho phép cùng cá nhận quà từ chương trình khác</label>
-            </details>
-          </fieldset>
-          <div class="sl-gift-preview"><strong> Xem trước</strong><span>{{this.giftDraft.fish_per_gift}} cá → {{if this.giftDraft.reward this.giftDraft.reward "1 phần quà"}}</span><small>Số phần: {{this.previewStock}} · {{this.previewWeight}}</small></div>
+          <div class="sl-gift-step"><h4>🎁 Chương trình &amp; phần quà</h4><div class="sl-gift-fields">
+          <label>Tên chương trình<input name="title" required maxlength="100" value={{this.giftForm.title}} placeholder="Rung sáng / Lên cá tặng gà" /></label>
+          <label>Quà tặng (mô tả)<input name="reward" required maxlength="200" value={{this.giftForm.reward}} placeholder="1 con gà" /></label>
+          <label>Số phần quà (trống = không giới hạn)<input name="stock" type="number" min="0" max="10000" value={{this.giftForm.stock}} /></label>
+          </div></div>
+          <div class="sl-gift-step"><h4>◷ Thời gian</h4><div class="sl-gift-fields">
+          <label>Bắt đầu (giờ Việt Nam)<DateTime @name="starts_at" @value={{this.dates.start}} @required={{true}} @onChange={{fn this.setDate "start"}} /></label>
+          <label>Kết thúc (giờ Việt Nam)<DateTime @name="ends_at" @value={{this.dates.end}} @required={{true}} @onChange={{fn this.setDate "end"}} /></label>
+
+          </div></div>
+          <div class="sl-gift-step"><h4>🐟 Điều kiện nhận quà</h4><div class="sl-gift-fields">
+          <label>Trọng lượng tối thiểu (kg, 0 = không cần cân)<input name="min_weight_kg" type="number" min="0" max="1000" step="0.001" value={{if this.editingGift this.giftForm.min_weight_kg "0"}} /></label>
+          <label>Số cá đổi một phần quà<input name="fish_per_gift" type="number" min="1" max="3000" value={{if this.editingGift this.giftForm.fish_per_gift "1"}} required /></label>
+          </div>
+          <details class="sl-gift-advanced" open={{this.showAdvancedOnEdit}}><summary>⚙ Điều kiện nâng cao</summary><div class="sl-gift-fields">
+          <label>Loại cá (trống = mọi loại)<input name="species" maxlength="80" value={{this.giftForm.species}} placeholder="Các loại cách nhau bằng dấu phẩy" /></label>
+          <label>Giới hạn phần quà mỗi ô (trống = không giới hạn)<input name="seat_limit" type="number" min="1" max="3000" value={{this.giftForm.seat_limit}} /></label>
+          <label><input type="checkbox" name="manual" value="true" checked={{this.createManual}} /> Chủ hồ duyệt quà</label>
+          <label><input type="checkbox" name="stackable" value="true" checked={{this.createStackable}} /> Cho phép cùng cá nhận quà từ chương trình khác</label>
+          </div></details></div>
           <button type="submit" class="sl-btn sl-primary" disabled={{this.busy}}>✓ Lưu chương trình</button>
         </form>
       {{/each}}{{/if}}{{/if}}

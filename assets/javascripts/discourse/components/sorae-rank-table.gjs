@@ -1,3 +1,4 @@
+// Compatibility with v0.1.37 installations. The current board renders native inline tables.
 import Component from "@glimmer/component";
 import { tracked } from "@glimmer/tracking";
 import { action } from "@ember/object";
@@ -7,10 +8,10 @@ export default class RankTable extends Component {
   @tracked limit=5;
   @tracked all=false;
   @tracked collapsed=false;
-  get options(){return [3,5,10].map(n=>({n,selected:n===this.limit}));}
-  get rows(){return this.all?this.args.rows:this.args.rows.slice(0,this.limit);}
-  get more(){return this.args.rows.length>this.limit;}
-  @action changeLimit(e){this.limit=Number(e.target.value);this.all=false;}
+  get selected(){return {["v"+this.limit]:true};}
+  get rows(){const rows=this.args.rows||[];return this.all?rows:rows.slice(0,this.limit);}
+  get more(){return (this.args.rows||[]).length>this.limit;}
+  @action changeLimit(e){const n=Number(e.target.value);if([3,5,10].includes(n)){this.limit=n;this.all=false;}}
   @action toggleAll(){this.all=!this.all;}
   @action toggle(){this.collapsed=!this.collapsed;}
   <template>
@@ -19,7 +20,7 @@ export default class RankTable extends Component {
         {{#if @heading}}<h3>{{@heading}}</h3>{{/if}}
         <span class="sl-muted">{{@rows.length}} kết quả</span>
         <div class="sl-compact-controls">
-          <select aria-label="Số hạng hiển thị" {{on "change" this.changeLimit}}>{{#each this.options as |option|}}<option value={{option.n}} selected={{option.selected}}>Top {{option.n}}</option>{{/each}}</select>
+          <select aria-label="Số hạng hiển thị" {{on "change" this.changeLimit}}><option value="3" selected={{this.selected.v3}}>Top 3</option><option value="5" selected={{this.selected.v5}}>Top 5</option><option value="10" selected={{this.selected.v10}}>Top 10</option></select>
           <button class="sl-btn" type="button" aria-expanded={{if this.collapsed false true}} {{on "click" this.toggle}}>{{if this.collapsed "Mở" "Thu gọn"}}</button>
         </div>
       </div>
