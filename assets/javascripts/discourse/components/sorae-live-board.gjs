@@ -1682,7 +1682,7 @@ export default class LiveBoard extends Component {
       {{/if}}
 
       {{#if this.showManage}}<section class="sl-panel" id="sorae-change-log"><ChangeLog @entries={{this.data.change_logs}} /></section>{{/if}}
-      <div id={{if @preview "sorae-public-award-media" "sorae-award-media"}} data-tv-section="gallery">{{#if this.tv}}{{#if this.canShare}}<TournamentQR @path={{this.sharePath}} @always={{true}} @live={{true}} />{{/if}}{{/if}}<TournamentMedia @data={{this.data}} @manage={{this.showManage}} @onRefresh={{this.refreshMedia}} @live={{true}} /></div>
+      <div id={{if @preview "sorae-public-award-media" "sorae-award-media"}} data-tv-section="gallery">{{#if this.tv}}{{#if this.canShare}}<TournamentQR @path={{this.sharePath}} @always={{true}} @live={{true}} />{{/if}}{{/if}}<TournamentMedia @data={{this.data}} @manage={{this.showManage}} @onRefresh={{this.refreshMedia}} @live={{true}} @tv={{this.tv}} /></div>
       {{#unless this.tv}}
         <div class="sl-info-grid" id={{if @preview "sorae-public-info-section" "sorae-info-section"}}>
           {{#if this.display.location}}<section class="sl-panel"><h2>💳 Giá ca câu</h2><p class="sl-pre">{{this.fee}}</p></section>{{/if}}

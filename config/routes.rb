@@ -22,6 +22,7 @@ SoraeTournaments::Engine.routes.draw do
   post "/:id/restore" => "tournaments#restore", defaults: { format: :json }, constraints: { id: /\d+/ }
   put "/:id/info" => "tournaments#update_info", defaults: { format: :json }
   post "/:id/media" => "tournaments#add_media", defaults: { format: :json }
+  patch "/:id/media/:media_id" => "tournaments#update_media_caption", defaults: { format: :json }
   delete "/:id/media/:media_id" => "tournaments#remove_media", defaults: { format: :json }
   post "/:id/manual-registration" => "tournaments#manual_registration", defaults: { format: :json }
   post "/:id/registrations/:registration_id/manual-withdraw" => "tournaments#manual_withdraw", defaults: { format: :json }

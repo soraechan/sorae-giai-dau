@@ -460,6 +460,26 @@ RSpec.describe SoraeTournaments::TournamentsController, type: :request do
     expect(response.parsed_body["awards"].all? { |award| award["prize_photo"].nil? }).to eq(true)
   end
 
+  it "updates only an album caption, preserves its original upload and denies spectators" do
+    id = create_live
+    t = SoraeTournaments::Tournament.find(id)
+    upload = Fabricate(:upload)
+    item = t.media_items.create!(kind:"award_photo",upload:upload,caption:"Cũ",created_by_id:admin.id)
+    prize = t.media_items.create!(kind:"prize_photo",award_key:"biggest",upload:upload,created_by_id:admin.id)
+    patch "/giai-dau/#{id}/media/#{item.id}.json", params:{caption:"  Ảnh trao giải mới  "}
+    expect(response.status).to eq(200)
+    expect(item.reload).to have_attributes(caption:"Ảnh trao giải mới",upload_id:upload.id)
+    patch "/giai-dau/#{id}/media/#{item.id}.json", params:{caption:"x"*201}
+    expect(response.status).to eq(422)
+    patch "/giai-dau/#{id}/media/#{prize.id}.json", params:{caption:"Không sửa nhầm"}
+    expect(response.status).to eq(404)
+    sign_in(spectator)
+    patch "/giai-dau/#{id}/media/#{item.id}.json", params:{caption:"Không được phép"}
+    expect(response.status).to eq(403)
+    expect(item.reload.caption).to eq("Ảnh trao giải mới")
+    expect(prize.reload.caption).to be_nil
+  end
+
   it "ranks the heaviest and smallest eligible fish and supports multiple weighings per seat" do
     id = create_live
     start_live(id)

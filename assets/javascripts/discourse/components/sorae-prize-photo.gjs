@@ -40,6 +40,9 @@ export default class PrizePhoto extends Component {
         <label>{{if @award.prize_photo "Thay ảnh phần thưởng" "Thêm ảnh phần thưởng (tùy chọn)"}}
           <input type="file" accept="image/*" disabled={{this.busy}} {{on "change" this.upload}} />
         </label>
+        <label>📷 Chụp ảnh phần thưởng
+          <input type="file" accept="image/*" capture="environment" disabled={{this.busy}} {{on "change" this.upload}} />
+        </label>
         {{#if @award.prize_photo}}<button class="sl-btn" type="button" disabled={{this.busy}} {{on "click" this.remove}}>Gỡ ảnh</button>{{/if}}
         {{#if this.busy}}<small role="status">Đang xử lý ảnh…</small>{{/if}}
         {{#if this.error}}<p class="sl-warning" role="alert">{{this.error}}</p>{{/if}}

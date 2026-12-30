@@ -14,7 +14,7 @@ module ::SoraeTournaments
     requires_login except: [:index, :show, :slug_show, :pond_tournament]
     before_action :privacy_headers
     before_action :load_tournament, except: [:index, :create, :slug_show, :restore, :editor_image]
-    before_action :require_manager, only: [:destroy, :update, :update_info, :add_media, :remove_media, :manual_registration, :manual_withdraw, :decision, :result, :transition, :draw, :live_count, :weigh, :void_weighing, :correct_weighing, :requalify, :bulk_weight_candidates, :bulk_weight, :void_bulk_weight, :most_criteria, :seat_status, :manual_award, :copy, :gift_program, :gift_deliver, :report, :recurrence, :privacy, :spontaneous_gift]
+    before_action :require_manager, only: [:destroy, :update, :update_info, :add_media, :update_media_caption, :remove_media, :manual_registration, :manual_withdraw, :decision, :result, :transition, :draw, :live_count, :weigh, :void_weighing, :correct_weighing, :requalify, :bulk_weight_candidates, :bulk_weight, :void_bulk_weight, :most_criteria, :seat_status, :manual_award, :copy, :gift_program, :gift_deliver, :report, :recurrence, :privacy, :spontaneous_gift]
     before_action :require_owner, only: [:destroy, :privacy, :copy, :recurrence, :operators, :operator_search, :grant_operator, :revoke_operator]
     before_action :require_registered_mode, only: [:register, :withdraw, :manual_registration, :manual_withdraw, :decision, :result, :draw]
     before_action :require_live_mode, only: [:live_count, :weigh, :void_weighing, :correct_weighing, :requalify, :bulk_weight_candidates, :bulk_weight, :void_bulk_weight, :most_criteria, :seat_status, :manual_award, :gift_program, :gift_deliver, :report, :recurrence, :spontaneous_gift]
@@ -466,6 +466,18 @@ module ::SoraeTournaments
         end
         @tournament.media_items.create!(kind: kind, award_key: award_key, upload: upload, caption: caption, created_by_id: current_user.id)
         @tournament.update!(suppress_legacy_pond_logo: true) if kind == "pond_logo"
+      end
+      success
+    end
+
+    def update_media_caption
+      with_visible_tournament_lock do
+        item = @tournament.media_items.where(kind: "award_photo").find_by(id: params[:media_id])
+        raise Discourse::NotFound unless item
+        check!(params.key?(:caption), "Thiếu chú thích.")
+        caption = params[:caption].to_s.strip.presence
+        check!(caption.nil? || caption.length <= 200, "Chú thích tối đa 200 ký tự.")
+        item.update!(caption: caption)
       end
       success
     end

@@ -2236,3 +2236,42 @@ body:has(.sorae-live[data-view="public"] .sl-seat-overlay) { overflow:hidden; }
     .sl-gift-v38 .sorae-datetime input,.sl-gift-v38 .sorae-datetime select { font-size:16px; }
   }
 }
+
+/* 0.1.39: separate logo settings and award album, responsive to actual panel width.
+   TV keeps its existing gallery geometry. */
+.sorae-giai-dau .sorae-media-panel:not(.sorae-live-tv *) {
+  container-type:inline-size;
+  min-width:0;
+  .sorae-media-heading,.sorae-media-album-action { display:flex; justify-content:space-between; align-items:center; gap:.6rem; flex-wrap:wrap; margin:.65rem 0; }
+  .sorae-media-heading h2 { margin:0; }
+  .sorae-media-logos-list { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:.65rem; }
+  .sorae-media-logos-list > .sorae-logo-card { display:flex; align-items:center; gap:.65rem; border:1px solid var(--primary-low); border-radius:8px; padding:.65rem; min-width:0; }
+  .sorae-logo-card > div { min-width:0; flex:1; overflow-wrap:anywhere; }
+  .sorae-logo-card strong,.sorae-logo-card small { display:block; }
+  .sorae-logo-card img,.sorae-logo-empty { width:64px; height:64px; flex:0 0 64px; border-radius:6px; object-fit:contain; }
+  .sorae-logo-empty { display:grid; place-items:center; background:var(--primary-very-low); font-size:1.5rem; }
+  .sorae-media-actions { display:flex; align-items:center; flex-wrap:wrap; gap:.35rem; padding:.35rem; min-width:0; }
+  .sorae-media-actions button { margin:0; white-space:normal; overflow-wrap:anywhere; min-width:0; }
+  .sorae-media-target { flex:0 0 100%; }
+  .sorae-media-form { padding:.65rem; border:1px solid var(--primary-low); border-radius:8px; margin:.6rem 0; }
+  .sorae-media-form label { min-width:0; }
+  .sorae-media-form input { box-sizing:border-box; }
+  .sorae-award-gallery { grid-template-columns:repeat(4,minmax(0,1fr)); gap:.65rem; align-items:start; }
+  .sorae-gallery-thumb { border:0; padding:0; margin:0; background:transparent; display:block; width:100%; cursor:zoom-in; }
+  .sorae-gallery-thumb img { width:100%; aspect-ratio:4/3; object-fit:cover; display:block; }
+  .sorae-caption-form { padding:.45rem; min-width:0; }
+  .sorae-caption-form input { width:100%; min-width:0; max-width:100%; box-sizing:border-box; }
+  .sorae-caption-form label { display:block; }
+  @container (max-width: 930px) { .sorae-award-gallery { grid-template-columns:repeat(3,minmax(0,1fr)); } }
+  @container (max-width: 620px) { .sorae-award-gallery { grid-template-columns:repeat(2,minmax(0,1fr)); } .sorae-media-logos-list { grid-template-columns:minmax(0,1fr); } }
+  @container (max-width: 305px) { .sorae-award-gallery { grid-template-columns:minmax(0,1fr); } }
+}
+.sorae-gallery-viewer {
+  box-sizing:border-box; background:var(--secondary); color:var(--primary);
+  border:1px solid var(--primary-low-mid); border-radius:12px;
+  width:min(900px,calc(100vw - 24px)); max-height:calc(100dvh - 24px); overflow:auto; padding:12px;
+  &::backdrop { background:rgba(0,0,0,.75); }
+  img { display:block; width:100%; height:auto; max-height:65dvh; object-fit:contain; border-radius:8px; }
+  p { overflow-wrap:anywhere; margin:.5rem 0; }
+  .sorae-viewer-head,.sorae-viewer-nav { display:flex; align-items:center; justify-content:space-between; gap:.5rem; flex-wrap:wrap; padding:.4rem 0; }
+}
