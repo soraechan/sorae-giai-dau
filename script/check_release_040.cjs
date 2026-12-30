@@ -24,6 +24,6 @@ const g=new Gifts(null,{data,manage:true,onRefresh:async()=>{}});
  g.args.visitId=101;assert.equal(g.gifts[0].groups.length,1);assert.equal(g.gifts[0].pendingTotal,1);
  g.args.visitId=null;
  for(let i=7;i<15;i++)data.gifts[0].grants.push({...row(i,100,i%2?"Gà":"Cám",true),delivered:true,delivered_at:new Date(2026,11,30,10,i).toISOString()});
- assert.equal(g.journalRows.length,5);assert.equal(g.journal.length,8);g.journalReward="Gà";assert.equal(g.journal.length,4);
+ assert.equal(g.journalRows.length,2);assert.equal(g.journal.length,8);g.journalReward="Gà";assert.equal(g.journal.length,4);
  console.log("PASS 040: distinct visits/reward revisions, explicit selected IDs, partial delivery, adjust payload, visit scope, revocations and journal filter/preview");
 })().catch(e=>{console.error(e);process.exitCode=1;});

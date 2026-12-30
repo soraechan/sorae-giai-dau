@@ -1,0 +1,31 @@
+const assert=require("node:assert/strict"),fs=require("node:fs");
+const source=fs.readFileSync(__dirname+"/../assets/javascripts/discourse/components/sorae-gifts.gjs","utf8");
+const code=source.replace(/^import .*$/gm,"").replace(/<template>[\s\S]*?<\/template>/g,"").replace(/@(tracked|action)\s+/g,"").replace("export default class","class");
+const calls=[];
+const Gifts=new Function("Component","ajax","clearDraft","FormData","window",code+";return Gifts;")(
+class {constructor(owner,args){this.args=args;}},async(url,opts)=>calls.push(opts.data),()=>{},class{constructor(form){this.form=form;}get(k){return this.form[k];}},{confirm:()=>true});
+const row=(id,visit,reward="Gà",approved=false)=>({id,seat:1,visit_id:visit,session_key:"visit:"+visit,fish_ids:[id],reward,program_title:"Quà",approved,delivered:false});
+const data={id:55,gifts:[{id:9,title:"Quà",grants:[row(1,100),row(2,100),row(3,101),row(4,100,"Cám"),{...row(5,100),revoked:true}]}]};
+const g=new Gifts(null,{data,manage:true,onRefresh:async()=>{}});
+(async()=>{
+  g.selectAll(g.gifts[0]);
+  data.gifts[0].grants.push(row(6,100));
+  assert.equal(g.gifts[0].selectedApproval,4);
+  await g.batchSelected(g.gifts[0],"approve_batch");
+  assert.deepEqual(calls[0].grant_ids.split(",").sort(),["1","2","3","4"]);
+  g.setGroupMode(9,"deliver");
+  assert.equal(g.gifts[0].selectedDelivery,0);
+  for(const r of data.gifts[0].grants)if(r.id===1||r.id===2)r.approved=true;
+  g.selectAll(g.gifts[0]);assert.equal(g.gifts[0].selectedDelivery,2);
+  g.clearGroups(9);assert.equal(g.gifts[0].selectedDelivery,0);
+  const board=fs.readFileSync(__dirname+"/../assets/javascripts/discourse/components/sorae-live-board.gjs","utf8");
+  const Live=new Function("Component",board.replace(/^import .*$/gm,"").replace(/<template>[\s\S]*?<\/template>/g,"").replace(/@(tracked|action)\s+/g,"").replace("export default class","class")+";return LiveBoard;")(class{});
+  const b=Object.create(Live.prototype);
+  Object.assign(b,{args:{},data:{competition:true,display:{ranking:true,fish_count:true,booked:true,awards:true,gifts:true,gift_history:true,gift_stock:true},category_rankings:[{kind:"biggest",rows:[{seat:1,rank:1,weight_grams:5000,session_label:"Vào 10:00"},{seat:1,rank:2,weight_grams:3000,session_label:"Vào 07:00 · Ra 09:00"}]}],repeated_visit_results:[{seat:1,fish_count:1,public_angler:"Khách cũ",session_label:"Vào 07:00 · Ra 09:00",award_keys:["biggest"]},{seat:1,fish_count:2,public_angler:"Khách mới",session_label:"Vào 10:00",award_keys:[]}],awards:[{key:"biggest",title:"Cá lớn nhất",result:{seat:1}}]},seatDisplay:"max"});
+  Object.defineProperty(b,"seats",{value:[{number:1,count:2,occupied:true,historical_award_keys:["biggest"]}]});
+  assert.equal(b.seatResults.length,2);
+  assert.equal(new Set(b.seatResults.map(x=>x.resultKey)).size,2);
+  b.setSeatMode("fish");assert.deepEqual(b.seatResults.map(r=>r.score),[2,1]);
+  b.setSeatMode("award");assert.equal(b.seatResults.length,1);assert.equal(b.seatResults[0].displayName,"Khách cũ");
+  console.log("PASS 041: frozen select-all, cleared selection, distinct reused seats and historical awards");
+})().catch(e=>{console.error(e);process.exitCode=1;});

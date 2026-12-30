@@ -12,8 +12,8 @@ function groupGiftGrants(grants) {
   const groups = new Map();
   for (const g of grants) {
     if (g.revoked) continue;
-    const key=JSON.stringify([g.session_key||"legacy-seat:"+g.seat,g.reward,g.program_title]);
-    const row=groups.get(key)||{key,seat:g.seat,recipient:g.recipient||g.public_angler,reward:g.reward,program:g.program_title,visitId:g.visit_id,grants:[],ids:[],approveIds:[],deliverIds:[],delivered:0,fish:new Set(),time:g.time_label};
+    const key=JSON.stringify([g.session_key||"legacy-grant:"+g.id,g.reward,g.program_title]);
+    const row=groups.get(key)||{key,seat:g.seat,recipient:g.recipient||g.public_angler,reward:g.reward,program:g.program_title,visitId:g.visit_id,sessionLabel:g.session_label,grants:[],ids:[],approveIds:[],deliverIds:[],delivered:0,fish:new Set(),time:g.time_label};
     row.grants.push(g);row.ids.push(g.id);
     for(const id of g.fish_ids||[])row.fish.add(id);
     if(g.delivered)row.delivered++;else if(g.approved)row.deliverIds.push(g.id);else row.approveIds.push(g.id);
@@ -30,6 +30,8 @@ export default class Gifts extends Component {
   @tracked expandedLogs={};
   @tracked stockKeys={};
   @tracked selectedGroups={};
+  @tracked groupModes={};
+  @tracked journalStatus="delivered";
   @tracked visibleGroups={};
   @tracked journalSeat="";
   @tracked journalReward="";
@@ -40,27 +42,33 @@ export default class Gifts extends Component {
   @action moreJournal(){this.journalLimit+=20;}
   @action lessJournal(){this.journalLimit=5;}
   @action moreGroups(id){this.visibleGroups={...this.visibleGroups,[id]:(this.visibleGroups[id]||10)+10};}
-  @action toggleGroup(id,group,e){const selected={...(this.selectedGroups[id]||{})};if(e.target.checked)selected[group.key]=[...group.ids];else delete selected[group.key];this.selectedGroups={...this.selectedGroups,[id]:selected};}
+  @action clearGroups(id){this.selectedGroups={...this.selectedGroups,[id]:{}};}
+  @action setGroupMode(id,mode){this.groupModes={...this.groupModes,[id]:mode};this.clearGroups(id);this.visibleGroups={...this.visibleGroups,[id]:10};}
+  @action selectAll(gift){this.selectedGroups={...this.selectedGroups,[gift.id]:Object.fromEntries(gift.groups.filter(g=>g.modeIds.length).map(g=>[g.key,[...g.modeIds]]))};}
+  @action toggleGroup(id,group,e){const selected={...(this.selectedGroups[id]||{})};if(e.target.checked)selected[group.key]=[...group.modeIds];else delete selected[group.key];this.selectedGroups={...this.selectedGroups,[id]:selected};}
   async batch(id,operation,ids,extra={}) {
     if(this.busy||!ids.length)return;
     const ordered=[...new Set(ids)].sort((a,b)=>a-b);
     const signature=JSON.stringify([id,operation,ordered,extra]);
     const key=this.requestKeys.get(signature)||this.newStockKey();this.requestKeys.set(signature,key);
-    if(await this.send("gift-deliver",{gift_id:id,operation,grant_ids:ordered.join(","),request_key:key,...extra}))this.requestKeys.delete(signature);
+    if(await this.send("gift-deliver",{gift_id:id,operation,grant_ids:ordered.join(","),request_key:key,...extra})){this.requestKeys.delete(signature);this.clearGroups(id);}
   }
   @action groupApprove(id,g){if(window.confirm("Duyệt "+g.approveIds.length+" phần "+g.reward+" cho lượt ô "+g.seat+" đang hiển thị?"))return this.batch(id,"approve_batch",g.approveIds);}
   @action groupDeliver(id,g,e){e.preventDefault();const n=Number(new FormData(e.currentTarget).get("quantity"));if(!Number.isInteger(n)||n<1||n>g.deliverIds.length)return;if(window.confirm("Xác nhận đã trao "+n+" phần "+g.reward+"?"))return this.batch(id,"deliver_batch",[...g.deliverIds].sort((a,b)=>a-b).slice(0,n));}
   @action groupAdjust(id,g,e){e.preventDefault();const d=new FormData(e.currentTarget),delta=Number(d.get("delta")),reason=String(d.get("reason")||"").trim();if(!Number.isInteger(delta)||!delta||!reason)return;if(window.confirm("Điều chỉnh "+delta+" phần "+g.reward+" cho lượt ô "+g.seat+"?"))return this.batch(id,"adjust",g.ids,{delta,reason});}
   @action batchSelected(gift,operation){const selected=gift.groups.filter(g=>g.selected);const ids=selected.flatMap(g=>(operation==="approve_batch"?g.approveIds:g.deliverIds).filter(id=>g.selectedIds.includes(id)));if(ids.length&&window.confirm((operation==="approve_batch"?"Duyệt ":"Xác nhận đã trao ")+ids.length+" phần quà thuộc các lượt đã chọn? Chỉ xử lý các phần đang hiển thị."))return this.batch(gift.id,operation,ids);}
   get journal(){
-    const rows=(this.args.data.gifts||[]).flatMap(p=>(p.grants||[]).filter(g=>g.delivered&&!g.revoked&&(!this.args.visitId||String(g.visit_id)===String(this.args.visitId))).map(g=>({...g,key:p.id+":"+g.id,program:g.program_title||p.title,reward:g.reward||p.reward,recipient:g.recipient||g.public_angler,stamp:g.delivered_at||"",quantity:1})));
-    for(const g of (this.args.visitId?[]:(this.args.data.spontaneous_gifts||[]))){if(g.delivered&&!g.cancelled)rows.push({key:"sp:"+g.id,seat:g.seat,program:g.title,reward:g.kind==="secret"&&!this.args.manage?"Quà bí mật":(g.delivered_snapshot?.value||g.value||g.title),recipient:g.recipient||g.public_angler,stamp:g.delivered_at||"",time_label:g.delivered_at?new Date(g.delivered_at).toLocaleString("vi-VN",{timeZone:"Asia/Ho_Chi_Minh"}):"",quantity:1,delivered_by:g.delivered_by});}
-    return rows.filter(g=>(!this.journalSeat||String(g.seat)===this.journalSeat.trim())&&(!this.journalReward||g.reward?.toLowerCase().includes(this.journalReward.toLowerCase()))&&(!this.journalProgram||g.program?.toLowerCase().includes(this.journalProgram.toLowerCase()))).sort((a,b)=>b.stamp.localeCompare(a.stamp));
+    const rows=(this.args.data.gifts||[]).flatMap(p=>(p.grants||[]).filter(g=>!this.args.visitId||String(g.visit_id)===String(this.args.visitId)).map(g=>({...g,programId:p.id,key:p.id+":"+g.id,program:g.program_title||p.title,reward:g.reward||p.reward,recipient:g.recipient||g.public_angler,stamp:g.revoked_at||g.delivered_at||g.approved_at||g.registered_at||"",status:g.revoked?"revoked":g.delivered?"delivered":g.approved?"approved":"pending",financePath:g.delivered&&!g.revoked&&this.args.data.manager_pond_id?"/quan-ly-ho-cau?"+new URLSearchParams({pond_id:this.args.data.manager_pond_id,tab:"finance",program_id:this.args.data.id,expense_ref:"gift:"+p.id+":"+g.id,expense_name:(g.program_title||p.title)+" – ô "+g.seat,expense_category:"gift"}).toString():null,quantity:1})));
+    for(const g of (this.args.visitId?[]:(this.args.data.spontaneous_gifts||[]))){rows.push({key:"sp:"+g.id,programId:"sp:"+g.id,seat:g.seat,program:g.title,reward:g.delivered_snapshot?.value||g.value||g.title,recipient:g.recipient||g.public_angler,stamp:g.delivered_at||g.updated_at||g.created_at||"",time_label:g.delivered_at?new Date(g.delivered_at).toLocaleString("vi-VN",{timeZone:"Asia/Ho_Chi_Minh"}):"",quantity:1,delivered_by:g.delivered_by,status:g.cancelled?"revoked":g.delivered?"delivered":"pending"});}
+    const labels={delivered:"Đã trao",approved:"Chờ trao",pending:"Chờ duyệt",revoked:"Đã hủy / giảm"};
+    const stamp=v=>v?new Date(v).toLocaleString("vi-VN",{timeZone:"Asia/Ho_Chi_Minh"}):"";
+    return rows.filter(g=>(this.journalStatus==="all"||g.status===this.journalStatus)&&(!this.journalSeat||String(g.seat)===this.journalSeat.trim())&&(!this.journalReward||g.reward?.toLowerCase().includes(this.journalReward.toLowerCase()))&&(!this.journalProgram||g.program?.toLowerCase().includes(this.journalProgram.toLowerCase()))).sort((a,b)=>b.stamp.localeCompare(a.stamp)).map(g=>({...g,statusLabel:labels[g.status],time:stamp(g.stamp)||g.time_label,approvalTime:stamp(g.approved_at),deliveryTime:stamp(g.delivered_at)}));
   }
-  get journalRows(){return this.journal.slice(0,this.journalLimit);}
-  get journalMore(){return this.journal.length>this.journalLimit;}
+  get journalGroups(){const groups=new Map();for(const g of this.journal){const key=JSON.stringify([g.programId,g.seat,g.session_key||g.key,g.program,g.reward,g.status]);const row=groups.get(key)||{...g,key,quantity:0,items:[]};row.quantity+=g.quantity;row.items.push(g);groups.set(key,row);}return [...groups.values()];}
+  get journalRows(){return this.journalGroups.slice(0,this.journalLimit);}
+  get journalMore(){return this.journalGroups.length>this.journalLimit;}
   get journalExpanded(){return this.journalLimit>5;}
-  get rewardTotals(){const counts=new Map();for(const g of this.journal)counts.set(g.reward,(counts.get(g.reward)||0)+g.quantity);return [...counts].map(([name,count])=>({name,count}));}
+  get rewardTotals(){const counts=new Map();for(const g of this.journal.filter(r=>r.status==="delivered"))counts.set(g.reward,(counts.get(g.reward)||0)+g.quantity);return [...counts].map(([name,count])=>({name,count}));}
 
   newStockKey(){return globalThis.crypto?.randomUUID?.() || (Date.now().toString(36)+"-"+Math.random().toString(36).slice(2)+"-"+Math.random().toString(36).slice(2));}
   @action toggleSchedule(){this.scheduleOpen=!this.scheduleOpen;}
@@ -98,7 +106,9 @@ export default class Gifts extends Component {
           pond_id:this.args.data.manager_pond_id,tab:"finance",program_id:this.args.data.id,expense_ref:"gift:"+gift.id+":"+g.id,
           expense_name:(g.program_title||gift.title)+" – ô "+g.seat,expense_category:"gift"}).toString():null}));
       const scoped=grants.filter(g=>!this.args.visitId||String(g.visit_id)===String(this.args.visitId));
-      const groups=groupGiftGrants(scoped).map(g=>{const selectedIds=this.selectedGroups[gift.id]?.[g.key];return {...g,selected:Boolean(selectedIds),selectedIds:selectedIds||[]};});
+      const mode=this.groupModes[gift.id]||(scoped.some(g=>!g.approved&&!g.delivered&&!g.revoked)?"approve":"deliver");
+      const groups=groupGiftGrants(scoped).map(g=>{const selectedIds=this.selectedGroups[gift.id]?.[g.key]||[];const modeIds=mode==="approve"?g.approveIds:mode==="deliver"?g.deliverIds:[];const selected=modeIds.some(id=>selectedIds.includes(id));return {...g,modeIds,selected,selectedIds};}).filter(g=>mode==="all"||g.modeIds.length);
+      const selectedCount=groups.filter(g=>g.selected).length;
       const pending=scoped.filter(g=>!g.delivered&&!g.revoked);
       const pendingApproval=Number((this.args.visitId?null:gift.pending_approval)??pending.filter(g=>!g.approved).length);
       const pendingDelivery=Number((this.args.visitId?null:gift.pending_delivery)??pending.filter(g=>g.approved).length);
@@ -108,7 +118,7 @@ export default class Gifts extends Component {
         limitedStock: gift.stock !== null && gift.stock !== undefined,
         hasStockBar: Number(gift.stock) > 0,
         pendingApproval,pendingDelivery,pendingTotal:pendingApproval+pendingDelivery,pendingGrants:pending,
-        groups, visibleGroups:groups.slice(0,this.visibleGroups[gift.id]||10), moreGroups:groups.length>(this.visibleGroups[gift.id]||10),
+        modeApprove:mode==="approve",modeDeliver:mode==="deliver",modeAll:mode==="all",selectedCount,groups, visibleGroups:groups.slice(0,this.visibleGroups[gift.id]||10), moreGroups:groups.length>(this.visibleGroups[gift.id]||10),
         selectedApproval:groups.filter(g=>g.selected).reduce((n,g)=>n+g.approveIds.filter(id=>g.selectedIds.includes(id)).length,0),
         selectedDelivery:groups.filter(g=>g.selected).reduce((n,g)=>n+g.deliverIds.filter(id=>g.selectedIds.includes(id)).length,0),
         latestGrants:this.expandedLogs[gift.id]?scoped:scoped.slice(0,5),moreLogs:scoped.length>5,allLogs:Boolean(this.expandedLogs[gift.id]),
@@ -260,18 +270,19 @@ export default class Gifts extends Component {
             {{/if}}
             {{#if gift.showPhoto}}<div class="sl-gift-editor-panel"><label>Ảnh quà (tùy chọn)<input type="file" accept="image/*" disabled={{this.busy}} {{on "change" (fn this.photo gift.id)}} /></label>{{#if gift.photo_url}}<button class="sl-btn" type="button" {{on "click" (fn this.removePhoto gift.id)}} disabled={{this.busy}}>Gỡ ảnh</button>{{/if}}</div>{{/if}}
             {{#if gift.showDelivery}}
-              <div class="sl-gift-editor-panel">
+              <div class="sl-gift-editor-panel sl-gift-work">
                 <div class="sl-section-head"><h4>Quản lý quà theo lượt câu</h4></div>
-                <p class="sl-muted">Chọn các lượt cần xử lý. Chỉ duyệt phần đã ghi nhận tại thời điểm chọn; lượt cá mới không bị duyệt nhầm.</p>
-                <div class="sl-gift-bulk">
-                  <button class="sl-btn sl-primary" type="button" disabled={{if gift.selectedApproval this.busy true}} {{on "click" (fn this.batchSelected gift "approve_batch")}}>✓ Duyệt đã chọn ({{gift.selectedApproval}})</button>
-                  <button class="sl-btn" type="button" disabled={{if gift.selectedDelivery this.busy true}} {{on "click" (fn this.batchSelected gift "deliver_batch")}}>🎁 Trao đã chọn ({{gift.selectedDelivery}})</button>
-                  {{#if gift.pendingDelivery}}<button class="sl-btn" type="button" disabled={{this.busy}} {{on "click" (fn this.deliverAll gift)}}>Trao tất cả đã duyệt</button>{{/if}}
-                </div>
+                <div class="sl-gift-tabs"><button type="button" class="sl-btn" aria-pressed={{gift.modeApprove}} {{on "click" (fn this.setGroupMode gift.id "approve")}}>Chờ duyệt ({{gift.pendingApproval}})</button><button type="button" class="sl-btn" aria-pressed={{gift.modeDeliver}} {{on "click" (fn this.setGroupMode gift.id "deliver")}}>Chờ trao ({{gift.pendingDelivery}})</button><button type="button" class="sl-btn" aria-pressed={{gift.modeAll}} {{on "click" (fn this.setGroupMode gift.id "all")}}>Tất cả</button></div>
+                {{#unless gift.modeAll}}<div class="sl-gift-bulk sl-gift-selection">
+                  <button class="sl-btn" type="button" disabled={{this.busy}} {{on "click" (fn this.selectAll gift)}}>Chọn tất cả {{gift.groups.length}} nhóm</button><button class="sl-btn" type="button" {{on "click" (fn this.clearGroups gift.id)}}>Bỏ chọn</button>
+                  <small>{{gift.selectedCount}} nhóm đã chọn</small>
+                  {{#if gift.modeApprove}}<button class="sl-btn sl-primary" type="button" disabled={{if gift.selectedApproval this.busy true}} {{on "click" (fn this.batchSelected gift "approve_batch")}}>✓ Duyệt hàng loạt ({{gift.selectedApproval}} phần)</button>{{else}}<button class="sl-btn sl-primary" type="button" disabled={{if gift.selectedDelivery this.busy true}} {{on "click" (fn this.batchSelected gift "deliver_batch")}}>🎁 Trao hàng loạt ({{gift.selectedDelivery}} phần)</button>{{/if}}
+                </div>{{/unless}}
+                <div class="sl-gift-scroll">
                 {{#each gift.visibleGroups key="key" as |g|}}
                   <article class="sl-gift-visit">
-                    <div class="sl-gift-visit-head"><label><input type="checkbox" checked={{g.selected}} {{on "change" (fn this.toggleGroup gift.id g)}} /> <strong>Ô {{g.seat}}</strong></label><span>{{if g.recipient g.recipient "Lượt câu"}}{{#if g.visitId}} · #{{g.visitId}}{{/if}}</span><b>{{g.total}} phần · {{g.reward}}</b></div>
-                    <div class="sl-gift-visit-stats"><span>🐟 {{g.fishCount}} cá</span><span>Chờ duyệt: {{g.approveIds.length}}</span><span>Chờ trao: {{g.deliverIds.length}}</span><span>Đã trao: {{g.delivered}}</span></div>
+                    <div class="sl-gift-visit-head">{{#unless gift.modeAll}}<input aria-label="Chọn lượt ô {{g.seat}}" type="checkbox" checked={{g.selected}} {{on "change" (fn this.toggleGroup gift.id g)}} />{{/unless}}<strong class="sl-gift-seat">Ô {{g.seat}}</strong><span class="sl-gift-who">{{if g.recipient g.recipient "Lượt câu"}}{{#if g.sessionLabel}}<small>{{g.sessionLabel}}</small>{{/if}}</span><b class="sl-gift-reward">{{g.total}} phần · {{g.reward}}</b></div>
+                    <div class="sl-gift-visit-stats"><span>🐟 {{g.fishCount}} cá</span><span data-state="pending">Chờ duyệt: {{g.approveIds.length}}</span><span data-state="approved">Chờ trao: {{g.deliverIds.length}}</span><span data-state="delivered">Đã trao: {{g.delivered}}</span></div>
                     <div class="sl-gift-bulk">{{#if g.approveIds.length}}<button class="sl-btn sl-primary" type="button" disabled={{this.busy}} {{on "click" (fn this.groupApprove gift.id g)}}>✓ Duyệt {{g.approveIds.length}} phần</button>{{/if}}
                     {{#if g.deliverIds.length}}<form class="sl-gift-inline" {{on "submit" (fn this.groupDeliver gift.id g)}}><label>Số trao<input type="number" name="quantity" required min="1" max={{g.deliverIds.length}} value={{g.deliverIds.length}} /></label><button class="sl-btn sl-primary" type="submit" disabled={{this.busy}}>🎁 Xác nhận trao</button></form>{{/if}}</div>
                     <details><summary>✎ Điều chỉnh số lượng / từng phần</summary>
@@ -280,11 +291,9 @@ export default class Gifts extends Component {
                     </details>
                   </article>
                 {{else}}<p class="sl-muted">Chưa có quà của lượt câu này.</p>{{/each}}
-                {{#if gift.moreGroups}}<button type="button" class="sl-btn" {{on "click" (fn this.moreGroups gift.id)}}>Xem thêm lượt câu</button>{{/if}}
+                {{#if gift.moreGroups}}<button type="button" class="sl-btn" {{on "click" (fn this.moreGroups gift.id)}}>Xem thêm lượt câu</button>{{/if}}</div>
               </div>
             {{/if}}
-            <div class="sl-section-head sl-gift-history-head"><h4>Nhật ký quà tặng</h4>{{#if gift.moreLogs}}<button class="sl-text-btn" type="button" {{on "click" (fn this.toggleLogs gift.id)}}>{{if gift.allLogs "Thu gọn" "Xem tất cả"}}</button>{{/if}}</div>
-            <ul class="sl-gift-owner-list">{{#each gift.latestGrants key="id" as |g|}}<li><div><strong>Ô {{g.seat}}{{#if g.public_angler}} · {{g.public_angler}}{{/if}} · {{g.reward}}</strong><small>{{g.time_label}}{{#if g.delivered_by}} · @{{g.delivered_by}}{{/if}}</small></div><span class="sl-gift-log-state" data-delivered={{g.delivered}}>{{if g.revoked "Đã giảm / hủy" (if g.delivered "Đã trao" (if g.approved "Chờ trao" "Chờ duyệt"))}}</span>{{#if g.financePath}}<a class="sl-btn" href={{g.financePath}}>Ghi chi</a>{{/if}}</li>{{else}}<li class="sl-muted">Chưa ghi nhận quà.</li>{{/each}}</ul>
           </article>
           {{else}}
           <article class="sl-gift-card">
@@ -322,9 +331,9 @@ export default class Gifts extends Component {
         {{else}}<p class="sl-muted">Chưa có chương trình quà.</p>{{/each}}
       </div>
       {{#if @manage}}<section class="sl-gift-editor-panel sl-gift-journal"><h3>🎁 Nhật ký tặng quà</h3>
-        <div class="sl-gift-journal-filters"><label>Ô<input type="number" min="1" value={{this.journalSeat}} {{on "input" (fn this.filterJournal "journalSeat")}} /></label><label>Tên quà<input value={{this.journalReward}} {{on "input" (fn this.filterJournal "journalReward")}} /></label><label>Chương trình<input value={{this.journalProgram}} {{on "input" (fn this.filterJournal "journalProgram")}} /></label></div>
+        <details><summary>⌕ Bộ lọc nhật ký</summary><div class="sl-gift-journal-filters"><label>Trạng thái<select value={{this.journalStatus}} {{on "change" (fn this.filterJournal "journalStatus")}}><option value="delivered">Đã trao</option><option value="pending">Chờ duyệt</option><option value="approved">Chờ trao</option><option value="revoked">Đã hủy / giảm</option><option value="all">Tất cả</option></select></label><label>Ô<input type="number" min="1" value={{this.journalSeat}} {{on "input" (fn this.filterJournal "journalSeat")}} /></label><label>Tên quà<input value={{this.journalReward}} {{on "input" (fn this.filterJournal "journalReward")}} /></label><label>Chương trình<input value={{this.journalProgram}} {{on "input" (fn this.filterJournal "journalProgram")}} /></label></div></details>
         <div class="sl-gift-bulk">{{#each this.rewardTotals key="name" as |r|}}<span class="sl-gift-log-state">{{r.name}}: {{r.count}} phần</span>{{/each}}</div>
-        <ul class="sl-gift-owner-list">{{#each this.journalRows key="key" as |r|}}<li><div><strong>Ô {{r.seat}} · {{r.quantity}} phần {{r.reward}}</strong><small>{{r.program}} · {{r.time_label}}{{#if r.delivered_by}} · @{{r.delivered_by}}{{/if}}</small></div><span>{{r.recipient}}</span></li>{{else}}<li>Chưa trao quà phù hợp.</li>{{/each}}</ul>
+        <div class="sl-gift-journal-rows">{{#each this.journalRows key="key" as |r|}}<details class="sl-gift-visit"><summary><span class="sl-gift-journal-line"><strong class="sl-gift-seat">Ô {{r.seat}}</strong><span>{{r.recipient}}<small>{{r.program}} · {{r.time}}{{#if r.session_label}} · {{r.session_label}}{{/if}}</small></span><b>{{r.quantity}} phần · {{r.reward}}</b><span class="sl-gift-log-state" data-state={{r.status}}>{{r.statusLabel}}</span></span></summary><ul class="sl-gift-owner-list">{{#each r.items key="key" as |item|}}<li><div><strong>{{item.reward}} · {{item.statusLabel}}</strong><small>{{item.time}}{{#if item.approvalTime}} · Duyệt {{item.approvalTime}}{{#if item.approved_by}} @{{item.approved_by}}{{/if}}{{/if}}{{#if item.deliveryTime}} · Trao {{item.deliveryTime}}{{#if item.delivered_by}} @{{item.delivered_by}}{{/if}}{{/if}}</small></div>{{#if item.financePath}}<a class="sl-btn" href={{item.financePath}}>Ghi chi</a>{{/if}}</li>{{/each}}</ul></details>{{else}}<p>Chưa có quà phù hợp.</p>{{/each}}</div>
         {{#if this.journalMore}}<button class="sl-btn" type="button" {{on "click" this.moreJournal}}>Xem thêm</button>{{/if}}{{#if this.journalExpanded}}<button class="sl-btn" type="button" {{on "click" this.lessJournal}}>Thu gọn</button>{{/if}}
       </section>{{/if}}
     </section>

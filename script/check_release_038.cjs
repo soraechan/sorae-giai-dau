@@ -58,7 +58,7 @@ assert.doesNotMatch(board,/<RankTable\b/);
 assert.match(board,/this\.countRankView\.rows as \|r\|/);
 assert.match(board,/this\.weightRankView\.rows as \|r\|/);
 assert.match(board,/this\.categoryRankViews key="key"/);
-assert.match(board,/this\.shownSeatResults key="number"/);
+assert.match(board,/this\.shownSeatResults key="resultKey"/);
 assert.match(board,/sl-award-seat-picker/);
 assert.match(board,/sl-section-nav" {{sectionNav}}/);
 for(const s of [board,gift,rank])assert.doesNotMatch(s,/as \|option\|/);

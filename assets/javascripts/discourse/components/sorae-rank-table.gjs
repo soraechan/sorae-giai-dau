@@ -26,7 +26,7 @@ export default class RankTable extends Component {
       </div>
       {{#unless this.collapsed}}
         <div class="sl-table-wrap"><table class="sl-table sl-rank-table"><thead><tr><th>Hạng</th><th>Ô</th>{{#if @count}}<th>Cá đủ điều kiện</th>{{else}}<th>Trọng lượng</th><th>Giờ cân</th>{{/if}}</tr></thead>
-          <tbody>{{#each this.rows as |r|}}<tr data-rank={{r.rank}} data-latest={{r.latest}}><td><span class="sl-ranking-medal">{{r.rankLabel}}</span></td><td><strong>Ô {{r.seat}}{{#if r.public_angler}} · {{r.public_angler}}{{/if}}</strong>{{#if r.latest}}<small class="sl-latest-chip">{{r.latestLabel}}</small>{{/if}}</td>{{#if @count}}<td>{{r.fish_count}} con</td>{{else}}<td class="sl-weight">{{r.weight_label}}</td><td>{{r.clock}}</td>{{/if}}</tr>{{else}}<tr><td colspan={{if @count "3" "4"}}>Chưa có kết quả.</td></tr>{{/each}}</tbody>
+          <tbody>{{#each this.rows as |r|}}<tr data-rank={{r.rank}} data-latest={{r.latest}}><td><span class="sl-ranking-medal">{{r.rankLabel}}</span></td><td><strong>Ô {{r.seat}}{{#if r.public_angler}} · {{r.public_angler}}{{/if}}</strong>{{#if r.session_label}}<small class="sl-session-label">{{r.session_label}}</small>{{/if}}{{#if r.latest}}<small class="sl-latest-chip">{{r.latestLabel}}</small>{{/if}}</td>{{#if @count}}<td>{{r.fish_count}} con</td>{{else}}<td class="sl-weight">{{r.weight_label}}</td><td>{{r.clock}}</td>{{/if}}</tr>{{else}}<tr><td colspan={{if @count "3" "4"}}>Chưa có kết quả.</td></tr>{{/each}}</tbody>
         </table></div>
         {{#if this.more}}<button type="button" class="sl-btn" {{on "click" this.toggleAll}}>{{if this.all "Thu gọn danh sách" "Xem tất cả"}}</button>{{/if}}
       {{/unless}}

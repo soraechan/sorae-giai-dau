@@ -228,7 +228,7 @@ export default class TournamentForm extends Component {
         </section>
         {{#if this.competition}}<section class="sorae-create-section"><h3>Giải thưởng</h3>
         {{#if this.canEditScoring}}<fieldset class="sorae-choice-field sorae-recording-choices"><legend>Quy tắc nhận giải</legend>
-          <label class="sorae-choice" data-selected={{this.singleAward}}><input type="radio" name="one_award_per_seat" value="true" checked={{this.singleAward}} {{on "change" this.setOneAward}} />Mỗi ô chỉ nhận một giải chính</label>
+          <label class="sorae-choice" data-selected={{this.singleAward}}><input type="radio" name="one_award_per_seat" value="true" checked={{this.singleAward}} {{on "change" this.setOneAward}} />Mỗi lượt câu chỉ nhận một giải chính</label>
           <label class="sorae-choice" data-selected={{this.multipleAwards}}><input type="radio" name="one_award_per_seat" value="false" checked={{this.multipleAwards}} {{on "change" this.setOneAward}} />Một ô có thể nhận nhiều giải</label>
         </fieldset>{{/if}}
         {{#each this.editorKeys key="@identity" as |version|}}<AwardEditor @categories={{this.awardConfig}} @locked={{this.awardLocked}} @singleAward={{this.singleAward}} />{{/each}}
