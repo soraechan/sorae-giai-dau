@@ -47,7 +47,7 @@ module ::SoraeTournaments
       records = eligible.includes(:photo_upload).to_a
       all_records = t.weighings.valid_records.includes(:photo_upload).to_a
       reserved = categories.select { |c| AwardConfiguration.manual?(c) }.filter_map { |c| sessions.row_key(t.manual_award_results[c["key"]]) }
-      preserved = t.confirmed_auto_awards.select { |key,snapshot| (category = categories.find { |c| c["key"] == key }) && preserved_valid?(t, category, snapshot) }
+      preserved = t.confirmed_auto_awards.select { |key,snapshot| (category = categories.find { |c| c["key"] == key }) && (preserved_valid?(t, category, snapshot) || (snapshot["legacy_review"] && snapshot["result"])) }
       used = t.one_award_per_seat ? (reserved + preserved.values.filter_map { |snapshot| sessions.row_key(snapshot["result"]) }).uniq : []
       results = {}
       winners = {}
@@ -138,14 +138,19 @@ module ::SoraeTournaments
       end
       { biggest: winners["biggest"], smallest: winners["smallest"], most: winners["most"], count_ranking: counts, results: results }
     end
-    def auto_award_token(t, category, row)
+    def auto_award_token(t, category, row, legacy: false)
       fields = row && row.slice(:id, :seat, :weight_grams, :fish_count, :species, :caught_at, :weighed_at)
-      fields[:session_key] = participation(t).row_key(row) if fields && participation(t).repeated?(row[:seat])
+      fields[:session_key] = participation(t).row_key(row) if fields && !legacy && participation(t).repeated?(row[:seat])
       Digest::SHA256.hexdigest([category.except("prize"), t.qualifying_species, t.min_weight_grams,
         t.one_award_per_seat, t.recording_mode, t.starts_at.iso8601, catch_cutoff(t).iso8601, fields].to_json)
     end
     def auto_award_current?(t, category, candidate, snapshot)
-      snapshot.present? && (preserved_valid?(t, category, snapshot) || t.status == "finished" || snapshot["token"] == auto_award_token(t, category, candidate))
+      return false unless snapshot.present?
+      return false if snapshot["legacy_review"]
+      return true if t.status == "finished"
+      return preserved_valid?(t, category, snapshot) if snapshot["preserved_visit"]
+      snapshot["token"] == auto_award_token(t, category, candidate) ||
+        (snapshot.dig("result", "session_key").blank? && snapshot["token"] == auto_award_token(t, category, candidate, legacy: true))
     end
     def datetime_local(value)
       value.in_time_zone("Asia/Ho_Chi_Minh").strftime("%Y-%m-%dT%H:%M")

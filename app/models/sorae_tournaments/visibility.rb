@@ -161,6 +161,7 @@ module ::SoraeTournaments
           r.delete(:fish_count) unless f["fish_count"]
           r.delete(:public_angler) unless f["names"]
           r.delete(:time_label) unless f["schedule"]
+          r.except!(:session_label, :session_ca) unless f["sessions"] && f["schedule"]
         end
         g.delete(:grants) unless f["gift_history"]
       end
@@ -168,6 +169,7 @@ module ::SoraeTournaments
       Array(data[:spontaneous_gifts]).each do |g|
         g.except!("recipient", "session_key", "note", "actor_id", "updated_by_id", "cancel_reason", "delivered_snapshot", "delivered_by_id", "delivered_by")
         g.delete("public_angler") unless f["names"]
+        g.except!("session_label", "session_ca") unless f["sessions"] && f["schedule"]
         g.delete("value") if g["kind"] == "secret"
         g.except!("value", "kind") unless g["public_value"]
         g.except!("created_at", "updated_at", "delivered_at") unless f["schedule"]

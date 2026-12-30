@@ -1519,8 +1519,8 @@ module ::SoraeTournaments
     def gift_detail(t, manage)
       programs = t.gift_programs.order(:id).includes(:grants, :photo_upload).to_a
       all = programs.flat_map { |p| p.grants.to_a }
-      sessions = GiftAllocation::Sessions.new(t) if manage
-      fish = t.weighings.to_a.index_by(&:id) if manage
+      sessions = GiftAllocation::Sessions.new(t)
+      fish = t.weighings.to_a.index_by(&:id)
       actors = manage ? User.where(id: all.flat_map { |g| [g.delivered_by_id, g.approved_by_id] }.compact.uniq).pluck(:id, :username).to_h : {}
       programs.map do |p|
         grants = p.grants.to_a.reject(&:revoked_at)
@@ -1531,14 +1531,18 @@ module ::SoraeTournaments
           stopped: p.stopped_at.present?, confirmed_cutoff: (datetime_local([p.ends_at, p.stopped_at, catch_cutoff(t)].compact.min) if manage), status: (p.stopped_at ? "Đã dừng" : Time.current >= p.ends_at ? "Hết giờ" : p.paused? ? "Tạm dừng" : Time.current < p.starts_at ? "Sắp diễn ra" : p.stock && grants.size >= p.stock ? "Hết quà" : "Đang diễn ra"),
           grants: (manage ? p.grants.to_a.sort_by(&:id) : grants.select(&:approved).sort_by(&:id).last(50)).map { |g|
             row = { time_label: datetime_display(g.delivered_at || g.created_at), id: g.id, seat: g.seat, approved: g.approved, delivered: g.delivered_at.present?, fish_count: g.fish_ids.size, reward: g.reward_label, program_title: g.title_label }
+            session, name = sessions.for_grant(g, fish)
+            if participation(t).repeated?(g.seat)
+              row[:session_label] = participation(t).label(session)
+              row[:session_ca] = participation(t).ca_label(session)
+            end
             if manage
-              session, name = sessions.for_grant(g, fish)
               catch_record = fish[g.weighing_id]
               row[:catch_time_label] = datetime_display(catch_record.caught_at || catch_record.weighed_at) if catch_record && !catch_record.confirmed_window?
               row[:catch_time_label] = "Xác nhận đúng giờ" if catch_record&.confirmed_window?
               row.merge!(time_label: datetime_display(g.delivered_at || g.created_at), delivered_at: g.delivered_at&.iso8601,
                 registered_at: g.created_at.iso8601, revoked_at: g.revoked_at&.iso8601, approved_at: g.approved_at&.iso8601, delivered_by: actors[g.delivered_by_id], approved_by: actors[g.approved_by_id],
-                session_key: session, session_label: (participation(t).label(session) if participation(t).repeated?(g.seat)), recipient: g.recipient_snapshot.presence || name,
+                session_key: session, recipient: g.recipient_snapshot.presence || name,
                 visit_id: (session.delete_prefix("visit:").to_i if session.start_with?("visit:")),
                 revoked: g.revoked_at.present?, manual_adjustment: g.manual_adjustment, fish_ids: g.fish_ids)
             end
@@ -2428,6 +2432,15 @@ module ::SoraeTournaments
           next unless choices.size > 1
           out[seat] = choices.map { |key,r| {key: key, label: [r[:name], sessions.label(key)].compact.join(" · ")} }
         end
+      end
+      Array(data[:spontaneous_gifts]).each do |gift|
+        seat = gift["seat"].to_i
+        next unless sessions.repeated?(seat)
+        stamp = Time.iso8601(gift["session_key"].to_s) rescue nil
+        matching = sessions.choices(seat).select { |_,r| stamp && r[:start]&.to_i == stamp.to_i }
+        key = matching.keys.one? ? matching.keys.first : "legacy-seat:#{seat}"
+        gift["session_label"] = sessions.label(key)
+        gift["session_ca"] = sessions.ca_label(key)
       end
       all_valid = t.weighings.valid_records.includes(:photo_upload).to_a.group_by { |r| [r.seat, sessions.key_for(r)] }
       delivered_grants = GiftGrant.where(gift_program_id: t.gift_programs.select(:id), revoked_at: nil).where.not(delivered_at: nil).group(:seat,:session_key).count
