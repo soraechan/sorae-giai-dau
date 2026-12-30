@@ -1975,3 +1975,14 @@ body:has(.sorae-live[data-view="public"] .sl-seat-overlay) { overflow:hidden; }
   .sl-weight-form .sl-submit { background:#18734f; border-color:#18734f; color:#fff; }
   @media(max-width:640px) { width:100%; max-width:100%; .sl-weight-form :is(input,select,textarea){font-size:16px;} }
 }
+
+/* 0.1.34 – match Manager's compact report form without changing validation. */
+.sorae-live .sl-weigh-modal {
+  .sl-weigh-optional:first-child { padding: .3rem .55rem; }
+  .sl-weigh-optional:first-child > summary { text-align: center; color: var(--sl-text); }
+  .sl-weigh-fields .sl-weigh-species select { min-height: 44px; font-weight: 600; }
+  .sl-weigh-fields > input[type=hidden] { display:none; }
+  .sl-weigh-time-box .sl-time-edit { gap: .4rem; flex-wrap: wrap; }
+  .sl-weigh-time-box .sl-time-edit > span { overflow-wrap:anywhere; min-width:0; }
+  .sl-weight-form > .sl-submit { flex-shrink: 0; min-height: 46px; }
+}

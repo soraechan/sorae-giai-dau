@@ -1,0 +1,18 @@
+const assert=require("node:assert/strict"),fs=require("node:fs");
+const root=__dirname+"/../";
+const src=fs.readFileSync(root+"assets/javascripts/discourse/components/sorae-live-board.gjs","utf8");
+const code=src.replace(/^import .*$/gm,"").replace(/<template>[\s\S]*?<\/template>/g,"").replace(/@(tracked|action)\s+/g,"").replace("export default class","class");
+const Live=new Function("Component","getOwner",code+";return LiveBoard;")(class {},()=>({factoryFor:()=>undefined}));
+const b=Object.create(Live.prototype);
+b.data={manager_fish_species:["Cá chép","Trắm đen"],qualifying_species:"Cá chép",awards:[{species:"Rô phi"}],gifts:[]};
+b.weighSpecies="";b.weighSpeciesCustom=false;
+assert.deepEqual(b.speciesOptions,["Cá chép","Trắm đen","Rô phi"]);
+b.chooseReportSpecies({target:{value:"Trắm đen"}});assert.equal(b.weighSpecies,"Trắm đen");assert.equal(b.speciesIsCustom,false);
+b.chooseReportSpecies({target:{value:"__custom__"}});assert.equal(b.weighSpecies,"");assert.equal(b.speciesIsCustom,true);
+b.weighSpecies="Cá mè";b.chooseReportSpecies({target:{value:"__custom__"}});assert.equal(b.weighSpecies,"Cá mè");assert.equal(b.reportSpeciesChoice,"__custom__");
+b.chooseReportSpecies({target:{value:""}});assert.equal(b.speciesIsCustom,false);
+assert.match(src,/fields.species=this.weighSpecies;delete fields.species_choice/);
+assert.match(src,/name="fish_quantity"/);assert.match(src,/name="weight_kg"/);
+assert.match(src,/Xác nhận lưu/);assert.match(src,/photo_required/);
+assert.match(src,/restoreWeighDraft/);
+console.log("PASS 034: catalog and custom fish selector, canonical payload, quantity/weight/photo and draft retained.");

@@ -2332,6 +2332,10 @@ module ::SoraeTournaments
       data[:manager_managed] = t.manager_managed? if manage
       data[:manager_pond_id] = t.pond_id if manage && params[:manager_pond_id].present?
       if manage
+        if t.pond_id && defined?(::SoraeManager::Profile) && defined?(::SoraeManager::FishType) && ::SoraeManager::FishType.column_names.include?("catalog_active")
+          profile = ::SoraeManager::Profile.find_by(pond_id: t.pond_id)
+          data[:manager_fish_species] = profile.fish_types.where(catalog_active: true).order(:name).pluck(:name) if profile
+        end
         data[:can_manage_operators] = owner_manager?(t)
         data[:can_manage_privacy] = owner_manager?(t)
         data.merge(display: Visibility::FIELDS.index_with { true }, visibility_mode: t.visibility_mode,
