@@ -582,7 +582,9 @@ module ::SoraeTournaments
         count = parse_number(params[:manual_count])
         check!(count <= @tournament.capacity, "Số ô đã đặt không được vượt quá tổng số ô.")
         check!(count >= @tournament.seat_assignments.booked.count, "Số ô đã đặt không được thấp hơn số ô đã giữ hoặc đang ngồi.")
+        before_count = @tournament.manual_count
         @tournament.update!(manual_count: count)
+        log_change!(@tournament, "Cập nhật số ô đặt", { manual_count: before_count }, { manual_count: count })
       end
       success
     end
@@ -781,7 +783,7 @@ module ::SoraeTournaments
         end
         reconcile_manual_awards!(@tournament)
         GiftAllocation.refresh!(@tournament)
-        log_change!(@tournament, "Báo cá / cân cá", {}, { seat: seat, fish_count: quantity, request_key: key, operation_at: Time.current.iso8601(6) })
+        log_change!(@tournament, "Báo cá / cân cá", {}, { seat: seat, fish_count: quantity, species: species, weight_grams: grams, caught_at: caught_at&.iso8601, weighed_at: weighed_at.iso8601, photo_upload_id: photo&.id, request_key: key, operation_at: Time.current.iso8601(6) })
       end
       success
     end
@@ -940,10 +942,13 @@ module ::SoraeTournaments
             check!(manager_visit_id.present? || supplemental, "Không xác định được lượt Manager cho thời gian/ô đã sửa.")
           end
         end
-        r.update!(seat: seat, weight_grams: grams, species: species, weighed_at: timestamp, caught_at: caught, manager_visit_id: manager_visit_id,
+        # No new file means preserve the existing evidence. This is the same
+        # validated uploader and model upload-reference handling as weigh.
+        photo = params[:photo_data].present? ? receive_photo(params[:photo_data]) : r.photo_upload
+        r.update!(seat: seat, weight_grams: grams, species: species, weighed_at: timestamp, caught_at: caught, manager_visit_id: manager_visit_id, photo_upload: photo,
           catch_confirmed_from: (r.catch_confirmed_from if keep_window), catch_confirmed_until: (r.catch_confirmed_until if keep_window),
           weigh_note: params[:weigh_note].to_s.strip.presence, qualified: qualification.nil?, qualification_note: qualification)
-        log_change!(t, "Đính chính lượt cân ##{r.id}", before, snapshot_weighing(r), reason)
+        log_change!(t, "Đính chính lượt cân ##{r.id}", before, snapshot_weighing(r).merge("corrected_seat" => r.seat), reason)
         reconcile_manual_awards!(t)
         GiftAllocation.refresh!(t)
       end
@@ -1051,17 +1056,21 @@ module ::SoraeTournaments
       with_visible_tournament_lock do
         p = @tournament.gift_programs.find(params[:gift_id])
         if params[:operation] == "deliver_all"
-          p.grants.where(approved: true, delivered_at: nil).update_all(delivered_at: Time.current, delivered_by_id: current_user.id, updated_at: Time.current)
+          count = p.grants.where(approved: true, delivered_at: nil).update_all(delivered_at: Time.current, delivered_by_id: current_user.id, updated_at: Time.current)
+          log_change!(@tournament, "Trao tất cả quà", {}, { gift_id: p.id, affected: count })
         else
-        g = p.grants.find(params[:grant_id])
-        check!(!g.delivered_at, "Quà này đã trao.")
-        case params[:operation]
-        when "approve" then g.update!(approved: true)
-        when "deliver"
-          check!(g.approved, "Hãy xác nhận quà trước.")
-          g.update!(delivered_at: Time.current, delivered_by_id: current_user.id)
-        else raise RuleViolation, "Thao tác không hợp lệ."
-        end
+          g = p.grants.find(params[:grant_id])
+          check!(!g.delivered_at, "Quà này đã trao.")
+          case params[:operation]
+          when "approve"
+            g.update!(approved: true)
+            log_change!(@tournament, "Duyệt quà", {}, { gift_id: p.id, seat: g.seat, approved: true })
+          when "deliver"
+            check!(g.approved, "Hãy xác nhận quà trước.")
+            g.update!(delivered_at: Time.current, delivered_by_id: current_user.id)
+            log_change!(@tournament, "Trao quà", {}, { gift_id: p.id, seat: g.seat, delivered: true })
+          else raise RuleViolation, "Thao tác không hợp lệ."
+          end
         end
       end
       success
@@ -1071,7 +1080,9 @@ module ::SoraeTournaments
       with_visible_tournament_lock do
         days = params[:days].to_s.split(",").reject(&:blank?).map { |d| parse_number(d) }.uniq.sort
         check!(days.all? { |d| d.between?(0,6) }, "Ngày lặp không hợp lệ.")
+        before = @tournament.attributes.slice("recurrence_days", "recurrence_auto")
         @tournament.update!(recurrence_days: days, recurrence_auto: params[:auto] == "true" && days.present? && @tournament.source_template_id.nil?)
+        log_change!(@tournament, "Cập nhật lịch lặp", before, @tournament.attributes.slice("recurrence_days", "recurrence_auto"))
       end
       success
     end
@@ -1708,8 +1719,8 @@ module ::SoraeTournaments
         raise Discourse::InvalidAccess unless manager?(@tournament)
         require_owner if %w[destroy privacy copy recurrence grant_operator revoke_operator].include?(action_name)
         yield
-        if %w[live_count gift_program gift_deliver recurrence add_media remove_media decision draw].include?(action_name)
-          action_labels = { "live_count" => "Cập nhật số ô đặt", "gift_program" => "Quản lý chương trình quà", "gift_deliver" => "Trao / duyệt quà", "recurrence" => "Cập nhật lịch lặp", "add_media" => "Thêm ảnh", "remove_media" => "Gỡ ảnh", "decision" => "Duyệt đăng ký", "draw" => "Bốc thăm" }
+        if %w[gift_program add_media remove_media decision draw].include?(action_name)
+          action_labels = { "gift_program" => "Quản lý chương trình quà", "add_media" => "Thêm ảnh", "remove_media" => "Gỡ ảnh", "decision" => "Duyệt đăng ký", "draw" => "Bốc thăm" }
           log_change!(@tournament, action_labels.fetch(action_name), {}, { seat: params[:seat], gift_id: params[:gift_id], operation: params[:operation], operation_at: Time.current.iso8601(6) }.compact)
         end
       end
@@ -1768,7 +1779,7 @@ module ::SoraeTournaments
     end
 
     def snapshot_weighing(r)
-      r.attributes.slice("seat", "weight_grams", "species", "weigh_note", "qualified", "qualification_note", "void_reason")
+      r.attributes.slice("seat", "weight_grams", "species", "weigh_note", "qualified", "qualification_note", "void_reason", "photo_upload_id")
          .merge("caught_at" => (r.caught_at || (r.weighed_at unless r.confirmed_window?))&.iso8601,
            "catch_confirmed_from" => r.catch_confirmed_from&.iso8601, "catch_confirmed_until" => r.catch_confirmed_until&.iso8601, "weighed_at" => r.weighed_at.iso8601, "voided_at" => r.voided_at&.iso8601)
     end
@@ -1813,36 +1824,10 @@ module ::SoraeTournaments
       log_change!(t, "Gỡ giải thủ công bị trùng ô", before, remaining, "Bảng xếp hạng tự động đã thay đổi; cần xác nhận lại.")
     end
 
-    AUDIT_LABELS = {
-      "title" => "Tên giải", "pond_name" => "Tên hồ", "address" => "Địa chỉ",
-      "starts_at" => "Bắt đầu", "ends_at" => "Kết thúc", "stopped_at" => "Dừng thi đấu", "caught_at" => "Giờ lên cá", "capacity" => "Tổng số ô",
-      "seat" => "Ô câu", "weight_grams" => "Trọng lượng (g)", "fish_count" => "Số cá",
-      "species" => "Loại cá", "weighed_at" => "Giờ cân", "weigh_note" => "Ghi chú",
-      "qualified" => "Đủ điều kiện", "qualification_note" => "Lý do không tính",
-      "voided_at" => "Giờ hủy lượt cân", "void_reason" => "Lý do hủy",
-      "rules" => "Điều lệ", "rules_blocks" => "Định dạng và ảnh điều lệ",
-      "fee_text" => "Giá ca câu", "prizes" => "Giải thưởng", "award_categories" => "Hạng mục",
-      "published_at" => "Giờ công bố", "status" => "Trạng thái", "affected" => "Số lượt thay đổi",
-      "confirmed_auto_awards" => "Kết quả giải xác nhận", "manual_award_results" => "Kết quả giải thủ công", "deleted_at" => "Giờ xóa", "label" => "Tên khoản thu", "fee_vnd" => "Phải thu", "deposit_vnd" => "Đã cọc", "paid_vnd" => "Đã thu", "note" => "Ghi chú riêng",
-    }.freeze
-
-    def audit_value(value)
-      case value
-      when nil then "—"
-      when true then "Có"
-      when false then "Không"
-      when Hash, Array then value.to_json.truncate(300)
-      else value.to_s.truncate(400)
-      end
-    end
-
     def change_log_detail(t)
+      presenter = AuditPresentation.new(t.live? ? AwardConfiguration.effective(t) : [], t.gift_programs.pluck(:id, :title).to_h)
       t.change_logs.includes(:actor).order(id: :desc).limit(50).map do |log|
-        changes = (log.before_data.keys | log.after_data.keys).map do |key|
-          { label: AUDIT_LABELS.fetch(key, key), before: audit_value(log.before_data[key]), after: audit_value(log.after_data[key]) }
-        end
-        { id: log.id, action: log.action, reason: log.reason, actor: log.actor&.username || "Tài khoản đã xóa",
-          time: datetime_display(log.created_at), changes: changes }
+        presenter.entry(log, datetime_display(log.created_at))
       end
     end
 
@@ -2472,16 +2457,20 @@ module ::SoraeTournaments
         .includes(:photo_upload).to_a
         .sort_by { |r| [direction == :asc ? r.weight_grams : -r.weight_grams, r.weighed_at, r.id] }
       category_rankings = []
-      if kinds.include?("biggest") && kinds.include?("smallest")
+      seat_weight_rankings = {}
+      if t.competition? && t.recording_mode != "count"
         all_weighted = valid.where.not(weight_grams: nil).includes(:photo_upload).to_a
         %w[biggest smallest].each do |kind|
           c = categories.find { |category| category["kind"] == kind }
           pool = all_weighted.select do |r|
-            eligible_for_category = c["min_weight_grams"].nil? ? r.qualified : record_qualification_note(t, r, minimum: c["min_weight_grams"]).nil?
-            eligible_for_category && SpeciesMatch.allowed?(c["species"], r.species)
+            eligible_for_category = c.nil? || c["min_weight_grams"].nil? ? r.qualified : record_qualification_note(t, r, minimum: c["min_weight_grams"]).nil?
+            eligible_for_category && SpeciesMatch.allowed?(c&.dig("species"), r.species)
           end
-          sorted = pool.sort_by { |r| [kind == "smallest" ? r.weight_grams : -r.weight_grams, (c["tie_break"] == "latest" ? -1 : 1) * (r.caught_at || r.weighed_at).to_f, r.id] }
-          category_rankings << { kind: kind, rows: sorted.uniq(&:seat).each_with_index.map { |r,i| weighing_row(r).merge(rank: i + 1) } }
+          sorted = pool.sort_by { |r| [kind == "smallest" ? r.weight_grams : -r.weight_grams, (c&.dig("tie_break") == "latest" ? -1 : 1) * (r.caught_at || r.weighed_at).to_f, r.id] }
+          rows = sorted.uniq(&:seat).each_with_index.map { |r,i| weighing_row(r).merge(rank: i + 1) }
+          # Ranking is independent of exclusive award allocation and manual awards.
+          seat_weight_rankings[kind] = rows.index_by { |r| r[:seat] }
+          category_rankings << { kind: kind, rows: rows } if c
         end
       end
       automatic = automatic_awards(t, categories, eligible)
@@ -2611,6 +2600,10 @@ module ::SoraeTournaments
             weight_grams: best_by_seat[n]&.weight_grams,
             seat_max_weight_grams: seat_max_weights[n], seat_min_weight_grams: seat_min_weights[n],
             top_rank: top_ranks[n],
+            biggest_rank: seat_weight_rankings.dig("biggest", n, :rank),
+            biggest_rank_grams: seat_weight_rankings.dig("biggest", n, :weight_grams),
+            smallest_rank: seat_weight_rankings.dig("smallest", n, :rank),
+            smallest_rank_grams: seat_weight_rankings.dig("smallest", n, :weight_grams),
             eligible_fish_count: count_by_seat[n]&.dig(:fish_count) || 0, count_rank: count_by_seat[n]&.dig(:rank),
             most_winner: most&.dig(:seat) == n,
             manual_awards: awards.filter_map { |award| award["title"] if award["manual"] && award["result"]&.dig("seat") == n },

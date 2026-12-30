@@ -108,7 +108,7 @@ module ::SoraeTournaments
         s.except!(:weight_grams, :min_weight_grams) unless f["history"] || f["ranking"] || f["awards"]
         s.except!(:seat_max_weight_grams, :seat_min_weight_grams) unless f["history"] || f["ranking"]
         s.except!(:most_winner, :auto_awards, :manual_awards, :min_weight_grams) unless f["awards"]
-        s.delete(:top_rank) unless f["ranking"]
+        s.except!(:top_rank, :biggest_rank, :biggest_rank_grams, :smallest_rank, :smallest_rank_grams) unless f["ranking"]
         s.delete(:photo_url) unless f["history"] && f["photos"]
       end
       %i[participants results].each do |key|

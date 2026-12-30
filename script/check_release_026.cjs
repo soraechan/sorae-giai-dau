@@ -66,7 +66,7 @@ const ev=form=>({currentTarget:form,preventDefault(){},submitter:{value:"report"
   assert.equal(opened,1);assert.equal(form.cleared,true);assert.equal(b.activeSeat,null);
   b.activeSeat=2;assert.equal(b.canSupplementCurrentSeat,false);
   assert.equal(b.seatStatus,"Đã bổ sung");assert.equal(b.visibleSeats[1].tileState,"supplemented");
-  b.seatFilter="empty";assert.equal(b.visibleSeats[1].muted,true);
+  assert.ok(!b.visibleSeats[1].muted);
   b.args.preview=true; assert.equal(b.canSupplementCurrentSeat,false);
   const r=board("settling");r.openWeigh(1);assert.equal(r.draftSeat,1);assert.equal(r.weighDraftKey,"weigh-late-1");
   r.toggleQuickReceive();assert.equal(r.quickStart,"");assert.equal(r.quickEnd,"");

@@ -17,7 +17,7 @@ board.setSessionStart({target:{value:"2026-12-22T08:30"}});assert.equal(board.se
 board.setSessionEnd({target:{value:"2026-12-22T19:00"}});assert.equal(board.sessionEnd,"2026-12-22T19:00");
 board.reservationDate="";board.reservationDay(1);assert.equal(board.reservationDate,"2026-12-23T08:00");
 assert.deepEqual(board.visibleSeats.map(s=>s.tileState),["active","reserved","late","empty"]);
-board.seatFilter="expired";assert.deepEqual(board.visibleSeats.map(s=>s.muted),[true,true,false,true]);assert.equal(board.visibleSeats.length,4);
+assert.ok(board.visibleSeats.every(s=>!s.muted));assert.equal(board.visibleSeats.length,4);assert.ok(!live.includes('placeholder="Tìm số ô"'));
 board.setSeatMode("max");assert.equal(board.visibleSeats[0].metric,"7,09 kg");
 board.setSeatMode("fish");assert.equal(board.visibleSeats[0].metric,"3 cá");
 board.setSeatMode("gift");assert.equal(board.visibleSeats[2].metric,"2 🎁");
@@ -47,4 +47,4 @@ assert.ok(visibility.includes(':category_rankings')&&visibility.includes('s.dele
 assert.ok(live.includes('this.confirmationRequired && !this.lateConfirmed') && !live.includes('this.exactCatchRequired && !this.weighCaught')&&live.includes('request_key:this.weighKey')&&live.includes('uploadWeighing('));
 assert.ok(gift.includes('this.formKind==="service"?"gift"')&&gift.includes('name="public_value"')&&gift.includes('sponsor:this.draft.sponsor'));
 assert.ok(css.includes('repeat(auto-fill,minmax(40px,1fr))')&&css.includes('data-state="late"')&&css.includes('data-tone="urgent"')&&css.includes('@media(orientation:portrait)'));
-console.log("PASS 018: local dates, arbitrary duration, reservation, seat states/filter/metrics, units and batches, late weigh, permissions, award/gift indicators, privacy/polling/TV source guards.");
+console.log("PASS 018: local dates, arbitrary duration, reservation, seat states/metrics, units and batches, late weigh, permissions, award/gift indicators, privacy/polling/TV source guards.");

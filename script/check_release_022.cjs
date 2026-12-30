@@ -6,8 +6,9 @@ const code=source.replace(/^import .*$/gm,"").replace(/<template>[\s\S]*?<\/temp
 const Live=new Function("Component",code+";return LiveBoard;")(class {});
 const b=Object.create(Live.prototype);
 Object.assign(b,{args:{},now:Date.parse("2026-12-23T06:00:00Z"),offset:0,seatSearch:"",seatFilter:"all",data:{can_manage:true,status:"running",show_most:true,recording_mode:"flexible",competition:true,ends_at_iso:"2026-12-23T14:00:00Z",display:{fish_count:true,ranking:true,booked:true,sessions:true},seats:[{number:1,count:1,eligible_fish_count:0},{number:5,count:3,eligible_fish_count:2,count_rank:2},{number:6,count:25,eligible_fish_count:0},{number:7,count:10,eligible_fish_count:8,count_rank:1},{number:34,count:0}]}});
-b.setSeatMode("fish");assert.deepEqual(b.visibleSeats.filter(s=>s.rank).sort((a,b)=>a.rank-b.rank).map(s=>s.number),[6,7,5]);
-assert.equal(b.visibleSeats.find(s=>s.number===6).metric,"25 cá · 0 tính giải");
+b.setSeatMode("fish");assert.deepEqual(b.visibleSeats.filter(s=>s.rank).sort((a,b)=>a.rank-b.rank).map(s=>s.number),[6,7,5,1]);
+assert.equal(b.visibleSeats.find(s=>s.number===6).metric,"25 cá");
+assert.equal(b.visibleSeats.find(s=>s.number===6).secondaryCount,"0 tính giải");
 b.setSeatMode("most");assert.deepEqual(b.visibleSeats.filter(s=>s.rank).sort((a,b)=>a.rank-b.rank).map(s=>s.number),[7,5]);
 assert.equal(b.visibleSeats.find(s=>s.number===6).metric,"0 tính giải");
 b.draftSeat=34;assert.ok(b.canQuickReceive);b.toggleQuickReceive();assert.equal(b.quickStart,"2026-12-23T13:00");b.quickReceiveHours(5);assert.equal(b.quickEnd,"2026-12-23T18:00");
@@ -23,4 +24,4 @@ assert.ok(ctrl.includes('row.reserved? == (params[:quick_reserved] == "true")')&
 assert.ok(ctrl.includes('most_qualification_note(t, r, primary)')&&ctrl.includes('minimum = category["min_weight_grams"] || t.min_weight_grams'));
 assert.ok(migration.includes('unique: true')&&migration.includes('on_delete: :cascade'));
 assert.ok(visibility.includes(':can_manage_operators, :can_manage_privacy')&&visibility.includes('s.except!(:eligible_fish_count, :count_rank) unless f["ranking"]'));
-console.log("PASS 022: raw top 3, eligible rankings, empty seat quick receive, settlement and preview guards; operator permission/DB/privacy source guards.");
+console.log("PASS 022: raw ranks, eligible rankings, empty seat quick receive, settlement and preview guards; operator permission/DB/privacy source guards.");
