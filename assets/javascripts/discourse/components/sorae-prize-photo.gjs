@@ -29,11 +29,12 @@ export default class PrizePhoto extends Component {
     finally { this.busy = false; }
   }
   <template>
-    {{#if @award.prize_photo}}
+    {{#unless @hideImage}}{{#if @award.prize_photo}}
       <a href={{@award.prize_photo.url}} target="_blank" rel="noopener noreferrer" class="sorae-prize-photo">
         <img src={{@award.prize_photo.url}} alt={{@award.title}} loading="lazy" />
       </a>
     {{/if}}
+    {{/unless}}
     {{#if @manage}}
       <details class="sorae-prize-photo-drawer"><summary>Quản lý ảnh phần thưởng</summary><div class="sorae-prize-photo-controls">
         <label>{{if @award.prize_photo "Thay ảnh phần thưởng" "Thêm ảnh phần thưởng (tùy chọn)"}}

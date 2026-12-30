@@ -137,6 +137,7 @@ export default class TournamentBoard extends Component {
       logo: t.pond_logo?.url || t.event_logo?.url,
       initials: this.cardInitials(t),
       compactTime: this.cardTime(t),
+      occupancyProgress:Math.max(0,Math.min(Number(t.capacity)||1,Number(t.approved_count)||0)),
       scheduleTime:this.cardTime(t,false),
       isLiveCard:t.mode==="live",
       manageLink: this.managerContext?this.managerDetail(t.id):(t.public_path || `/giai-dau?id=${t.id}`)+((t.public_path || "").includes("?") || !t.public_path?"&":"?")+"manage=true",
@@ -543,7 +544,7 @@ export default class TournamentBoard extends Component {
           <div class="sorae-list-header"><h1>Giải đấu đã xóa</h1><p>Khôi phục để hiển thị lại giải và dữ liệu.</p></div>
           <div class="sorae-list">{{#each this.items key="id" as |t|}}<article class="sorae-card"><h2>{{t.title}}</h2><p>{{t.pond_name}} · {{t.deleted_label}}</p><button type="button" class="btn" disabled={{this.busy}} {{on "click" (fn this.restoreTournament t.id t.title)}}>Khôi phục</button></article>{{else}}<p>Thùng rác trống.</p>{{/each}}</div>
         {{else}}
-          <header class="sorae-list-header sorae-directory-header sorae-directory-compact-header">
+          <header class="sorae-list-header sorae-directory-header sorae-directory-compact-header" data-manager={{this.managerContext}}>
             {{#if @model.author}}
               <div class="sorae-author-heading">{{#if @model.author.avatar_url}}<img src={{@model.author.avatar_url}} alt=""/>{{/if}}<div><h1>@{{@model.author.username}}</h1><a href={{@model.author.profile_path}}>Xem hồ sơ thành viên</a></div></div>
             {{else if @model.mine}}<h1>Chương trình của tôi</h1>
@@ -558,7 +559,7 @@ export default class TournamentBoard extends Component {
             <nav class="sorae-directory-kinds" aria-label="Loại chương trình">{{#each this.kinds as |k|}}<a class="btn" data-active={{k.active}} href={{k.link}}>{{k.label}}</a>{{/each}}</nav>
             <div class="sorae-actions"><a href={{this.todayLink}}>Hôm nay</a><a href={{this.allLink}}>Xóa bộ lọc</a>{{#if @model.pond_name}}<a href={{this.pondLink}}>Tất cả ngày</a><TournamentQR @path={{this.pondLink}} @label="hồ câu" />{{/if}}{{#if @model.logged_in}}<a class="btn" href={{this.mineLink}}>Chương trình của tôi</a>{{/if}}</div>
           </header>
-          <div class="sorae-list sorae-directory-grid" aria-label="Danh sách chương trình">
+          <div class="sorae-list sorae-directory-grid" data-manager={{this.managerContext}} aria-label="Danh sách chương trình">
             {{#each this.directoryItems key="id" as |t|}}
               <article class="sorae-card sorae-directory-card sorae-directory-compact">
                 <div class="sorae-directory-summary">
@@ -572,8 +573,9 @@ export default class TournamentBoard extends Component {
                     <h3><a class="sorae-directory-main-link" href={{t.link}}>{{t.title}}</a></h3>
                     {{#if t.pond_name}}<p class="sorae-location">{{#if t.pond_path}}<a class="sorae-directory-secondary-link" href={{t.pond_path}}>{{t.pond_name}}</a>{{else}}{{t.pond_name}}{{/if}}</p>{{/if}}
                     {{#if t.owner_info}}<a class="sorae-owner sorae-directory-secondary-link" href={{t.owner_info.path}}>{{#if t.owner_info.avatar_url}}<img src={{t.owner_info.avatar_url}} alt="" loading="lazy"/>{{/if}}<span>@{{t.owner_info.username}}</span></a>{{/if}}
-                    {{#if t.scheduleTime}}<p class="sorae-directory-time">{{t.scheduleTime}}{{#if t.remainingLabel}} · {{t.remainingLabel}}{{/if}}</p>{{else if t.remainingLabel}}<p class="sorae-directory-time">{{t.remainingLabel}}</p>{{/if}}
+                    {{#if this.managerContext}}{{#if t.display.schedule}}<div class="sorae-directory-dates"><span>◷ Bắt đầu <strong>{{t.starts_label}}</strong></span><span>◷ Kết thúc dự kiến <strong>{{t.ends_label}}</strong></span>{{#if t.remainingLabel}}<span>{{t.remainingLabel}}</span>{{/if}}</div>{{/if}}{{else}}{{#if t.scheduleTime}}<p class="sorae-directory-time">{{t.scheduleTime}}{{#if t.remainingLabel}} · {{t.remainingLabel}}{{/if}}</p>{{else if t.remainingLabel}}<p class="sorae-directory-time">{{t.remainingLabel}}</p>{{/if}}{{/if}}
                   </div>
+                  {{#if this.managerContext}}{{#if t.can_manage}}<a class="btn btn-primary sorae-directory-manage-btn" href={{t.manageLink}}>⚙ Điều hành</a>{{/if}}{{/if}}
                   {{#if t.hasActions}}
                     <details class="sorae-directory-menu" name="sorae-card-actions">
                       <summary aria-label="Thao tác chương trình" title="Thao tác chương trình">⋯</summary>
@@ -591,6 +593,7 @@ export default class TournamentBoard extends Component {
                 <div class="sorae-directory-foot">
                   {{#if t.display.booked}}<span aria-label="Số ô đã đặt">{{t.approved_count}}{{#if t.display.capacity}}/{{t.capacity}}{{/if}} ô</span>{{/if}}
                   {{#if t.display.fish_count}}{{#if t.hasWeighCount}}<span>{{t.weigh_count}} cá</span>{{/if}}{{/if}}
+                  {{#if this.managerContext}}{{#if t.display.booked}}{{#if t.display.capacity}}<progress class="sorae-directory-occupancy" aria-label="Số ô đã đặt" max={{t.capacity}} value={{t.occupancyProgress}}></progress>{{/if}}{{/if}}{{/if}}
                   <span class="sorae-directory-kind">{{t.kindLabel}}</span>
                   <span class="sorae-directory-chevron" aria-hidden="true">›</span>
                 </div>
