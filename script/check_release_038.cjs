@@ -15,28 +15,33 @@ const big=Array.from({length:7},(_,i)=>({seat:i+1,rank:i+1,weight_grams:12000-i*
 const small=Array.from({length:7},(_,i)=>({seat:7-i,rank:i+1,weight_grams:1000+i*100,weighed_at:time}));
 const counts=Array.from({length:10},(_,i)=>({seat:i+1,rank:i+1,fish_count:10-i}));
 const history=Array.from({length:50},(_,i)=>({id:50-i,seat:i%5+1,weight_grams:i%2===0?1000:null,voided:i%13===0,weighed_at:time,qualified:true}));
-Object.assign(b,{args:{},data:{id:5,competition:true,status:"running",can_manage:true,show_biggest:true,show_smallest:true,show_most:true,capacity:45,display:{booked:true,fish_count:true,ranking:true,history:true,awards:true,gifts:true,gift_stock:true,gift_history:true,sessions:true},category_rankings:[{kind:"biggest",rows:big},{kind:"smallest",rows:small}],count_ranking:counts,ranking:big,history,awards:[{key:"biggest",title:"Cá lớn nhất",result:{seat:1}},{key:"smallest",title:"Cá nhỏ nhất",result:{seat:7}}],bulk_weights:[{id:1,weight_grams:3000},{id:2},{id:3},{id:4}]},now:Date.parse(time),offset:0,awardDraft:{seat:""},seatDisplay:"",seatResultLimit:5,fullSeatResults:false,rankViews:{},historyLimit:5,historyPage:1,historySeat:"",historyStatus:"",historyCollapsed:false,bulkExpanded:false});
+Object.assign(b,{args:{},data:{id:5,competition:true,status:"running",can_manage:true,show_biggest:true,show_smallest:true,show_most:true,capacity:45,display:{booked:true,fish_count:true,ranking:true,history:true,awards:true,gifts:true,gift_stock:true,gift_history:true,sessions:true},category_rankings:[{kind:"biggest",rows:big},{kind:"smallest",rows:small}],count_ranking:counts,ranking:big,history,awards:[{key:"biggest",title:"Cá lớn nhất",result:{seat:1}},{key:"smallest",title:"Cá nhỏ nhất",result:{seat:7}}],bulk_weights:[{id:1,weight_grams:3000},{id:2},{id:3},{id:4}]},now:Date.parse(time),offset:0,awardDraft:{seat:""},seatDisplay:"",seatResultLimit:3,seatPageLimit:5,fullSeatResults:false,rankViews:{},historyLimit:5,historyPage:1,historySeat:"",historyStatus:"",historyCollapsed:false,bulkExpanded:false});
 Object.defineProperty(b,"seats",{value:seats,writable:true});
 for(const [key,first,len] of [["seat",1,12],["fish",1,12],["most",1,10],["max",1,7],["min",7,7],["gift",1,4],["time",1,12],["award",1,2]]){
   b.setSeatMode(key);
   assert.equal(b.visibleSeats.length,45,key+" seat map");
   assert.equal(b.seatResults.length,len,key+" result count");
   assert.equal(b.seatResults[0].number,first,key+" first row");
-  const limit=["max","min","most"].includes(key)?5:8;
+  const limit=["max","min","most"].includes(key)?3:key==="seat"?5:8;
   assert.equal(b.shownSeatResults.length,Math.min(len,limit),key+" preview");
-  b.toggleSeatResults();assert.equal(b.shownSeatResults.length,len);
+  if(key==="seat"){b.moreSeatPage();assert.equal(b.shownSeatResults.length,len);b.resetSeatPage();assert.equal(b.shownSeatResults.length,5);}else{b.toggleSeatResults();assert.equal(b.shownSeatResults.length,len);}
 }
 b.setSeatMode("max");assert.equal(b.seatResults[0].rankBadge,"🥇 1");assert.equal(b.seatResults[1].rankBadge,"🥈 2");assert.equal(b.seatResults[2].rankBadge,"🥉 3");
 b.changeSeatLimit({target:{value:"3"}});assert.equal(b.shownSeatResults.length,3);b.changeSeatLimit({target:{value:"10"}});assert.equal(b.shownSeatResults.length,7);
 b.changeSeatLimit({target:{value:"0"}});assert.equal(b.seatLimit,10);
 b.setSeatMode("min");assert.equal(b.seatResults[0].number,7);
-assert.deepEqual(b.categoryRankViews.map(g=>g.rows.length),[5,5]);
-assert.equal(b.countRankView.rows.length,5);
-b.changeRankLimit("category-biggest",{target:{value:"3"}});assert.deepEqual(b.categoryRankViews.map(g=>g.rows.length),[3,5]);
-b.toggleRankAll("category-biggest");assert.deepEqual(b.categoryRankViews.map(g=>g.rows.length),[7,5]);
+assert.deepEqual(b.categoryRankViews.map(g=>g.rows.length),[3,3]);
+assert.equal(b.countRankView.rows.length,3);
+const sample=b.rankView("test",[{seat:1,session_label:"Ca 3 · Vào 30/12 14:38 · Ra 30/12 19:43"},{seat:1,session_label:"Ca 4 · Vào 30/12 23:30 · Ra 31/12 01:00"},{seat:3}]);
+assert.equal(sample.rows[0].rankCa,"Ca 3");
+assert.equal(sample.rows[0].rankSessionTime,"30/12 · 14:38 – 19:43");
+assert.equal(sample.rows[1].rankSessionTime,"30/12 23:30 → 31/12 01:00");
+assert.equal(sample.rows[2].rankCa,"");
+b.changeRankLimit("category-biggest",{target:{value:"5"}});assert.deepEqual(b.categoryRankViews.map(g=>g.rows.length),[5,3]);
+b.toggleRankAll("category-biggest");assert.deepEqual(b.categoryRankViews.map(g=>g.rows.length),[7,3]);
 b.toggleRank("category-smallest");assert.equal(b.categoryRankViews[1].collapsed,true);assert.equal(b.categoryRankViews[0].collapsed,false);
 b.changeRankLimit("count",{target:{value:"10"}});assert.equal(b.countRankView.rows.length,10);
-b.data.category_rankings=[{kind:"biggest",rows:big}];assert.equal(b.weightRankView.rows.length,5);
+b.data.category_rankings=[{kind:"biggest",rows:big}];assert.equal(b.weightRankView.rows.length,3);
 b.data.category_rankings=[];b.data.ranking=[];assert.equal(b.weightRankView.rows.length,0);
 assert.equal(b.displayHistory.length,5);
 assert.equal(b.historyPages,10);b.pageJournal(1);assert.equal(b.currentHistoryPage,2);

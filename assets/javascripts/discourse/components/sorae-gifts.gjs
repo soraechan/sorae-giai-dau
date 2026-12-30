@@ -36,11 +36,13 @@ export default class Gifts extends Component {
   @tracked journalSeat="";
   @tracked journalReward="";
   @tracked journalProgram="";
-  @tracked journalLimit=5;
+  @tracked journalLimit=3;
+  @tracked openJournal={};
+  @action toggleJournal(key){this.openJournal={...this.openJournal,[key]:!this.openJournal[key]};}
   requestKeys=new Map();
-  @action filterJournal(field,e){this[field]=e.target.value;this.journalLimit=5;}
+  @action filterJournal(field,e){this[field]=e.target.value;this.journalLimit=3;}
   @action moreJournal(){this.journalLimit+=10;}
-  @action lessJournal(){this.journalLimit=5;}
+  @action lessJournal(){this.journalLimit=3;}
   @action moreGroups(id){this.visibleGroups={...this.visibleGroups,[id]:(this.visibleGroups[id]||10)+10};}
   @action clearGroups(id){this.selectedGroups={...this.selectedGroups,[id]:{}};}
   @action setGroupMode(id,mode){this.groupModes={...this.groupModes,[id]:mode};this.clearGroups(id);this.visibleGroups={...this.visibleGroups,[id]:10};}
@@ -67,9 +69,9 @@ export default class Gifts extends Component {
     return rows.filter(g=>(this.journalStatus==="all"||g.status===this.journalStatus)&&(!this.journalSeat||String(g.seat)===this.journalSeat.trim())&&(!this.journalReward||g.reward?.toLowerCase().includes(this.journalReward.toLowerCase()))&&(!this.journalProgram||g.program?.toLowerCase().includes(this.journalProgram.toLowerCase()))).sort((a,b)=>b.stamp.localeCompare(a.stamp)).map(g=>({...g,statusLabel:labels[g.status],time:stamp(g.stamp)||g.time_label,shortTime:shortStamp(g.stamp)||g.time_label,approvalTime:stamp(g.approved_at),deliveryTime:stamp(g.delivered_at)}));
   }
   get journalGroups(){const groups=new Map();for(const g of this.journal){const key=JSON.stringify([g.programId,g.seat,g.session_key||g.key,g.program,g.reward,g.status]);const row=groups.get(key)||{...g,key,quantity:0,items:[]};row.quantity+=g.quantity;row.items.push(g);groups.set(key,row);}return [...groups.values()];}
-  get journalRows(){return this.journalGroups.slice(0,this.journalLimit);}
+  get journalRows(){return this.journalGroups.slice(0,this.journalLimit).map(r=>({...r,expanded:Boolean(this.openJournal[r.key])}));}
   get journalMore(){return this.journalGroups.length>this.journalLimit;}
-  get journalExpanded(){return this.journalLimit>5;}
+  get journalExpanded(){return this.journalLimit>3;}
   get rewardTotals(){const counts=new Map();for(const g of this.journal.filter(r=>r.status==="delivered"))counts.set(g.reward,(counts.get(g.reward)||0)+g.quantity);return [...counts].map(([name,count])=>({name,count}));}
 
   newStockKey(){return globalThis.crypto?.randomUUID?.() || (Date.now().toString(36)+"-"+Math.random().toString(36).slice(2)+"-"+Math.random().toString(36).slice(2));}
@@ -123,7 +125,7 @@ export default class Gifts extends Component {
         modeApprove:mode==="approve",modeDeliver:mode==="deliver",modeAll:mode==="all",selectedCount,groups, visibleGroups:groups.slice(0,this.visibleGroups[gift.id]||10), moreGroups:groups.length>(this.visibleGroups[gift.id]||10),
         selectedApproval:groups.filter(g=>g.selected).reduce((n,g)=>n+g.approveIds.filter(id=>g.selectedIds.includes(id)).length,0),
         selectedDelivery:groups.filter(g=>g.selected).reduce((n,g)=>n+g.deliverIds.filter(id=>g.selectedIds.includes(id)).length,0),
-        latestGrants:this.expandedLogs[gift.id]?scoped:scoped.slice(0,5),moreLogs:scoped.length>5,allLogs:Boolean(this.expandedLogs[gift.id]),
+        latestGrants:this.expandedLogs[gift.id]?scoped:scoped.slice(0,3),moreLogs:scoped.length>3,allLogs:Boolean(this.expandedLogs[gift.id]),
         showStock:this.panels[gift.id]==="stock",showDelivery:this.panels[gift.id]==="deliver"||Boolean(this.args.visitId),showPhoto:this.panels[gift.id]==="photo",
         statusTone:gift.status==="Đang diễn ra"?"active":gift.status==="Sắp diễn ra"?"upcoming":"inactive",
       };
@@ -352,14 +354,15 @@ export default class Gifts extends Component {
         <details class="sl-gift-filter"><summary>⌕ Bộ lọc nhật ký</summary><div class="sl-gift-journal-filters"><label>Trạng thái<select value={{this.journalStatus}} {{on "change" (fn this.filterJournal "journalStatus")}}><option value="delivered">Đã trao</option><option value="pending">Chờ duyệt</option><option value="approved">Chờ trao</option><option value="revoked">Đã hủy / giảm</option><option value="all">Tất cả</option></select></label><label>Ô<input type="number" min="1" value={{this.journalSeat}} {{on "input" (fn this.filterJournal "journalSeat")}} /></label><label>Tên quà<input value={{this.journalReward}} {{on "input" (fn this.filterJournal "journalReward")}} /></label><label>Chương trình<input value={{this.journalProgram}} {{on "input" (fn this.filterJournal "journalProgram")}} /></label></div></details>
         <div class="sl-gift-bulk sl-gift-journal-totals">{{#each this.rewardTotals key="name" as |r|}}<span>{{r.name}}: <b>{{r.count}} phần</b></span>{{/each}}</div>
         <div class="sl-gift-journal-rows">{{#each this.journalRows key="key" as |r|}}
-          <details class="sl-gift-journal-entry"><summary>
+          <article class="sl-gift-journal-entry">
+          <button class="sl-gift-journal-trigger" type="button" aria-expanded={{r.expanded}} {{on "click" (fn this.toggleJournal r.key)}}>
             <span class="sl-gift-seat"><strong>Ô {{r.seat}}</strong>{{#if r.session_ca}}<small>{{r.session_ca}}</small>{{/if}}</span>
-            <span class="sl-gift-journal-info"><b>{{r.quantity}} phần · {{r.reward}}</b>{{#if r.recipient}}<small>{{r.recipient}}</small>{{/if}}<small>{{r.program}} · {{r.shortTime}}</small></span>
-            <span class="sl-gift-log-state" data-state={{r.status}}>{{r.statusLabel}}</span>
-            <span class="sl-gift-chevron" aria-hidden="true">›</span>
-          </summary>
+            <span class="sl-gift-journal-info"><b>{{r.quantity}} phần · {{r.reward}}</b>{{#if r.recipient}}<small>{{r.recipient}}</small>{{/if}}<small>{{r.shortTime}}</small></span>
+            <span class="sl-gift-journal-end"><span class="sl-gift-log-state" data-state={{r.status}}>{{r.statusLabel}}</span><span class="sl-gift-chevron" aria-hidden="true">{{if r.expanded "⌄" "›"}}</span></span>
+          </button>
+          {{#if r.expanded}}<p class="sl-gift-program-line">{{r.program}}</p>
           {{#if r.session_label}}<p class="sl-session-label">{{r.session_label}}</p>{{/if}}
-          <ul class="sl-gift-owner-list">{{#each r.items key="key" as |item|}}<li><div><strong>{{item.reward}} · {{item.statusLabel}}</strong><small>{{#if item.catch_time_label}}Lên cá {{item.catch_time_label}} · {{/if}}{{item.time}}{{#if item.approvalTime}} · Duyệt {{item.approvalTime}}{{#if item.approved_by}} @{{item.approved_by}}{{/if}}{{/if}}{{#if item.deliveryTime}} · Trao {{item.deliveryTime}}{{#if item.delivered_by}} @{{item.delivered_by}}{{/if}}{{/if}}</small></div>{{#if item.financePath}}<a class="sl-btn" href={{item.financePath}}>Ghi chi</a>{{/if}}</li>{{/each}}</ul></details>
+          <ul class="sl-gift-owner-list">{{#each r.items key="key" as |item|}}<li><div><strong>{{item.reward}} · {{item.statusLabel}}</strong><small>{{#if item.catch_time_label}}Lên cá {{item.catch_time_label}} · {{/if}}{{item.time}}{{#if item.approvalTime}} · Duyệt {{item.approvalTime}}{{#if item.approved_by}} @{{item.approved_by}}{{/if}}{{/if}}{{#if item.deliveryTime}} · Trao {{item.deliveryTime}}{{#if item.delivered_by}} @{{item.delivered_by}}{{/if}}{{/if}}</small></div>{{#if item.financePath}}<a class="sl-btn" href={{item.financePath}}>Ghi chi</a>{{/if}}</li>{{/each}}</ul>{{/if}}</article>
         {{else}}<p class="sl-gift-empty">Chưa có quà phù hợp.</p>{{/each}}</div>
         <div class="sl-gift-journal-footer">{{#if this.journalMore}}<button class="sl-btn" type="button" {{on "click" this.moreJournal}}>Xem thêm ({{this.journalGroups.length}} nhóm)</button>{{/if}}{{#if this.journalExpanded}}<button class="sl-btn" type="button" {{on "click" this.lessJournal}}>Thu gọn</button>{{/if}}</div>
       </section>{{/if}}

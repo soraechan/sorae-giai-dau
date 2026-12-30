@@ -14,8 +14,10 @@ const data={id:55,gifts:[{id:9,title:"Lên cá tặng gà",grants:[row(1,1,{appr
   g.setGroupMode(9,"deliver");
   assert.equal(g.gifts[0].groups[0].sessionCa,"Ca 1");
   await g.groupDeliverAll(9,g.gifts[0].groups[0]);assert.equal(calls[0].grant_ids,"1,2");
-  assert.equal(g.journalRows.length,5);assert.equal(g.journalMore,true);
-  g.moreJournal();assert.equal(g.journalRows.length,15);g.lessJournal();assert.equal(g.journalRows.length,5);
+  assert.equal(g.journalRows.length,3);assert.equal(g.journalMore,true);
+  const key=g.journalRows[0].key;g.toggleJournal(key);assert.equal(g.journalRows[0].expanded,true);g.toggleJournal(key);assert.equal(g.journalRows[0].expanded,false);
+  assert.equal(g.rewardTotals[0].count,20);
+  g.moreJournal();assert.equal(g.journalRows.length,13);g.lessJournal();assert.equal(g.journalRows.length,3);
   const scoped=new Gifts(null,{data,manage:true,visitId:2});
   assert.equal(scoped.gifts[0].groups[0].sessionCa,"Ca 2");
   g.setGroupMode(9,"all");assert.equal(g.gifts[0].groups.length,22);

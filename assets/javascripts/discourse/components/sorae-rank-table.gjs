@@ -5,7 +5,7 @@ import { action } from "@ember/object";
 import { on } from "@ember/modifier";
 
 export default class RankTable extends Component {
-  @tracked limit=5;
+  @tracked limit=3;
   @tracked all=false;
   @tracked collapsed=false;
   get selected(){return {["v"+this.limit]:true};}

@@ -12,6 +12,18 @@ import { ajax } from "discourse/lib/ajax";
 
 const formatKg = (g) => g == null ? "—" : (g / 1000).toLocaleString("vi-VN", { maximumFractionDigits: 3 }) + " kg";
 const rankText = (rank) => rank ? (({1:"🥇",2:"🥈",3:"🥉"})[rank] ? ({1:"🥇",2:"🥈",3:"🥉"})[rank]+" "+rank : "#"+rank) : "";
+// Presentation only: compact a server-provided session label without changing
+// participation identity, chronological rank, date or privacy settings.
+function rankDisplayRow(row){
+  const label=String(row.session_label||"").trim();
+  const ca=label.match(/^(Ca \d+)\s*·\s*/);
+  let timing=ca?label.slice(ca[0].length):label;
+  const range=timing.match(/^Vào (\d{2}\/\d{2}) (\d{2}:\d{2}) · Ra (\d{2}\/\d{2}) (\d{2}:\d{2})$/);
+  if(range)timing=range[1]===range[3]?range[1]+" · "+range[2]+" – "+range[4]:range[1]+" "+range[2]+" → "+range[3]+" "+range[4];
+  const active=timing.match(/^Vào (\d{2}\/\d{2}) (\d{2}:\d{2}) · Chưa trả ô$/);
+  if(active)timing=active[1]+" · Vào "+active[2]+" · Chưa trả ô";
+  return {...row,rankCa:ca?.[1]||"",rankSessionTime:timing};
+}
 const prizeText = (value) => {
   const raw=String(value??"").trim();
   return /^\d+$/.test(raw) && Number.isSafeInteger(Number(raw)) ? Number(raw).toLocaleString("vi-VN")+" đ" : raw;
@@ -104,7 +116,13 @@ export default class LiveBoard extends Component {
     return modes.map(m=>({...m,icon:icons[m.key],active:m.key===this.seatMode}));
   }
   @tracked fullSeatResults=false;
-  @action setSeatMode(mode){this.seatDisplay=mode;this.fullSeatResults=false;}
+  @tracked seatPageLimit=5;
+  @action setSeatMode(mode){this.seatDisplay=mode;this.fullSeatResults=false;this.seatPageLimit=5;this.seatResultLimit=3;}
+  @action moreSeatPage(){this.seatPageLimit+=10;}
+  @action resetSeatPage(){this.seatPageLimit=5;}
+  get seatListMode(){return this.seatMode==="seat";}
+  get seatPageExpanded(){return this.seatPageLimit>5;}
+  get moreSeatPageRows(){return this.seatResults.length>this.seatPageLimit;}
   @action toggleSeatResults(){this.fullSeatResults=!this.fullSeatResults;}
   get seatResultTitle(){return this.seatModes.find(m=>m.active)?.label||"Chỗ ngồi";}
   get seatResults(){
@@ -132,10 +150,10 @@ export default class LiveBoard extends Component {
     const list=rows.filter(s=>mode==="seat"?Boolean(s.occupied||s.reserved||s.supplemented||s.count||s.awardLabels.length):mode==="time"?Boolean(s.occupied&&s.session_ends_iso):Number(value(s))>0);
     return list.map(r=>({...r,resultKey:"seat:"+r.number})).sort((a,b)=>a.rank&&b.rank?a.rank-b.rank:mode==="seat"?a.number-b.number:["min","time"].includes(mode)?value(a)-value(b)||a.number-b.number:value(b)-value(a)||a.number-b.number);
   }
-  @tracked seatResultLimit=5;
+  @tracked seatResultLimit=3;
   get seatRankingMode(){return ["max","min","most"].includes(this.seatMode);}
   get seatLimitSelected(){return {["v"+this.seatResultLimit]:true};}
-  get seatLimit(){return this.seatRankingMode?this.seatResultLimit:8;}
+  get seatLimit(){return this.seatRankingMode?this.seatResultLimit:this.seatListMode?this.seatPageLimit:8;}
   @action changeSeatLimit(e){const n=Number(e.target.value);if([3,5,10].includes(n)){this.seatResultLimit=n;this.fullSeatResults=false;}}
   get shownSeatResults(){return this.fullSeatResults?this.seatResults:this.seatResults.slice(0,this.seatLimit);}
   get moreSeatResults(){return this.seatResults.length>this.seatLimit;}
@@ -200,8 +218,8 @@ export default class LiveBoard extends Component {
   get multiRanking(){return this.categoryRankings.length>1;}
   @tracked rankViews={};
   rankView(key,rows){
-    const source=rows||[], state=this.rankViews[key]||{}, limit=state.limit||5;
-    return {key,rows:state.all?source:source.slice(0,limit),total:source.length,more:source.length>limit,all:Boolean(state.all),collapsed:Boolean(state.collapsed),selected:{["v"+limit]:true}};
+    const source=rows||[], state=this.rankViews[key]||{}, limit=state.limit||3;
+    return {key,rows:(state.all?source:source.slice(0,limit)).map(rankDisplayRow),total:source.length,more:source.length>limit,all:Boolean(state.all),collapsed:Boolean(state.collapsed),selected:{["v"+limit]:true}};
   }
   @action changeRankLimit(key,e){
     const limit=Number(e.target.value);
@@ -1429,7 +1447,7 @@ export default class LiveBoard extends Component {
               <span class="sl-seat-result-value"><strong>{{if r.metric r.metric r.countLabel}}</strong>{{#if r.secondaryCount}}<small>{{r.secondaryCount}}</small>{{/if}}<span aria-hidden="true">›</span></span>
             </button>
           {{else}}<p class="sl-muted sl-seat-results-empty">Chưa có dữ liệu phù hợp.</p>{{/each}}
-          {{#if this.moreSeatResults}}<button class="sl-btn sl-seat-results-more" type="button" {{on "click" this.toggleSeatResults}}>{{if this.fullSeatResults "Thu gọn" "Xem tất cả"}}</button>{{/if}}
+          {{#if this.seatListMode}}<div class="sl-seat-page-actions">{{#if this.moreSeatPageRows}}<button class="sl-btn" type="button" {{on "click" this.moreSeatPage}}>Xem thêm</button>{{/if}}{{#if this.seatPageExpanded}}<button class="sl-btn" type="button" {{on "click" this.resetSeatPage}}>Thu gọn</button>{{/if}}</div>{{else}}{{#if this.moreSeatResults}}<button class="sl-btn sl-seat-results-more" type="button" {{on "click" this.toggleSeatResults}}>{{if this.fullSeatResults "Thu gọn" "Xem tất cả"}}</button>{{/if}}{{/if}}
         </section>
         {{#if this.currentSeat}}
           <div class="sl-seat-overlay"><button type="button" class="sl-seat-shade" aria-label="Đóng bảng ô" {{on "click" this.clearSeat}}></button>
@@ -1579,13 +1597,13 @@ export default class LiveBoard extends Component {
         <section class="sl-panel" id={{if @preview "sorae-public-count-ranking-section" "sorae-count-ranking-section"}} data-tv-section="ranking">
           <div class="sl-section-head"><h2>🏅 Xếp hạng số cá đủ điều kiện</h2><span class="sl-muted">{{if this.isFinished "Theo nhật ký" "Tạm thời"}}</span></div>
           <div class="sl-rank-toolbar"><span class="sl-muted">{{this.countRankView.total}} kết quả</span><div class="sl-compact-controls"><select aria-label="Số hạng hiển thị" {{on "change" (fn this.changeRankLimit this.countRankView.key)}}><option value="3" selected={{this.countRankView.selected.v3}}>Top 3</option><option value="5" selected={{this.countRankView.selected.v5}}>Top 5</option><option value="10" selected={{this.countRankView.selected.v10}}>Top 10</option></select><button type="button" class="sl-btn" aria-expanded={{if this.countRankView.collapsed false true}} {{on "click" (fn this.toggleRank this.countRankView.key)}}>{{if this.countRankView.collapsed "Mở" "Thu gọn"}}</button></div></div>{{#unless this.countRankView.collapsed}}          <div class="sl-table-wrap">
-            <table class="sl-table">
-              <thead><tr><th>Hạng</th><th>Ô</th><th>Số cá đủ điều kiện</th></tr></thead>
-              <tbody>
-                {{#each this.countRankView.rows as |r|}}<tr data-rank={{r.rank}}><td><span class="sl-ranking-medal">{{r.rankLabel}}</span></td><td><strong>Ô {{r.seat}}{{#if r.public_angler}} · {{r.public_angler}}{{/if}}{{#if r.session_label}}<small class="sl-session-label">{{r.session_label}}</small>{{/if}}</strong></td><td>{{r.fish_count}} con</td></tr>
-                {{else}}<tr><td colspan="3">Chưa có cá đủ điều kiện.</td></tr>{{/each}}
-              </tbody>
-            </table>
+            <table class="sl-table sl-rank-responsive">
+              <thead><tr><th>Hạng</th><th>Ô câu</th><th>Số cá</th><th>Thời gian</th></tr></thead>
+              <tbody>{{#each this.countRankView.rows as |r|}}<tr data-rank={{r.rank}} data-latest={{r.latest}}>
+      <td class="sl-rank-position"><span class="sl-ranking-medal">{{r.rankLabel}}</span></td>
+      <td class="sl-rank-person"><span class="sl-rank-seatline"><strong>Ô {{r.seat}}</strong>{{#if r.rankCa}}<span class="sl-rank-ca">{{r.rankCa}}</span>{{/if}}</span>{{#if r.public_angler}}<small class="sl-rank-name">{{r.public_angler}}</small>{{/if}}{{#if r.latest}}<small class="sl-latest-chip">{{r.latestLabel}}</small>{{/if}}</td>
+      <td class="sl-rank-metric"><strong>{{r.fish_count}} con</strong></td>
+      <td class="sl-rank-timing" data-has-time={{if r.rankSessionTime "true" "false"}}>{{#if r.rankSessionTime}}<small>◷ {{r.rankSessionTime}}</small>{{/if}}</td></tr>{{else}}<tr class="sl-rank-empty"><td colspan="4">Chưa có cá đủ điều kiện.</td></tr>{{/each}}</tbody></table>
           </div>
 {{#if this.countRankView.more}}<button type="button" class="sl-btn" {{on "click" (fn this.toggleRankAll this.countRankView.key)}}>{{if this.countRankView.all "Thu gọn danh sách" "Xem tất cả"}}</button>{{/if}}{{/unless}}
           <p class="sl-muted">Theo tiêu chí hạng mục Nhiều cá đầu tiên (nếu có), nếu không theo điều kiện chung. Người nhận giải có thể khác hạng 1 nếu mỗi lượt câu chỉ nhận một giải.</p>
@@ -1596,22 +1614,17 @@ export default class LiveBoard extends Component {
         {{#if this.showWeightRanking}}
         <section class="sl-panel sl-ranking-panel" id={{if @preview "sorae-public-ranking-section" "sorae-ranking-section"}}>
           <div class="sl-section-head"><h2>🏅 {{this.rankingTitle}}</h2><span class="sl-muted">{{if this.isFinished "Chính thức" "Tạm thời"}}</span></div>
-          {{#if this.multiRanking}}{{#each this.categoryRankViews key="key" as |group|}}<h3>{{group.title}}</h3><div class="sl-rank-toolbar"><span class="sl-muted">{{group.total}} kết quả</span><div class="sl-compact-controls"><select aria-label="Số hạng hiển thị" {{on "change" (fn this.changeRankLimit group.key)}}><option value="3" selected={{group.selected.v3}}>Top 3</option><option value="5" selected={{group.selected.v5}}>Top 5</option><option value="10" selected={{group.selected.v10}}>Top 10</option></select><button type="button" class="sl-btn" aria-expanded={{if group.collapsed false true}} {{on "click" (fn this.toggleRank group.key)}}>{{if group.collapsed "Mở" "Thu gọn"}}</button></div></div>{{#unless group.collapsed}}<div class="sl-table-wrap"><table class="sl-table"><thead><tr><th>Hạng</th><th>Ô</th><th>Trọng lượng</th><th>Giờ cân</th></tr></thead><tbody>{{#each group.rows as |r|}}<tr data-rank={{r.rank}}><td><span class="sl-ranking-medal">{{r.rankLabel}}</span></td><td>Ô {{r.seat}}{{#if r.public_angler}} · {{r.public_angler}}{{/if}}</td><td>{{r.weight_label}}</td><td>{{r.clock}}</td></tr>{{else}}<tr><td colspan="4">Chưa có kết quả.</td></tr>{{/each}}</tbody></table></div>{{#if group.more}}<button type="button" class="sl-btn" {{on "click" (fn this.toggleRankAll group.key)}}>{{if group.all "Thu gọn danh sách" "Xem tất cả"}}</button>{{/if}}{{/unless}}{{/each}}{{else}}<p class="sl-muted">{{this.eligibleText}}</p><div class="sl-rank-toolbar"><span class="sl-muted">{{this.weightRankView.total}} kết quả</span><div class="sl-compact-controls"><select aria-label="Số hạng hiển thị" {{on "change" (fn this.changeRankLimit this.weightRankView.key)}}><option value="3" selected={{this.weightRankView.selected.v3}}>Top 3</option><option value="5" selected={{this.weightRankView.selected.v5}}>Top 5</option><option value="10" selected={{this.weightRankView.selected.v10}}>Top 10</option></select><button type="button" class="sl-btn" aria-expanded={{if this.weightRankView.collapsed false true}} {{on "click" (fn this.toggleRank this.weightRankView.key)}}>{{if this.weightRankView.collapsed "Mở" "Thu gọn"}}</button></div></div>{{#unless this.weightRankView.collapsed}}
+          {{#if this.multiRanking}}{{#each this.categoryRankViews key="key" as |group|}}<h3>{{group.title}}</h3><div class="sl-rank-toolbar"><span class="sl-muted">{{group.total}} kết quả</span><div class="sl-compact-controls"><select aria-label="Số hạng hiển thị" {{on "change" (fn this.changeRankLimit group.key)}}><option value="3" selected={{group.selected.v3}}>Top 3</option><option value="5" selected={{group.selected.v5}}>Top 5</option><option value="10" selected={{group.selected.v10}}>Top 10</option></select><button type="button" class="sl-btn" aria-expanded={{if group.collapsed false true}} {{on "click" (fn this.toggleRank group.key)}}>{{if group.collapsed "Mở" "Thu gọn"}}</button></div></div>{{#unless group.collapsed}}<div class="sl-table-wrap"><table class="sl-table sl-rank-responsive"><thead><tr><th>Hạng</th><th>Ô câu</th><th>Trọng lượng</th><th>Thời gian</th></tr></thead><tbody>{{#each group.rows as |r|}}<tr data-rank={{r.rank}} data-latest={{r.latest}}>
+      <td class="sl-rank-position"><span class="sl-ranking-medal">{{r.rankLabel}}</span></td>
+      <td class="sl-rank-person"><span class="sl-rank-seatline"><strong>Ô {{r.seat}}</strong>{{#if r.rankCa}}<span class="sl-rank-ca">{{r.rankCa}}</span>{{/if}}</span>{{#if r.public_angler}}<small class="sl-rank-name">{{r.public_angler}}</small>{{/if}}{{#if r.latest}}<small class="sl-latest-chip">{{r.latestLabel}}</small>{{/if}}</td>
+      <td class="sl-rank-metric"><strong>{{r.weight_label}}</strong></td>
+      <td class="sl-rank-timing" data-has-time={{if r.rankSessionTime "true" (if r.clock "true" "false")}}>{{#if r.rankSessionTime}}<small>◷ {{r.rankSessionTime}}</small>{{/if}}{{#if r.clock}}<small>Giờ cân: {{r.clock}}</small>{{/if}}</td></tr>{{else}}<tr class="sl-rank-empty"><td colspan="4">Chưa có kết quả.</td></tr>{{/each}}</tbody></table></div>{{#if group.more}}<button type="button" class="sl-btn" {{on "click" (fn this.toggleRankAll group.key)}}>{{if group.all "Thu gọn danh sách" "Xem tất cả"}}</button>{{/if}}{{/unless}}{{/each}}{{else}}<p class="sl-muted">{{this.eligibleText}}</p><div class="sl-rank-toolbar"><span class="sl-muted">{{this.weightRankView.total}} kết quả</span><div class="sl-compact-controls"><select aria-label="Số hạng hiển thị" {{on "change" (fn this.changeRankLimit this.weightRankView.key)}}><option value="3" selected={{this.weightRankView.selected.v3}}>Top 3</option><option value="5" selected={{this.weightRankView.selected.v5}}>Top 5</option><option value="10" selected={{this.weightRankView.selected.v10}}>Top 10</option></select><button type="button" class="sl-btn" aria-expanded={{if this.weightRankView.collapsed false true}} {{on "click" (fn this.toggleRank this.weightRankView.key)}}>{{if this.weightRankView.collapsed "Mở" "Thu gọn"}}</button></div></div>{{#unless this.weightRankView.collapsed}}
           <div class="sl-table-wrap">
-            <table class="sl-table">
-              <thead><tr><th>Hạng</th><th>Ô</th><th>Trọng lượng</th><th>Giờ cân</th></tr></thead>
-              <tbody>
-                {{#each this.weightRankView.rows as |r|}}
-                  <tr data-rank={{r.rank}} data-latest={{r.latest}}>
-                    <td><span class="sl-ranking-medal">{{r.rankLabel}}</span></td>
-                    <td><strong>Ô {{r.seat}}{{#if r.public_angler}} · {{r.public_angler}}{{/if}}{{#if r.session_label}}<small class="sl-session-label">{{r.session_label}}</small>{{/if}}</strong>{{#if r.latest}}<small class="sl-latest-chip">{{r.latestLabel}}</small>{{/if}}</td>
-                    <td class="sl-weight">{{r.weight_label}}</td><td>{{r.clock}}</td>
-                  </tr>
-                {{else}}
-                  <tr><td colspan="4">Chưa có lượt cân hợp lệ.</td></tr>
-                {{/each}}
-              </tbody>
-            </table>
+            <table class="sl-table sl-rank-responsive"><thead><tr><th>Hạng</th><th>Ô câu</th><th>Trọng lượng</th><th>Thời gian</th></tr></thead><tbody>{{#each this.weightRankView.rows as |r|}}<tr data-rank={{r.rank}} data-latest={{r.latest}}>
+      <td class="sl-rank-position"><span class="sl-ranking-medal">{{r.rankLabel}}</span></td>
+      <td class="sl-rank-person"><span class="sl-rank-seatline"><strong>Ô {{r.seat}}</strong>{{#if r.rankCa}}<span class="sl-rank-ca">{{r.rankCa}}</span>{{/if}}</span>{{#if r.public_angler}}<small class="sl-rank-name">{{r.public_angler}}</small>{{/if}}{{#if r.latest}}<small class="sl-latest-chip">{{r.latestLabel}}</small>{{/if}}</td>
+      <td class="sl-rank-metric"><strong>{{r.weight_label}}</strong></td>
+      <td class="sl-rank-timing" data-has-time={{if r.rankSessionTime "true" (if r.clock "true" "false")}}>{{#if r.rankSessionTime}}<small>◷ {{r.rankSessionTime}}</small>{{/if}}{{#if r.clock}}<small>Giờ cân: {{r.clock}}</small>{{/if}}</td></tr>{{else}}<tr class="sl-rank-empty"><td colspan="4">Chưa có lượt cân hợp lệ.</td></tr>{{/each}}</tbody></table>
           </div>
           {{#if this.weightRankView.more}}<button type="button" class="sl-btn" {{on "click" (fn this.toggleRankAll this.weightRankView.key)}}>{{if this.weightRankView.all "Thu gọn danh sách" "Xem tất cả"}}</button>{{/if}}{{/unless}}{{/if}}
         </section>
