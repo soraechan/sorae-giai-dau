@@ -541,8 +541,8 @@ export default class TournamentBoard extends Component {
         {{/if}}
       {{else}}
         {{#if @model.trash}}
-          <div class="sorae-list-header"><h1>Giải đấu đã xóa</h1><p>Khôi phục để hiển thị lại giải và dữ liệu.</p></div>
-          <div class="sorae-list">{{#each this.items key="id" as |t|}}<article class="sorae-card"><h2>{{t.title}}</h2><p>{{t.pond_name}} · {{t.deleted_label}}</p><button type="button" class="btn" disabled={{this.busy}} {{on "click" (fn this.restoreTournament t.id t.title)}}>Khôi phục</button></article>{{else}}<p>Thùng rác trống.</p>{{/each}}</div>
+          <div class="sorae-list-header"><h1>Giải đấu đã xóa</h1><p>Khôi phục trong vòng 15 ngày trước khi hệ thống tự động xóa vĩnh viễn.</p></div>
+          <div class="sorae-list">{{#each this.items key="id" as |t|}}<article class="sorae-card"><h2>{{t.title}}</h2><p>{{t.pond_name}} · {{t.deleted_label}} · Còn {{t.trash_days_left}} ngày · Hạn {{t.purge_label}}</p><button type="button" class="btn" disabled={{this.busy}} {{on "click" (fn this.restoreTournament t.id t.title)}}>Khôi phục</button></article>{{else}}<p>Thùng rác trống.</p>{{/each}}</div>
         {{else}}
           <header class="sorae-list-header sorae-directory-header sorae-directory-compact-header" data-manager={{this.managerContext}}>
             {{#if @model.author}}

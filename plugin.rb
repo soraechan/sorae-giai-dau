@@ -2,7 +2,7 @@
 
 # name: sorae-giai-dau
 # about: SORAE TRỰC TIẾP – giải câu, sự kiện Rung, tặng quà và quản lý hồ
-# version: 0.1.47
+# version: 0.1.48
 # authors: Sorae.vn
 
 enabled_site_setting :sorae_giai_dau_bat
@@ -18,4 +18,5 @@ require_relative "lib/sorae_tournaments/engine"
 
 after_initialize do
   require_relative "app/jobs/scheduled/sorae_recurring_programs"
+  require_relative "app/jobs/scheduled/sorae_purge_trash"
 end

@@ -260,7 +260,7 @@ export default class LiveBoard extends Component {
 
   get tvCategoryRankings(){return (this.tvExpanded?this.categoryRankings:this.categoryRankings.slice(0,2)).map(g=>({...g,rows:this.tvExpanded?g.rows:g.rows.slice(0,2)}));}
   @tracked historyLimit=10;
-  @action openCompetitionLocks(){const section=document.getElementById("sorae-competition-lock");if(section){section.open=true;section.scrollIntoView({block:"start",behavior:"smooth"});}}
+  @action openCompetitionLocks(){const button=document.getElementById("sorae-competition-lock-tab");if(button){button.click();button.scrollIntoView({block:"start",behavior:"smooth"});}}
   @tracked historyPage=1;
   @tracked historySeat="";
   @tracked historyStatus="";
@@ -941,7 +941,7 @@ export default class LiveBoard extends Component {
     };
     if(target==="running"&&this.data.competition_entries?.length){
       const rows=this.data.competition_entries;
-      messages.running="Bắt đầu thi đấu? "+rows.filter(r=>r.attendance==="waiting").length+" suất chưa kiểm phiếu; "+rows.filter(r=>r.attendance==="arrived"&&!r.seat).length+" chưa xếp ô; "+rows.filter(r=>r.attendance==="arrived"&&!r.received_at).length+" chưa nhận ô.";
+      messages.running="Bắt đầu thi đấu? "+rows.filter(r=>!r.seat).length+" suất chưa xếp ô; "+rows.filter(r=>!r.received_at).length+" chưa nhận ô.";
     }
     if (target === "settling" && this.now + this.offset < Date.parse(this.data.ends_at_iso)) {
       if (!window.confirm("Chưa đến giờ kết thúc dự kiến. Dừng thi đấu sớm ngay bây giờ? Cá lên sau thời điểm dừng không được tính.")) { return; }

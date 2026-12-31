@@ -151,7 +151,7 @@ module ::SoraeTournaments
         end
         row = manage ? row.merge(display: Visibility::FIELDS.index_with { true }, visibility_mode: t.visibility_mode, share_path: Visibility.share_path(t)) : Visibility.filter(row, t)
         if trash
-          row.merge(deleted_label: datetime_display(t.deleted_at))
+          row.merge(deleted_label: datetime_display(t.deleted_at), purge_label: datetime_display(t.purge_after), trash_days_left: [(t.purge_after.to_i - Time.current.to_i).fdiv(86400).ceil, 0].max)
         else
           row
         end
@@ -333,7 +333,8 @@ module ::SoraeTournaments
           check!(!::SoraeManager::Booking.exists?(tournament_id: @tournament.id,status: "reserved"),"Hủy đặt ô trong Manager trước khi xóa giải.")
         end
         check!(params[:confirm] == "true", "Hãy xác nhận xóa giải đấu.")
-        @tournament.update!(deleted_at: Time.current, deleted_by_id: current_user.id)
+        check!(owner_manager?(@tournament), "Chỉ chủ hồ hoặc quản trị viên được xóa giải.")
+        @tournament.update!(deleted_at: Time.current, purge_after: 15.days.from_now, deleted_by_id: current_user.id)
         log_change!(@tournament, "Xóa giải vào thùng rác", {}, { deleted_at: @tournament.deleted_at.iso8601 })
       end
       success
@@ -348,7 +349,8 @@ module ::SoraeTournaments
         raise Discourse::NotFound if t.deleted_at.nil?
         check!(!t.pond&.manager_archived?, "Hồ đã lưu trữ. Khôi phục hồ trước.")
         deleted = t.deleted_at.iso8601
-        t.update!(deleted_at: nil, deleted_by_id: nil)
+        check!(t.purge_after.nil? || t.purge_after > Time.current, "Giải đã hết thời hạn khôi phục.")
+        t.update!(deleted_at: nil, purge_after: nil, deleted_by_id: nil)
         log_change!(t, "Khôi phục giải", { deleted_at: deleted }, { deleted_at: nil })
       end
       success
@@ -918,6 +920,30 @@ module ::SoraeTournaments
       success
     end
 
+    # Keep immutable record IDs, even when the displayed registration order changes.
+    def entry_order_editable?(t)
+      t.status == "open" && t.entry_order_locked_at.nil? && !t.entries.where.not(seat: nil).exists? && !t.entries.where.not(received_at: nil).exists?
+    end
+
+    def renumber_entries!(t, ordered)
+      offset = [t.entry_sequence, t.entries.maximum(:entry_number).to_i, ordered.length].max + ordered.length + 1
+      t.entries.update_all("entry_number = entry_number + #{offset}")
+      ordered.each_with_index { |e, i| e.update_columns(entry_number: i + 1) }
+      t.update!(entry_sequence: ordered.length)
+    end
+
+    def refresh_registration_labels!(t, new_ids = [])
+      rows = t.entries.order(:entry_number).to_a
+      groups = rows.group_by { |e| [(e.registrant_name || e.group_name || e.name).strip.unicode_normalize(:nfc).downcase, e.phone.to_s.gsub(/[\s.-]/, "")] }
+      groups.each_value do |group|
+        group.each_with_index do |e, i|
+          next unless e.registrant_name.present? && (entry_order_editable?(t) || new_ids.include?(e.id)) && e.received_at.nil?
+          suffix = group.length > 1 ? " - Suất #{i + 1}" : ""
+          e.update!(name: e.registrant_name.slice(0, 120 - suffix.length) + suffix)
+        end
+      end
+    end
+
     def manage_entries
       with_visible_tournament_lock do
         t = @tournament
@@ -928,6 +954,24 @@ module ::SoraeTournaments
           before = t.public_entry_list
           t.update!(public_entry_list: params[:enabled] == "true")
           log_change!(t, "Cài đặt công khai danh sách thi đấu", { enabled: before }, { enabled: t.public_entry_list })
+        elsif operation == "lock_order"
+          check!(t.status == "open", "Chỉ chốt STT trước khi thi đấu.")
+          if params[:enabled] == "false"
+            check!(!t.entries.where.not(seat: nil).exists? && !t.entries.where.not(received_at: nil).exists?, "Đã xếp ô hoặc nhận ô, không đổi lại STT.")
+            t.update!(entry_order_locked_at: nil)
+          else
+            t.update!(entry_order_locked_at: Time.current)
+          end
+          log_change!(t, "Chốt / mở STT", {}, { locked: t.entry_order_locked_at.present? })
+        elsif operation == "reorder"
+          check!(entry_order_editable?(t), "STT đã chốt hoặc đã xếp ô.")
+          ids = params[:entry_ids].to_s.split(",").map { |n| parse_number(n) }
+          current = t.entries.order(:entry_number).to_a
+          check!(ids.uniq == ids && ids.sort == current.map(&:id).sort, "Danh sách vừa thay đổi. Tải lại trước khi sắp xếp.")
+          before = current.map(&:id)
+          renumber_entries!(t, ids.map { |id| current.find { |row| row.id == id } })
+          refresh_registration_labels!(t)
+          log_change!(t, "Sắp xếp STT", { entry_ids: before }, { entry_ids: ids })
         elsif operation == "close_attendance"
           t.update!(attendance_closed_at: Time.current)
           log_change!(t, "Chốt kiểm phiếu", {}, { arrived: t.entries.where(attendance: "arrived").count })
@@ -935,13 +979,22 @@ module ::SoraeTournaments
           check!(!t.manager_managed? && Time.current < t.ends_at, "Chỉ nhận ô trước khi hết giờ; giải dùng Manager phải nhận qua Manager.")
           numbers = params[:entry_numbers].to_s.split(",").map { |n| parse_number(n) }.uniq
           check!(numbers.size.between?(1, 25), "Mỗi lượt nhận tối đa 25 suất.")
-          entries = t.entries.where(entry_number: numbers, attendance: "arrived", received_at: nil).where.not(seat: nil).to_a
+          entries = t.entries.where(entry_number: numbers, received_at: nil).where.not(seat: nil).to_a
           check!(entries.size == numbers.size, "Danh sách vừa thay đổi. Tải lại rồi kiểm tra.")
-          start_at = Time.current
-          end_at = parse_datetime(params[:ends_at])
+          begin
+            settings = params[:receive_settings].present? ? JSON.parse(params[:receive_settings].to_s) : nil
+          rescue JSON::ParserError
+            raise RuleViolation, "Thiết lập ca không hợp lệ."
+          end
+          check!(settings.nil? || (settings.is_a?(Array) && settings.size == entries.size && settings.all? { |r| r.is_a?(Hash) } && settings.all? { |r| r["id"].is_a?(Integer) } && settings.map { |r| r["id"] }.sort == entries.map(&:id).sort), "Thiết lập ca không hợp lệ.")
           entries.each do |e|
+            setting = settings&.find { |r| r["id"] == e.id }
+            start_at = setting ? parse_datetime(setting["started_at"]) : Time.current
+            end_at = setting ? parse_datetime(setting["ends_at"]) : parse_datetime(params[:ends_at])
+            name = setting ? setting["name"].to_s.strip.presence || e.name : e.name
+            check!(name.length <= 120, "Tên người câu tối đa 120 ký tự.")
             check!(!t.excluded_seat?(e.seat) && !t.seat_assignments.booked.exists?(seat: e.seat), "Ô đã được nhận hoặc khóa.")
-            quick_check_in!(t, e.seat, reserved: false, start_at: start_at, end_at: end_at, name: e.name)
+            quick_check_in!(t, e.seat, reserved: false, start_at: start_at, end_at: end_at, name: name)
           end
           log_change!(t, "Nhận ô hàng loạt", {}, { entry_numbers: numbers })
         elsif operation == "attendance_group"
@@ -977,11 +1030,12 @@ module ::SoraeTournaments
             group = qty > 1 ? SecureRandom.uuid : nil
             Array.new(qty) do |i|
               t.entry_sequence += 1
-              label = qty == 1 ? name : "#{name} #{i + 1}"
-              t.entries.create!(entry_number: t.entry_sequence, group_key: group, group_name: (name if group), name: label, phone: phone.presence, sessions: count, deposit: amount, payment_status: payment.presence || (amount.positive? ? "deposit" : "unpaid")).id
+              label = name
+              t.entries.create!(entry_number: t.entry_sequence, group_key: group, group_name: (name if group), name: label, registrant_name: name, phone: phone.presence, sessions: count, deposit: amount, payment_status: payment.presence || (amount.positive? ? "deposit" : "unpaid")).id
             end
           end
           t.save!
+          refresh_registration_labels!(t, ids)
           log_change!(t, "Nhập danh sách suất đăng ký", {}, { entry_ids: ids, count: ids.size })
         else
           entry = params[:entry_number].present? ? t.entries.find_by!(entry_number: parse_number(params[:entry_number])) : t.entries.find(params[:entry_id])
@@ -989,16 +1043,19 @@ module ::SoraeTournaments
           before = entry.attributes.slice("attendance", "seat", "payment_status", "deposit", "sessions", "fee_due", "recorded_paid")
           case operation
           when "edit"
-            entry.update!(name: params[:name].to_s.strip, phone: params[:phone].to_s.strip.presence)
+            entry.update!(name: params[:name].to_s.strip, registrant_name: params[:name].to_s.strip, phone: params[:phone].to_s.strip.presence)
+            refresh_registration_labels!(t, [entry.id])
           when "delete"
             reason = correction_reason!
             check!(entry.deposit.zero? && entry.recorded_paid.to_i.zero? && entry.payment_status == "unpaid", "Suất đã ghi tiền; đối soát và chỉnh trạng thái trước khi xóa.")
             entry.destroy!
+            renumber_entries!(t, t.entries.order(:entry_number).to_a) if entry_order_editable?(t)
+            refresh_registration_labels!(t)
             log_change!(t, "Xóa STT #{entry.entry_number}", before, {}, reason)
             next
           when "swap"
             other = t.entries.find_by!(entry_number: parse_number(params[:other_number]))
-            check!(other.id != entry.id && other.received_at.nil? && entry.seat && other.seat && entry.attendance == "arrived" && other.attendance == "arrived", "Hai suất phải đã kiểm phiếu, có ô và chưa nhận.")
+            check!(other.id != entry.id && other.received_at.nil? && entry.seat && other.seat , "Hai suất phải có ô và chưa nhận.")
             check!(!t.seat_assignments.booked.where(seat: [entry.seat, other.seat]).exists?, "Ô đã được nhận.")
             reason = correction_reason!
             first, second = entry.seat, other.seat
@@ -1012,7 +1069,8 @@ module ::SoraeTournaments
             entry.update!(attendance: status, checked_in_at: (Time.current if status == "arrived"), seat: (entry.seat if status == "arrived"))
           when "assign"
             n = parse_number(params[:seat])
-            check!(entry.attendance == "arrived" && n.between?(1, t.capacity) && !t.excluded_seat?(n), "Kiểm phiếu trước và chọn ô được thi đấu.")
+            check!(n.between?(1, t.capacity) && !t.excluded_seat?(n), "Chọn ô được thi đấu.")
+            t.update!(entry_order_locked_at: Time.current) unless t.entry_order_locked_at
             check!(!t.entries.where.not(id: entry.id).exists?(seat: n) && !t.seat_assignments.booked.exists?(seat: n), "Ô đã có suất khác hoặc đã được nhận.")
             entry.update!(seat: n)
           when "unassign"
@@ -1808,10 +1866,10 @@ module ::SoraeTournaments
       when "running"
         check!(@tournament.status == "open", "Giải đã được bắt đầu hoặc đã kết thúc.")
         if @tournament.competition? && @tournament.entries.exists?
-          incomplete = @tournament.entries.where(attendance: "waiting").exists? || @tournament.entries.where(attendance: "arrived", received_at: nil).exists?
-          check!(!incomplete || params[:entry_confirm] == "true", "Còn suất chưa kiểm phiếu hoặc chưa nhận ô. Xác nhận để bắt đầu.")
+          incomplete = @tournament.entries.where(received_at: nil).exists?
+          check!(!incomplete || params[:entry_confirm] == "true", "Còn suất chưa nhận ô. Xác nhận để bắt đầu.")
         end
-        @tournament.update!(status: "running", actual_started_at: Time.current)
+        @tournament.update!(status: "running", actual_started_at: Time.current, entry_order_locked_at: @tournament.entry_order_locked_at || Time.current)
         log_change!(@tournament, "Bắt đầu giờ thi đấu", { status: "open" }, { status: "running" })
       when "settling"
         check!(@tournament.status == "running", "Giải chưa bắt đầu hoặc đang tổng kết.")
@@ -2591,10 +2649,11 @@ module ::SoraeTournaments
           data[:manager_fish_species] = profile.fish_types.where(catalog_active: true).order(:name).pluck(:name) if profile
         end
         if t.live? && t.competition?
-          data[:competition_entries] = t.entries.order(:entry_number).map { |e| e.attributes.slice("id", "entry_number", "group_key", "group_name", "name", "phone", "sessions", "deposit", "fee_due", "recorded_paid", "payment_status", "attendance", "seat", "received_at", "checked_in_at") }
+          data[:competition_entries] = t.entries.order(:entry_number).map { |e| e.attributes.slice("id", "entry_number", "group_key", "group_name", "name", "registrant_name", "actual_angler", "phone", "sessions", "deposit", "fee_due", "recorded_paid", "payment_status", "attendance", "seat", "received_at", "checked_in_at") }
           data[:attendance_closed_at] = t.attendance_closed_at
+          data[:entry_order_locked_at] = t.entry_order_locked_at
           data[:public_entry_list] = t.public_entry_list
-          data[:manager_batch_supported] = t.manager_managed? && owner_manager?(t) && defined?(::SoraeManager::Operations) && ::SoraeManager::Operations::ACTIONS.include?("receive_competition_batch")
+          data[:manager_batch_supported] = t.manager_managed? && owner_manager?(t) && defined?(::SoraeManager::Operations) && ::SoraeManager::Operations.const_defined?(:MIXED_COMPETITION_BATCH, false) && ::SoraeManager::Operations::MIXED_COMPETITION_BATCH
           data[:protected_seats] = (t.seat_assignments.booked.pluck(:seat) + t.seat_events.pluck(:seat) + t.weighings.pluck(:seat) + t.entries.where.not(seat: nil).pluck(:seat)).uniq
           data[:excluded_seats] = t.excluded_seats
           data[:pending_reviews] = t.weighings.valid_records.where(review_status: "pending").count
@@ -2607,7 +2666,7 @@ module ::SoraeTournaments
         result = Visibility.filter(data, t)
         flags = Visibility.flags(t)
         if t.live? && t.competition? && t.public_entry_list && flags["names"] && flags["seats"] && flags["booked"] && params[:tv] != "true"
-          result[:public_competition_entries] = t.entries.order(:entry_number).map { |e| e.attributes.slice("entry_number", "name", "seat") }
+          result[:public_competition_entries] = t.entries.order(:entry_number).map { |e| e.attributes.slice("entry_number", "name", "seat").merge("name" => e.actual_angler.presence || e.name) }
         end
         result
       end

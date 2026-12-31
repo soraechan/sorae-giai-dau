@@ -2598,3 +2598,15 @@ body:has(.sorae-live[data-view="public"] .sl-seat-overlay) { overflow:hidden; }
     .sl-owner-fish-v47[data-photo="no"] .sl-journal-metric {text-align:end;}
   }
 }
+
+/* v0.1.48 – four preparation tabs, one active panel */
+.sorae-live .sl-competition-v48-stats,.sorae-live .sl-competition-v48-tabs {grid-template-columns:repeat(4,minmax(0,1fr));}
+.sorae-live .sl-competition-table td small {display:block;color:var(--primary-medium);}
+.sorae-live .sl-competition-table td:last-child {white-space:normal;}
+.sorae-live .sl-draw-map button {min-height:45px;display:grid;place-content:center;gap:1px;}
+.sorae-live .sl-draw-map button[data-state="assigned"] {background:#225e43;color:#fff;}
+.sorae-live .sl-draw-map button[data-state="locked"] {background:#713740;color:#fff;}
+.sorae-live .sl-draw-map button[data-state="protected"] {background:var(--primary-low);}
+.sorae-live .sl-draw-map button[aria-pressed="true"] {outline:2px solid var(--tertiary);}
+.sorae-live .sl-draw-map button small {font-size:.65rem;}
+@media(max-width:650px){.sorae-live .sl-competition-v48-stats,.sorae-live .sl-competition-v48-tabs {grid-template-columns:repeat(2,minmax(0,1fr));}}

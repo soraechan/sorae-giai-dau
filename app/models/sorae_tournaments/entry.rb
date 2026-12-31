@@ -6,6 +6,7 @@ module ::SoraeTournaments
     validates :entry_number, numericality: { only_integer: true, greater_than: 0 }
     validates :group_name, length: { maximum: 120 }
     validates :name, presence: true, length: { maximum: 120 }
+    validates :registrant_name, :actual_angler, length: { maximum: 120 }, allow_nil: true
     validates :phone, length: { maximum: 40 }
     validates :sessions, numericality: { only_integer: true, greater_than: 0, less_than_or_equal_to: 20 }
     validates :deposit, numericality: { only_integer: true, greater_than_or_equal_to: 0, less_than_or_equal_to: 100_000_000 }
@@ -19,8 +20,8 @@ module ::SoraeTournaments
     def self.mark_received!(tournament, seat, label, visit_id: nil)
       entry = tournament.entries.find_by(seat: seat, received_at: nil)
       return unless entry
-      raise ArgumentError, "Ô đã bốc cho #{entry.name}. Hãy nhận đúng tên hoặc sửa số ô trong danh sách trước." unless label.to_s.strip.unicode_normalize(:nfc).downcase == entry.name.strip.unicode_normalize(:nfc).downcase
-      entry.update!(received_at: Time.current, manager_visit_id: visit_id)
+      actual = label.to_s.strip.presence || entry.name
+      entry.update!(received_at: Time.current, manager_visit_id: visit_id, actual_angler: actual)
     end
   end
 end

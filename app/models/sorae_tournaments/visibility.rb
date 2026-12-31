@@ -102,7 +102,7 @@ module ::SoraeTournaments
         row.delete(:delivered_gifts) unless f["gifts"] && f["gift_history"] && f["gift_stock"]
         row.delete(:award_keys) unless f["awards"]
       end
-      data.except!(:seat_events, :operations, :change_logs, :registrations, :recurrence_days, :recurrence_auto, :competition_entries, :excluded_seats, :attendance_closed_at, :public_entry_list, :protected_seats, :manager_batch_supported, :pending_reviews, :award_delivery_summary)
+      data.except!(:seat_events, :operations, :change_logs, :registrations, :recurrence_days, :recurrence_auto, :competition_entries, :excluded_seats, :attendance_closed_at, :entry_order_locked_at, :public_entry_list, :protected_seats, :manager_batch_supported, :pending_reviews, :award_delivery_summary)
       # Omit cross-section indicators which could disclose disabled data.
       Array(data[:seats]).each do |s|
         s.except!(:occupied, :reserved, :supplemented, :excluded) unless f["booked"]
