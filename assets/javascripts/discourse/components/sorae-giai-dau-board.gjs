@@ -29,6 +29,7 @@ export default class TournamentBoard extends Component {
   get managerPondId(){return this.args.model.manager_pond?.id;}
   get managerFinance(){return "/quan-ly-ho-cau?pond_id="+encodeURIComponent(this.managerPondId||"")+"&tab=finance"+(this.item?.id?"&program_id="+encodeURIComponent(this.item.id):"");}
   get managerHome(){return "/quan-ly-ho-cau?pond_id="+encodeURIComponent(this.managerPondId||"");}
+  get managerList(){return this.managerHome+"&tab=live";}
   managerDetail(id){return "/quan-ly-ho-cau/giai-dau?pond_id="+encodeURIComponent(this.managerPondId)+"&id="+encodeURIComponent(id);}
   get managerQuery(){return this.managerContext?{manager_pond_id:this.managerPondId}:{};}
   get trashLink(){return this.listURL({trash:true,page:null});}
@@ -38,6 +39,7 @@ export default class TournamentBoard extends Component {
   get directoryModel(){return this.directorySnapshot || this.args.model;}
   constructor(...args){
     super(...args);
+    this.creating=Boolean(this.args.model.manager_context && this.args.model.can_create && this.args.model.open_create);
     if(this.canSwitch && !this.managerContext) this.viewPublic();
     this.directoryPoll=setInterval(()=>this.refreshDirectory(),60000);
     this.directoryPoll.unref?.();
@@ -230,7 +232,7 @@ export default class TournamentBoard extends Component {
     if (this.busy || !window.confirm(`Xóa giải “${title}” khỏi Sorae.vn? Giải và kết quả sẽ không còn hiển thị công khai. Bạn hoặc quản trị viên có thể khôi phục từ thùng rác.`)) { return; }
     return this.execute(`/giai-dau/${id}.json`, { confirm: "true" }, "DELETE", () => {
       if (this.item) {
-        window.location.assign(this.allLink);
+        window.location.assign(this.managerContext?this.managerList:this.allLink);
       } else {
         window.location.reload();
       }
@@ -243,6 +245,7 @@ export default class TournamentBoard extends Component {
   }
 
   @action cancelForm() {
+    if(this.creating&&this.managerContext){window.location.assign(this.managerList);return;}
     this.creating = false;
     this.editing = false;
     this.error = "";
@@ -353,7 +356,7 @@ export default class TournamentBoard extends Component {
   <template>
     <section class="sorae-giai-dau">
       <div class="sorae-top sorae-top-0133">
-        {{#if this.managerContext}}<a href={{this.managerHome}} class="sorae-kicker">← Điều hành hồ</a>{{#unless this.item}}<a href={{this.allLink}}>Giải đấu của hồ</a>{{/unless}}{{else}}<a href="/giai-dau" class="sorae-kicker">Sorae Trực Tiếp</a>{{#if @model.manager_entry}}<a class="btn" href="/quan-ly-ho-cau">Quản lý hồ câu</a>{{/if}}{{/if}}
+        {{#if this.managerContext}}<a href={{this.managerList}} class="sorae-kicker">← Danh sách giải đấu</a>{{#unless this.item}}{{#unless this.creating}}<a href={{this.managerHome}}>Điều hành hồ</a>{{/unless}}{{/unless}}{{else}}<a href="/giai-dau" class="sorae-kicker">Sorae Trực Tiếp</a>{{#if @model.manager_entry}}<a class="btn" href="/quan-ly-ho-cau">Quản lý hồ câu</a>{{/if}}{{/if}}
         <div class="sorae-actions">
           {{#unless this.item}}
             {{#unless this.creating}}
@@ -386,7 +389,7 @@ export default class TournamentBoard extends Component {
         <details class="sorae-owner-menu sorae-owner-menu-0133"><summary>⚙ Quản lý giải <span>Thiết lập &amp; thao tác</span></summary>
           <div class="sorae-owner-menu-actions">
             {{#if this.item.can_edit}}<button class="btn btn-primary" type="button" disabled={{this.busy}} {{on "click" this.openEdit}}>✎ Thông tin &amp; thiết lập giải</button>{{/if}}
-            {{#if this.managerContext}}<a class="btn" href={{this.managerFinance}}>↕ Thu chi &amp; đối soát</a><a class="btn" href={{this.allLink}}>🏆 Giải đấu của hồ</a>{{else}}{{#if this.item.manager_path}}<a class="btn" href={{this.item.manager_path}}>▦ Điều hành trong Manager</a>{{/if}}{{/if}}
+            {{#if this.managerContext}}<a class="btn" href={{this.managerFinance}}>↕ Thu chi &amp; đối soát</a><a class="btn" href={{this.managerList}}>🏆 Giải đấu của hồ</a>{{else}}{{#if this.item.manager_path}}<a class="btn" href={{this.item.manager_path}}>▦ Điều hành trong Manager</a>{{/if}}{{/if}}
             {{#if this.item.can_delete}}<button type="button" class="btn" disabled={{this.busy}} {{on "click" this.toggleCopy}}>▣ Sao chép giải đấu</button><button type="button" class="btn btn-danger" disabled={{this.busy}} {{on "click" (fn this.deleteTournament this.item.id this.item.title)}}>🗑 Xóa giải đấu</button>{{/if}}
           </div>
           {{#if this.item.can_manage_operators}}<Operators @item={{this.item}} />{{/if}}

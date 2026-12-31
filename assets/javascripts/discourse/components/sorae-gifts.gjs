@@ -342,7 +342,7 @@ export default class Gifts extends Component {
             {{#if @data.display.gift_stock}}{{#if gift.publicGroups.length}}
               <div class="sl-public-gift-groups"><h4>Quà theo ô / ca câu</h4>
                 {{#each gift.publicGroups as |g|}}
-                  <details class="sl-public-gift-group"><summary><span class="sl-gift-seat"><strong>Ô {{g.seat}}</strong>{{#if g.session_ca}}<small>{{g.session_ca}}</small>{{/if}}</span><span><strong>{{g.quantity}} phần · {{g.reward}}</strong><small>Đã trao {{g.delivered}} · Chờ trao {{g.pending_delivery}}</small></span><span aria-hidden="true">⌄</span></summary><div class="sl-public-gift-group-detail">{{#if g.session_label}}<small>{{g.session_label}}</small>{{/if}}<small>{{g.program_title}}</small></div></details>
+                  <details class="sl-public-gift-group"><summary><span class="sl-gift-seat"><strong>Ô {{g.seat}}</strong>{{#if g.session_ca}}<small>{{g.session_ca}}</small>{{/if}}</span><span class="sl-public-gift-info"><strong>{{g.quantity}} phần · {{g.reward}}</strong><small>Đã trao {{g.delivered}} · Chờ trao {{g.pending_delivery}}</small></span><span class="sl-public-chevron" aria-hidden="true"></span></summary><div class="sl-public-gift-group-detail">{{#if g.session_label}}<small>{{g.session_label}}</small>{{/if}}<small>{{g.program_title}}</small></div></details>
                 {{/each}}
                 {{#if gift.publicGroupsMore}}<button class="sl-btn" type="button" {{on "click" (fn this.moreGroups gift.id)}}>Xem thêm ô / ca câu</button>{{/if}}
                 <small class="sl-muted">Tổng theo ô gồm các phần đã duyệt; số chờ duyệt hiển thị ở tổng chương trình.</small>

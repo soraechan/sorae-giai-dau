@@ -344,6 +344,9 @@ module ::SoraeTournaments
       t = Tournament.trashed.find_by(id: params[:id])
       raise Discourse::NotFound unless t
       raise Discourse::InvalidAccess unless owner_manager?(t)
+      if (pond = requested_manager_pond)
+        raise Discourse::NotFound unless t.pond_id == pond.id && t.owner_id == pond.owner_id
+      end
       t.with_lock do
         raise Discourse::InvalidAccess unless owner_manager?(t)
         raise Discourse::NotFound if t.deleted_at.nil?
@@ -1798,11 +1801,12 @@ module ::SoraeTournaments
         session = with_sessions ? sessions.for_grant(g, fish).first : nil
         [g.seat, session, g.title_label, g.reward_label]
       end
+      multiple_rows = groups.keys.group_by(&:first).select { |_seat, keys| keys.size > 1 }.keys
       groups.sort_by { |_key, rows| -rows.map(&:id).max }.map do |(seat, session, title, reward), rows|
         delivered = rows.count(&:delivered_at)
         row = { seat: seat, program_title: title, reward: reward, quantity: rows.size,
                 delivered: delivered, pending_delivery: rows.size - delivered }
-        if with_sessions && participation(t).repeated?(seat)
+        if with_sessions && (participation(t).repeated?(seat) || multiple_rows.include?(seat))
           row[:session_ca] = participation(t).ca_label(session)
           row[:session_label] = participation(t).label(session)
         end
