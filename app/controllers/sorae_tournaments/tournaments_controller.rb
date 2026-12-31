@@ -1729,6 +1729,29 @@ module ::SoraeTournaments
       end
     end
 
+    # Public totals aggregate the complete approved, non-revoked ledger, not the
+    # 50-row journal. No internal identifiers, recipients or pending approvals
+    # are exposed; when session visibility is disabled, merge by physical seat.
+    def public_gift_groups(t, grants, sessions, fish)
+      flags = Visibility.flags(t)
+      return [] unless flags["gifts"] && flags["gift_stock"] && flags["gift_history"] && flags["seats"]
+      with_sessions = flags["sessions"] && flags["schedule"]
+      groups = grants.select(&:approved).group_by do |g|
+        session = with_sessions ? sessions.for_grant(g, fish).first : nil
+        [g.seat, session, g.title_label, g.reward_label]
+      end
+      groups.sort_by { |_key, rows| -rows.map(&:id).max }.map do |(seat, session, title, reward), rows|
+        delivered = rows.count(&:delivered_at)
+        row = { seat: seat, program_title: title, reward: reward, quantity: rows.size,
+                delivered: delivered, pending_delivery: rows.size - delivered }
+        if with_sessions && participation(t).repeated?(seat)
+          row[:session_ca] = participation(t).ca_label(session)
+          row[:session_label] = participation(t).label(session)
+        end
+        row
+      end
+    end
+
     def gift_detail(t, manage)
       programs = t.gift_programs.order(:id).includes(:grants, :photo_upload).to_a
       all = programs.flat_map { |p| p.grants.to_a }
@@ -1743,6 +1766,7 @@ module ::SoraeTournaments
           remaining: p.stock && [p.stock - grants.size, 0].max, allocated: grants.size, delivered: delivered,
           pending_approval: grants.count { |g| !g.delivered_at && !g.approved },
           pending_delivery: grants.count { |g| !g.delivered_at && g.approved },
+          public_groups: (public_gift_groups(t, grants, sessions, fish) unless manage),
           stopped: p.stopped_at.present?, confirmed_cutoff: (datetime_local([p.ends_at, p.stopped_at, catch_cutoff(t)].compact.min) if manage), status: (p.stopped_at ? "Đã dừng" : Time.current >= p.ends_at ? "Hết giờ" : p.paused? ? "Tạm dừng" : Time.current < p.starts_at ? "Sắp diễn ra" : p.stock && grants.size >= p.stock ? "Hết quà" : "Đang diễn ra"),
           grants: (manage ? p.grants.to_a.sort_by(&:id) : grants.select(&:approved).sort_by(&:id).last(50)).map { |g|
             row = { time_label: datetime_display(g.delivered_at || g.created_at), id: g.id, seat: g.seat, approved: g.approved, delivered: g.delivered_at.present?, fish_count: g.fish_ids.size, reward: g.reward_label, program_title: g.title_label }

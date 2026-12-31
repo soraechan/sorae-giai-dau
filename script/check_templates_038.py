@@ -3,7 +3,7 @@ from pathlib import Path
 import re
 root=Path(__file__).resolve().parents[1]
 components=root/'assets/javascripts/discourse/components'
-names=['sorae-live-board','sorae-gifts','sorae-giai-dau-board','sorae-rank-table','sorae-prize-photo','sorae-tournament-media']
+names=['sorae-live-board','sorae-gifts','sorae-giai-dau-board','sorae-rank-table','sorae-prize-photo','sorae-tournament-media','sorae-competition-entries']
 void={'area','base','br','col','embed','hr','img','input','link','meta','param','source','track','wbr'}
 # Recognize mustaches as one token even within attribute values.
 must=r'\{\{[\s\S]*?\}\}'

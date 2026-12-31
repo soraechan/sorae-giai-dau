@@ -85,42 +85,54 @@ export default class CompetitionEntries extends Component {
   @action assign(id,e){e.preventDefault();return this.post("entries",{operation:"assign",entry_id:id,seat:new FormData(e.currentTarget).get("seat")});}
   @action payment(id,e){e.preventDefault();return this.post("entries",{...Object.fromEntries(new FormData(e.currentTarget)),operation:"payment",entry_id:id});}
   @action choose(n){this.args.onSeat(n);}
+  @action openSection(id){const section=document.getElementById(id);if(section){section.open=true;section.scrollIntoView({block:"start",behavior:"smooth"});}}
   <template>
-    <details class="sl-competition-setup">
-      <summary>📋 Danh sách thi đấu & kiểm phiếu · {{this.rows.length}} suất</summary>
+    <section class="sl-panel sl-competition-setup sl-competition-hub" id="sorae-competition-section">
+      <h2>📋 Quản lý giải đấu</h2>
+      <div class="sl-competition-shortcuts">
+        {{#if this.preStart}}<button class="sl-btn" type="button" {{on "click" (fn this.openSection "sorae-competition-lock")}}>🔒 Khóa ô câu</button>{{/if}}
+        {{#if this.editable}}<button class="sl-btn" type="button" {{on "click" (fn this.openSection "sorae-competition-registration")}}>📋 Danh sách đăng ký</button>
+        <button class="sl-btn" type="button" {{on "click" (fn this.openSection "sorae-competition-attendance")}}>✓ Kiểm phiếu</button>
+        <button class="sl-btn" type="button" {{on "click" (fn this.openSection "sorae-competition-draw")}}>▦ Xếp ô bốc thăm</button>
+        <button class="sl-btn" type="button" {{on "click" (fn this.openSection "sorae-competition-receive")}}>↪ Nhận ô hàng loạt</button>
+        {{#if @data.can_manage_privacy}}<button class="sl-btn" type="button" {{on "click" (fn this.openSection "sorae-competition-public")}}>👁 Công khai danh sách</button>{{/if}}{{/if}}
+        <button class="sl-btn" type="button" {{on "click" (fn this.openSection "sorae-competition-list")}}>🔎 Tra cứu suất / STT</button>
+      </div>
       <p class="sl-muted">{{this.rows.length}} / {{@data.competition_capacity}} suất · Còn {{this.remainingSlots}} suất</p>
       {{#if this.error}}<p role="alert" class="sl-competition-error">{{this.error}}</p>{{/if}}
       <div class="sl-competition-stats">
         <div><small>Đã đến</small><strong>{{this.summary.arrived}}</strong></div><div><small>Chưa đến</small><strong>{{this.summary.waiting}}</strong></div><div><small>Vắng mặt</small><strong>{{this.summary.absent}}</strong></div><div><small>Đã bốc ô</small><strong>{{this.summary.assigned}}</strong></div><div><small>Đã nhận ô</small><strong>{{this.summary.received}}</strong></div>
       </div>
       {{#if this.preStart}}
-        <form data-sorae-draft="normal" class="sl-competition-form" {{on "submit" this.saveLocks}}>
+        <details class="sl-competition-subpanel" id="sorae-competition-lock"><summary>🔒 Khóa ô câu</summary><form data-sorae-draft="normal" class="sl-competition-form" {{on "submit" this.saveLocks}}>
           <div class="sl-lock-map">{{#each this.lockMap key="n" as |s|}}<button type="button" data-locked={{s.locked}} disabled={{s.disabled}} aria-pressed={{s.locked}} {{on "click" (fn this.toggleLock s.n)}}>{{s.n}}</button>{{/each}}</div><small>Chạm ô để khóa/mở; ô có dữ liệu không thể khóa. Bấm lưu để áp dụng.</small>
           <label>🔒 Ô không tham gia ({{@data.competition_capacity}} ô thi đấu)<input value={{this.locked}} {{on "input" this.setLock}} placeholder="Ví dụ: 1, 5-10, 30" /></label><button type="submit" class="sl-btn" disabled={{this.busy}}>Lưu ô khóa</button>
-        </form>
+        </form></details>
       {{/if}}
       {{#if this.editable}}
-        <form data-sorae-draft="normal" class="sl-competition-form" {{on "submit" this.add}}><label>Người đăng ký<input name="name" required maxlength="100" placeholder="Anh A" /></label><label>SĐT<input name="phone" maxlength="40" /></label><label>Số người / ô<input name="quantity" type="number" min="1" max={{@data.capacity}} value="1" required /></label><button class="sl-btn sl-primary" type="submit" disabled={{this.busy}}>Thêm đăng ký</button></form>
+        <details class="sl-competition-subpanel" id="sorae-competition-registration"><summary>📋 Danh sách đăng ký</summary><form data-sorae-draft="normal" class="sl-competition-form" {{on "submit" this.add}}><label>Người đăng ký<input name="name" required maxlength="100" placeholder="Anh A" /></label><label>SĐT<input name="phone" maxlength="40" /></label><label>Số người / ô<input name="quantity" type="number" min="1" max={{@data.capacity}} value="1" required /></label><button class="sl-btn sl-primary" type="submit" disabled={{this.busy}}>Thêm đăng ký</button></form>
         <form data-sorae-draft="normal" class="sl-competition-form sl-competition-import" {{on "submit" this.importRows}}>
           <label>Nhập nhiều suất đăng ký<textarea rows="5" value={{this.importText}} {{on "input" this.setImport}} placeholder="Tên | SĐT | số ca | tiền cọc (đ) | trạng thái | số người"></textarea></label>
           <small>Mỗi dòng mặc định một suất. Cột cuối là số người (khác số ca). Ví dụ Anh A || 1 | 0 | unpaid | 3. STT tự cấp, không dùng lại khi xóa. Trạng thái: unpaid / deposit / paid. Dữ liệu tiền ở đây để kiểm phiếu, không tự tạo khoản thu trong Manager.</small>
           <button type="submit" class="sl-btn sl-primary" disabled={{this.busy}}>Nhập danh sách</button>
-        </form>
+        </form></details>
       {{/if}}
       {{#if this.editable}}
-        <div class="sl-competition-actions"><button type="button" class="sl-btn" disabled={{this.busy}} {{on "click" this.closeAttendance}}>{{if @data.attendance_closed_at "Chốt lại kiểm phiếu" "Chốt kiểm phiếu"}}</button>{{#if @data.can_manage_privacy}}<button class="sl-btn" type="button" disabled={{this.busy}} {{on "click" this.publicList}}>{{if @data.public_entry_list "Tắt công khai danh sách" "Công khai danh sách"}}</button>{{/if}}</div>
+        {{#if @data.can_manage_privacy}}<details class="sl-competition-subpanel" id="sorae-competition-public"><summary>👁 Công khai danh sách</summary><p>{{if @data.public_entry_list "Đang công khai theo quyền riêng tư" "Chưa công khai"}}</p><button class="sl-btn" type="button" disabled={{this.busy}} {{on "click" this.publicList}}>{{if @data.public_entry_list "Tắt công khai danh sách" "Công khai danh sách"}}</button></details>{{/if}}
+        <details class="sl-competition-subpanel" id="sorae-competition-attendance"><summary>✓ Kiểm phiếu có mặt</summary><div class="sl-competition-actions"><button type="button" class="sl-btn" disabled={{this.busy}} {{on "click" this.closeAttendance}}>{{if @data.attendance_closed_at "Chốt lại kiểm phiếu" "Chốt kiểm phiếu"}}</button></div>
         {{#if @data.attendance_closed_at}}<small>Đã chốt kiểm phiếu; vẫn có thể bổ sung người đến muộn.</small>{{/if}}
         <form data-sorae-draft="normal" class="sl-competition-form" {{on "submit" this.quickAttendance}}><label>Kiểm phiếu theo STT<input name="entry_number" type="number" min="1" required /></label><button type="submit" class="sl-btn sl-primary" disabled={{this.busy}}>✓ Có mặt</button></form>
-        <form data-sorae-draft="normal" class="sl-competition-form" {{on "submit" this.quickAssign}}><label>STT cần thủ<input name="entry_number" type="number" min="1" required value={{this.drawValue}} {{on "input" this.setDraw}} /></label><label>Số ô bốc thủ công<input name="seat" type="number" min="1" max={{@data.capacity}} required /></label><button class="sl-btn sl-primary" type="submit" disabled={{this.busy}}>Lưu &amp; tiếp theo</button></form>
+
         {{#each this.groups key="key" as |g|}}<div class="sl-entry-group"><strong>{{g.name}} · {{g.arrived}}/{{g.count}} có mặt</strong><small>STT {{g.range}}</small><button class="sl-btn" type="button" disabled={{this.busy}} {{on "click" (fn this.groupArrival g.key)}}>Cả nhóm có mặt</button></div>{{/each}}
-        {{#if this.batch.length}}<div class="sl-entry-group"><strong>{{this.ready.length}} suất sẵn sàng nhận ô</strong><small>Tối đa 25 suất theo thứ tự STT mỗi lượt; không tự ghi thu tiền.</small>
+        </details><details class="sl-competition-subpanel" id="sorae-competition-draw"><summary>▦ Xếp ô bốc thăm thủ công</summary>        <form data-sorae-draft="normal" class="sl-competition-form" {{on "submit" this.quickAssign}}><label>STT cần thủ<input name="entry_number" type="number" min="1" required value={{this.drawValue}} {{on "input" this.setDraw}} /></label><label>Số ô bốc thủ công<input name="seat" type="number" min="1" max={{@data.capacity}} required /></label><button class="sl-btn sl-primary" type="submit" disabled={{this.busy}}>Lưu &amp; tiếp theo</button></form></details>
+        <details class="sl-competition-subpanel" id="sorae-competition-receive"><summary>↪ Nhận ô hàng loạt</summary>{{#if this.batch.length}}<div class="sl-entry-group"><strong>{{this.ready.length}} suất sẵn sàng nhận ô</strong><small>Tối đa 25 suất theo thứ tự STT mỗi lượt; không tự ghi thu tiền.</small>
           {{#if @data.manager_managed}}{{#if this.canManagerBatch}}
             {{#if this.managerState}}<form data-sorae-draft="normal" class="sl-competition-form" {{on "submit" this.receiveBatch}}><label>Gói ca Manager<select required {{on "change" this.setPlan}}><option value="">Chọn gói ca</option>{{#each this.plans key="id" as |p|}}<option value={{p.id}}>{{p.name}} · {{p.minutes}} phút · {{p.price}} đ</option>{{/each}}</select></label><button class="sl-btn sl-primary" type="submit" disabled={{this.busy}}>Nhận {{this.batch.length}} ô</button></form>{{else}}<button type="button" class="sl-btn" disabled={{this.busy}} {{on "click" this.loadPlans}}>Tải gói ca Manager</button>{{/if}}
           {{else}}<small>Cần cập nhật Manager để nhận hàng loạt; vẫn có thể nhận từng ô.</small>{{/if}}
           {{else}}<form data-sorae-draft="normal" class="sl-competition-form" {{on "submit" this.receiveBatch}}><label>Giờ kết thúc ca<input type="datetime-local" name="ends_at" required /></label><button class="sl-btn sl-primary" type="submit" disabled={{this.busy}}>Nhận {{this.batch.length}} ô</button></form>{{/if}}
-        </div>{{/if}}
+        </div>{{else}}<p class="sl-muted">Chưa có suất đã kiểm phiếu và xếp ô sẵn sàng nhận.</p>{{/if}}</details>
       {{/if}}
-      <div class="sl-competition-form"><label>Tìm suất<input type="search" value={{this.query}} {{on "input" this.setQuery}} placeholder="STT, tên, nhóm, SĐT, số ô" /></label><label>Trạng thái<select {{on "change" this.setFilter}}><option value="all">Tất cả</option><option value="waiting">Chưa đến</option><option value="arrived">Đã đến</option><option value="absent">Vắng</option><option value="assigned">Đã bốc ô</option><option value="received">Đã nhận ô</option></select></label></div>
+      <details class="sl-competition-subpanel" id="sorae-competition-list"><summary>🔎 Tra cứu danh sách / STT · {{this.rows.length}} suất</summary><div class="sl-competition-form"><label>Tìm suất<input type="search" value={{this.query}} {{on "input" this.setQuery}} placeholder="STT, tên, nhóm, SĐT, số ô" /></label><label>Trạng thái<select {{on "change" this.setFilter}}><option value="all">Tất cả</option><option value="waiting">Chưa đến</option><option value="arrived">Đã đến</option><option value="absent">Vắng</option><option value="assigned">Đã bốc ô</option><option value="received">Đã nhận ô</option></select></label></div>
       {{#each this.visible key="id" as |r|}}
         <article class="sl-competition-entry">
           <div class="sl-competition-entry-head"><div><strong>{{r.name}}</strong><small>STT {{r.entry_number}} · {{r.sessions}} ca{{#if r.group_name}} · Nhóm {{r.group_name}}{{/if}}{{#if r.phone}} · {{r.phone}}{{/if}}</small></div><span class="sl-entry-seat">{{if r.seat "Ô" "Chưa bốc"}} {{r.seat}}</span><button class="sl-btn" type="button" aria-expanded={{r.open}} {{on "click" (fn this.toggle r.id)}}>{{if r.open "Thu gọn" "Chi tiết"}}</button></div>
@@ -139,6 +151,6 @@ export default class CompetitionEntries extends Component {
         </article>
       {{else}}<p class="sl-muted">Chưa có suất phù hợp.</p>{{/each}}
       {{#if this.more}}<button class="sl-btn" type="button" {{on "click" this.showMore}}>Xem thêm 10 suất</button>{{/if}}
-    </details>
+    </details></section>
   </template>
 }

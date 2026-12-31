@@ -170,6 +170,10 @@ module ::SoraeTournaments
           r.except!(:session_label, :session_ca) unless f["sessions"] && f["schedule"]
         end
         g.delete(:grants) unless f["gift_history"]
+        g.delete(:public_groups) unless f["gift_history"] && f["gift_stock"] && f["seats"]
+        Array(g[:public_groups]).each do |r|
+          r.except!(:session_label, :session_ca) unless f["sessions"] && f["schedule"]
+        end
       end
       data.delete(:spontaneous_gifts) unless f["gift_history"]
       Array(data[:spontaneous_gifts]).each do |g|

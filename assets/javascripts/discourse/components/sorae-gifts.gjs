@@ -125,6 +125,7 @@ export default class Gifts extends Component {
         modeApprove:mode==="approve",modeDeliver:mode==="deliver",modeAll:mode==="all",selectedCount,groups, visibleGroups:groups.slice(0,this.visibleGroups[gift.id]||10), moreGroups:groups.length>(this.visibleGroups[gift.id]||10),
         selectedApproval:groups.filter(g=>g.selected).reduce((n,g)=>n+g.approveIds.filter(id=>g.selectedIds.includes(id)).length,0),
         selectedDelivery:groups.filter(g=>g.selected).reduce((n,g)=>n+g.deliverIds.filter(id=>g.selectedIds.includes(id)).length,0),
+        publicGroups:(gift.public_groups||[]).slice(0,this.visibleGroups[gift.id]||10),publicGroupsMore:(gift.public_groups||[]).length>(this.visibleGroups[gift.id]||10),
         latestGrants:this.expandedLogs[gift.id]?scoped:scoped.slice(0,3),moreLogs:scoped.length>3,allLogs:Boolean(this.expandedLogs[gift.id]),
         showStock:this.panels[gift.id]==="stock",showDelivery:this.panels[gift.id]==="deliver"||Boolean(this.args.visitId),showPhoto:this.panels[gift.id]==="photo",
         statusTone:gift.status==="Đang diễn ra"?"active":gift.status==="Sắp diễn ra"?"upcoming":"inactive",
@@ -315,7 +316,7 @@ export default class Gifts extends Component {
             {{/if}}
           </article>
           {{else}}
-          <article class="sl-gift-card">
+          <article class="sl-gift-card sl-public-gift-v47">
             <div class="sl-section-head"><h3>{{gift.title}}</h3><span>{{gift.status}}</span></div>
             <p><strong>{{gift.reward}}</strong></p>
             {{#if gift.photo_url}}<a href={{gift.photo_url}} target="_blank" rel="noopener noreferrer"><img class="sl-gift-photo" src={{gift.photo_url}} alt="Ảnh phần quà" loading="lazy" /></a>{{/if}}
@@ -323,8 +324,8 @@ export default class Gifts extends Component {
             {{#if @data.display.gift_stock}}
             {{#if gift.limitedStock}}
               <div class="sl-gift-metrics">
-                <div><span>Còn lại</span><strong class="sl-gift-remaining">{{gift.remaining}}</strong></div>
-                <div><span>Tổng số</span><strong>{{gift.stock}}</strong></div>
+                <div><span>Còn lại</span><strong class="sl-gift-remaining">{{gift.remaining}} / {{gift.stock}}</strong></div>
+                <div><span>Đã ghi nhận</span><strong>{{gift.allocated}}</strong></div>
                 <div><span>Đã trao</span><strong>{{gift.delivered}}</strong></div>
               </div>
               {{#if gift.hasStockBar}}<progress class="sl-gift-progress" aria-label="Số phần quà đã ghi nhận" max={{gift.stock}} value={{gift.allocated}}></progress>{{/if}}
@@ -337,7 +338,17 @@ export default class Gifts extends Component {
               <p class="sl-muted">Không giới hạn số phần quà · Chờ duyệt {{gift.pendingApproval}} · Chờ trao {{gift.pendingDelivery}}</p>
             {{/if}}
             {{/if}}
-            {{#if @data.display.gift_history}}<details class="sl-gift-grants"><summary>Nhật ký quà tặng</summary>
+            {{#if @data.display.gift_history}}
+            {{#if @data.display.gift_stock}}{{#if gift.publicGroups.length}}
+              <div class="sl-public-gift-groups"><h4>Quà theo ô / ca câu</h4>
+                {{#each gift.publicGroups as |g|}}
+                  <details class="sl-public-gift-group"><summary><span class="sl-gift-seat"><strong>Ô {{g.seat}}</strong>{{#if g.session_ca}}<small>{{g.session_ca}}</small>{{/if}}</span><span><strong>{{g.quantity}} phần · {{g.reward}}</strong><small>Đã trao {{g.delivered}} · Chờ trao {{g.pending_delivery}}</small></span><span aria-hidden="true">⌄</span></summary><div class="sl-public-gift-group-detail">{{#if g.session_label}}<small>{{g.session_label}}</small>{{/if}}<small>{{g.program_title}}</small></div></details>
+                {{/each}}
+                {{#if gift.publicGroupsMore}}<button class="sl-btn" type="button" {{on "click" (fn this.moreGroups gift.id)}}>Xem thêm ô / ca câu</button>{{/if}}
+                <small class="sl-muted">Tổng theo ô gồm các phần đã duyệt; số chờ duyệt hiển thị ở tổng chương trình.</small>
+              </div>
+            {{/if}}{{/if}}
+            <details class="sl-gift-grants"><summary>Nhật ký quà tặng chi tiết</summary>
             <ul class="sl-gift-list">
               {{#each gift.latestGrants key="id" as |g|}}
                 <li>Ô {{g.seat}}{{#if g.session_ca}} · {{g.session_ca}}{{/if}}{{#if g.public_angler}} · {{g.public_angler}}{{/if}} · {{g.reward}}{{#if g.time_label}} · {{g.time_label}}{{/if}} · {{if g.delivered "Đã trao" (if g.approved "Chờ trao" "Chờ duyệt")}}
