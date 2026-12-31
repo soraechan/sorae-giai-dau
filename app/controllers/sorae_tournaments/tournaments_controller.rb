@@ -665,6 +665,8 @@ module ::SoraeTournaments
           entry = @tournament.entries.find_by(seat: seat, received_at: nil)
           label = params[:angler_label].to_s.strip.presence || entry&.name
           Entry.mark_received!(@tournament, seat, label) if entry
+          # The registration keeps the full name; legacy seat/event labels are limited to 50.
+          label = label.slice(0, 50) if entry
           check!(label.nil? || label.length <= 50, "Tên hiển thị tối đa 50 ký tự.")
           # Keep API compatibility with previous versions; old entries without an end time need manual completion.
           session_start = params[:session_starts_at].present? ? parse_datetime(params[:session_starts_at]) : now
@@ -1813,11 +1815,12 @@ module ::SoraeTournaments
       start_at = parse_datetime(params[:quick_start])
       check!(start_at <= Time.current + 60, "Giờ nhận ô thực tế không thể ở tương lai.")
       end_at = params[:quick_end].present? ? parse_datetime(params[:quick_end]) : nil
-      label = AwardConfiguration.field(params[:quick_name], 50)
       entry = t.entries.find_by(seat: seat, received_at: nil)
+      label = AwardConfiguration.field(params[:quick_name], entry ? 120 : 50)
       label = entry.name if label.blank? && entry
-      check!(label.length <= 50, "Tên hiển thị tối đa 50 ký tự.")
       Entry.mark_received!(t, seat, label) if entry
+      label = label.slice(0, 50) if entry
+      check!(label.length <= 50, "Tên hiển thị tối đa 50 ký tự.")
       validate_session!(start_at, end_at) if end_at
       validate_check_in_window!(t, start_at)
       if row.checked_out_at && start_at < row.checked_out_at && start_at.to_i / 60 == row.checked_out_at.to_i / 60

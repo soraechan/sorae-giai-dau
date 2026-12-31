@@ -84,6 +84,6 @@ const ev=form=>({currentTarget:form,preventDefault(){},submitter:{value:"report"
   assert.ok(ctrl.includes('check!(late_supplement_allowed?(t)'));
   assert.ok(ctrl.includes('check!(confirmed == "true"'));
   assert.ok(ctrl.includes('elsif late_report || weighed_at > cutoff'));
-  assert.ok(read("app/models/sorae_tournaments/visibility.rb").includes("s.except!(:occupied, :reserved, :supplemented)"));
+  assert.ok(read("app/models/sorae_tournaments/visibility.rb").includes("s.except!(:occupied, :reserved, :supplemented, :excluded)"));
   console.log("PASS 026: unified editor fields and schedule, late seat confirmation + redirect, no fake times/duplicate UI, late fish payload, normal receive unchanged, permission/privacy source contracts.");
 })().catch(e=>{console.error(e);process.exitCode=1;});

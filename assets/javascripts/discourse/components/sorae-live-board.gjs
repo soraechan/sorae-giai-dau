@@ -479,7 +479,7 @@ export default class LiveBoard extends Component {
   get tv() { return this.args.tv; }
   get managerSeatPath(){return "/quan-ly-ho-cau?pond_id="+encodeURIComponent(this.args.managerPondId||"")+"&seat="+encodeURIComponent(this.activeSeat||1)+"&program_id="+encodeURIComponent(this.data.id);}
   get selectedSeatCompetition(){const s=this.visibleSeats.find(s=>s.number===this.activeSeat);return s?{...s,awardLabels:s.awardLabels.filter(a=>!(s.historical_award_keys||[]).includes(a.key))}:s;}
-  get managerProgramInfo(){const {id,title,mode,status,capacity,ends_at_iso}=this.data;return {id,title,mode,status,capacity,ends_at_iso};}
+  get managerProgramInfo(){const {id,title,mode,status,capacity,ends_at_iso,excluded_seats}=this.data;return {id,title,mode,status,capacity,ends_at_iso,excluded_seats};}
   get sharedManagerSeat(){return !this.currentSeat?.excluded&&this.showManage&&this.args.managerPondId&&(this.managerUsesSeats||(!this.currentSeat?.occupied&&!this.currentSeat?.reserved))?(globalThis[Symbol.for("vn.sorae.component.sorae-manager-seat-shared")]||getOwner(this).factoryFor("component:sorae-manager-seat-shared")?.class):null;}
   @action sharedChanged(seat){this.activeSeat=Number(seat);requestAnimationFrame(()=>this.refresh(true));}
   @action sharedHistory(){this.seatHistoryOpen=!this.seatHistoryOpen;this.refresh(true);}

@@ -17,5 +17,13 @@ const Entries=new Function("Component","ajax","window",code+";return Competition
   c.setImport({target:{value:"A\nA"}});await c.importRows({preventDefault(){}});assert.equal(calls[1].data.entries_text,"A\nA");assert.equal(c.importText,"");
   const live=fs.readFileSync(path+"sorae-live-board.gjs","utf8");
   assert.match(live,/review_status/);assert.match(live,/award-delivery\.json/);
-  console.log("PASS 045: distinct entries, filtering, paging, locks, import, Manager navigation, review/delivery wiring");
+  const big={id:9,status:"open",capacity:130,competition_capacity:111,excluded_seats:Array.from({length:19},(_,i)=>i+1),competition_entries:Array.from({length:111},(_,i)=>({id:i+1,name:i<2?"Trùng tên":"Cần thủ "+(i+1),attendance:i<100?"arrived":"waiting",seat:i<100?i+20:null,received_at:i<90?"2026-12-31":null,payment_status:"unpaid",sessions:1,deposit:0}))};
+  const large=new Entries(null,{data:big,pondId:5,onRefresh:async()=>{}});
+  assert.deepEqual(large.summary,{arrived:100,waiting:11,absent:0,assigned:100,received:90});
+  for(let i=0;i<11;i++)large.showMore();
+  assert.equal(large.visible.length,111);assert.equal(large.more,false);
+  large.setQuery({target:{value:"Trùng tên"}});assert.equal(large.visible.length,2);
+  assert.notEqual(large.visible[0].id,large.visible[1].id);
+  large.setQuery({target:{value:""}});large.setFilter({target:{value:"waiting"}});assert.equal(large.filtered.length,11);
+  console.log("PASS 045: distinct entries, filtering, paging, locks, import, Manager navigation, review/delivery wiring, 130 seats / 19 locked / 111 registrations");
 })().catch(e=>{console.error(e);process.exitCode=1});
