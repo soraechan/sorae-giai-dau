@@ -2474,3 +2474,20 @@ body:has(.sorae-live[data-view="public"] .sl-seat-overlay) { overflow:hidden; }
     tbody tr[data-latest="true"] td { background:transparent; box-shadow:none; }
   }
 }
+
+/* v0.1.44: compact journal, actual photo, right-aligned metric. */
+.sl-journal-v38.sl-journal-v44 .sl-history-item,
+.sl-journal-v38.sl-journal-v44 .sl-history-item[data-latest="true"] {
+  display:grid; grid-template-columns:56px minmax(0,1fr) minmax(76px,auto); gap:.35rem .7rem; align-items:start;
+}
+.sl-journal-v44 .sl-history-item > a,.sl-journal-v44 .sl-no-photo {grid-column:1;grid-row:1/4;}
+.sl-journal-v44 .sl-journal-identity {grid-column:2;min-width:0;overflow-wrap:break-word;}
+.sl-journal-v44 .sl-journal-metric {grid-column:3;text-align:right;white-space:normal;word-break:normal;}
+.sl-journal-v44 .sl-journal-eligibility {grid-column:2/-1;display:flex;flex-wrap:wrap;gap:.35rem;}
+.sl-journal-v44 .sl-journal-actions {grid-column:2/-1;justify-content:flex-end;}
+.sl-journal-v44 .sl-journal-actions:empty {display:none;}
+@media(max-width:450px) {
+ .sl-journal-v38.sl-journal-v44 .sl-history-item,.sl-journal-v38.sl-journal-v44 .sl-history-item[data-latest="true"] {grid-template-columns:44px minmax(0,1fr);gap:.35rem .5rem;}
+ .sl-journal-v44 .sl-journal-metric {grid-column:2;text-align:left;}
+ .sl-journal-v44 .sl-journal-actions {justify-content:flex-start;}
+}

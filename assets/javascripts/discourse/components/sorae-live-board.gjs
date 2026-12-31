@@ -401,7 +401,7 @@ export default class LiveBoard extends Component {
     this.receiveOpen=true;
   }
   @action toggleMove() { this.backSeatEditor();this.moveOpen=true; }
-  @action toggleSeatHistory() { this.seatHistoryOpen=!this.seatHistoryOpen; }
+  @action toggleSeatHistory() { this.seatHistoryOpen=!this.seatHistoryOpen;this.seatHistoryExpanded=false; }
   get canMove() { return this.canManageSeats && (this.currentSeat?.reserved || (this.currentSeat?.occupied && !this.data.competition)); }
   @action moveSeat(e) {
     e.preventDefault();
@@ -750,7 +750,7 @@ export default class LiveBoard extends Component {
     this.activeSeat = n;
     this.sessionMode = "";
     this.showReservation = false;
-    this.receiveOpen=false;this.moveOpen=false;this.seatHistoryOpen=false;
+    this.receiveOpen=false;this.moveOpen=false;this.seatHistoryOpen=false;this.seatHistoryExpanded=false;
     this.refresh(true);
   }
   @action async refreshMedia() { await new Promise(resolve=>requestAnimationFrame(resolve));return this.refresh(true); }
@@ -791,7 +791,11 @@ export default class LiveBoard extends Component {
   }
   get canReport() { return this.showManage && (this.isRunning || this.isSettling); }
   get weighLocked() { return this.busy || this.uploadFailed; }
+  @tracked seatHistoryExpanded=false;
+  @action toggleSeatHistoryMore(){this.seatHistoryExpanded=!this.seatHistoryExpanded;}
   get seatHistory() { return this.history.filter(r=>r.seat===this.activeSeat); }
+  get seatHistoryPreview(){return this.seatHistoryExpanded?this.seatHistory:this.seatHistory.slice(0,5);}
+  get seatHistoryMore(){return this.seatHistory.length>5;}
   get submittingPhoto() { return this.busy || this.photoBusy; }
   get noMoveTargets() { return this.vacantSeats.length === 0; }
   get missingDraftSeat() { return this.draftSeat == null; }
@@ -1122,7 +1126,7 @@ export default class LiveBoard extends Component {
     this.activeSeat = n;
     this.sessionMode = "";
     this.showReservation = false;
-    this.receiveOpen=false;this.moveOpen=false;this.seatHistoryOpen=false;
+    this.receiveOpen=false;this.moveOpen=false;this.seatHistoryOpen=false;this.seatHistoryExpanded=false;
     this.defaultSession();
     this.refresh(true);
     requestAnimationFrame(()=>document.querySelector(this.args.preview?"#sorae-public-seat-detail button":"#sorae-seat-detail button")?.focus());
@@ -1460,7 +1464,7 @@ export default class LiveBoard extends Component {
               <SpontaneousGifts @data={{this.data}} @seat={{this.currentSeat}} @manage={{this.showManage}} @compact={{true}} @onRefresh={{this.refreshMedia}} />
               {{#if this.canReport}}{{#unless this.countOnly}}<BulkWeight @data={{this.data}} @seat={{this.currentSeat}} @onIndividual={{this.openSeatCorrection}} @onRefresh={{this.refreshMedia}} />{{/unless}}{{/if}}
               {{#if this.canSupplementCurrentSeat}}{{#if this.lateSeatReceive}}<button type="button" class="sl-btn" {{on "click" this.toggleReceive}}>Bổ sung ô đã tham gia (không thu tiền)</button>{{/if}}{{/if}}
-              {{#if this.showHistory}}<button class="sl-btn" type="button" {{on "click" this.toggleSeatHistory}}>Nhật ký cá của ô</button>{{#if this.seatHistoryOpen}}<div class="sl-seat-history">{{#each this.seatHistory key="id" as |r|}}<p>{{r.clock}} · {{r.public_angler}} · {{r.species}} · {{r.weight_label}}{{#if r.session_label}} · {{r.session_label}}{{/if}}</p>{{else}}<p>Chưa có lượt cân.</p>{{/each}}</div>{{/if}}{{/if}}
+              {{#if this.showHistory}}<button class="sl-btn" type="button" {{on "click" this.toggleSeatHistory}}>Nhật ký cá của ô</button>{{#if this.seatHistoryOpen}}<div class="sl-seat-history">{{#each this.seatHistoryPreview key="id" as |r|}}<p>{{r.clock}} · {{r.public_angler}} · {{r.species}} · {{r.weight_label}}{{#if r.session_label}} · {{r.session_label}}{{/if}}</p>{{else}}<p>Chưa có lượt cân.</p>{{/each}}{{#if this.seatHistoryMore}}<button class="sl-btn" type="button" aria-expanded={{this.seatHistoryExpanded}} {{on "click" this.toggleSeatHistoryMore}}>{{if this.seatHistoryExpanded "Thu gọn" "Xem thêm"}}</button>{{/if}}</div>{{/if}}{{/if}}
             {{/if}}
             {{#if (if this.sharedManagerSeat this.seatEditorOpen true)}}
             {{#if this.seatEditorOpen}}
@@ -1548,7 +1552,7 @@ export default class LiveBoard extends Component {
                 <BulkWeight @data={{this.data}} @seat={{this.currentSeat}} @onIndividual={{this.openSeatCorrection}} @onRefresh={{this.refreshMedia}} />
               {{/unless}}{{/if}}
               {{#if this.currentSeat.photo_url}}<a class="sl-btn" href={{this.currentSeat.photo_url}} target="_blank" rel="noopener noreferrer">📷 Xem ảnh mới nhất</a>{{/if}}
-              {{#if this.showHistory}}<button class="sl-btn" type="button" {{on "click" this.toggleSeatHistory}}>Lịch sử ô câu</button>{{#if this.seatHistoryOpen}}<div class="sl-seat-history">{{#each this.seatHistory key="id" as |r|}}<p>{{r.clock}} · {{r.species}} · {{r.weight_label}}{{#if r.session_label}} · {{r.session_label}}{{/if}}</p>{{else}}<p>Chưa có lượt cân.</p>{{/each}}{{#if this.showManage}}{{#each this.seatEvents as |e|}}{{#if e.selected}}<p>{{e.time_label}} · {{e.label}}</p>{{/if}}{{/each}}{{/if}}</div>{{/if}}{{/if}}
+              {{#if this.showHistory}}<button class="sl-btn" type="button" {{on "click" this.toggleSeatHistory}}>Lịch sử ô câu</button>{{#if this.seatHistoryOpen}}<div class="sl-seat-history">{{#each this.seatHistoryPreview key="id" as |r|}}<p>{{r.clock}} · {{r.species}} · {{r.weight_label}}{{#if r.session_label}} · {{r.session_label}}{{/if}}</p>{{else}}<p>Chưa có lượt cân.</p>{{/each}}{{#if this.seatHistoryMore}}<button class="sl-btn" type="button" aria-expanded={{this.seatHistoryExpanded}} {{on "click" this.toggleSeatHistoryMore}}>{{if this.seatHistoryExpanded "Thu gọn" "Xem thêm"}}</button>{{/if}}{{#if this.showManage}}{{#each this.seatEvents as |e|}}{{#if e.selected}}<p>{{e.time_label}} · {{e.label}}</p>{{/if}}{{/each}}{{/if}}</div>{{/if}}{{/if}}
             {{/if}}
             {{/if}}
           </div></div>
@@ -1675,7 +1679,7 @@ export default class LiveBoard extends Component {
           <div class="sl-journal-filters"><label>Ô câu<select aria-label="Lọc ô câu" {{on "change" (fn this.changeJournal "historySeat")}}><option value="" selected={{this.journalAllSeats}}>Tất cả ô</option>{{#each this.journalSeats as |entry|}}<option value={{entry.n}} selected={{entry.selected}}>Ô {{entry.n}}</option>{{/each}}</select></label>
           <label>Trạng thái<select aria-label="Lọc trạng thái cân" {{on "change" (fn this.changeJournal "historyStatus")}}><option value="" selected={{this.journalStatusSelected.all}}>Tất cả</option><option value="weighed" selected={{this.journalStatusSelected.weighed}}>Đã cân riêng</option><option value="unweighed" selected={{this.journalStatusSelected.unweighed}}>Chưa cân riêng</option><option value="voided" selected={{this.journalStatusSelected.voided}}>Đã hủy</option></select></label>
           <label>Số lượt / trang<select aria-label="Số lượt mỗi trang" {{on "change" (fn this.changeJournal "historyLimit")}}><option value="5" selected={{this.journalLimitSelected.v5}}>5 lượt</option><option value="10" selected={{this.journalLimitSelected.v10}}>10 lượt</option><option value="20" selected={{this.journalLimitSelected.v20}}>20 lượt</option></select></label></div>
-          <div class="sl-history sl-journal-v38">
+          <div class="sl-history sl-journal-v38 sl-journal-v44">
             {{#each this.displayHistory key="id" as |r|}}
               <article class="sl-history-item" data-latest={{r.latest}} data-voided={{r.voided}}>
                 {{#if r.photo_url}}
