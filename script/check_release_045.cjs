@@ -1,0 +1,21 @@
+const assert=require("node:assert/strict"),fs=require("node:fs");
+const path=__dirname+"/../assets/javascripts/discourse/components/";
+const source=fs.readFileSync(path+"sorae-competition-entries.gjs","utf8");
+const code=source.replace(/^import .*$/gm,"").replace(/<template>[\s\S]*?<\/template>/g,"").replace(/@(tracked|action)\s+/g,"").replace("export default class","class");
+const calls=[];
+const Entries=new Function("Component","ajax","window",code+";return CompetitionEntries;")(class{constructor(_,args){this.args=args;}},async(url,opts)=>calls.push({url,data:opts.data}),{confirm:()=>true});
+(async()=>{
+  const data={id:7,status:"open",excluded_seats:[1,2],competition_entries:Array.from({length:13},(_,i)=>({id:i+1,name:i<2?"Cùng tên":"Khách "+i,attendance:i<2?"arrived":"waiting",seat:i===0?3:null,received_at:i===0?"2026-12-31":null,payment_status:"unpaid",sessions:1,deposit:0}))};
+  const c=new Entries(null,{data,pondId:5,onRefresh:async()=>{}});
+  assert.equal(c.summary.arrived,2);assert.equal(c.summary.received,1);assert.equal(c.visible.length,10);
+  assert.match(c.visible[0].managerPath,/pond_id=5&seat=3&program_id=7/);
+  c.showMore();assert.equal(c.visible.length,13);
+  c.setQuery({target:{value:"Cùng tên"}});assert.equal(c.visible.length,2);
+  c.setFilter({target:{value:"received"}});assert.equal(c.visible.length,1);
+  assert.equal(c.locked,"1, 2");c.setLock({target:{value:"1, 2, 4"}});
+  await c.saveLocks({preventDefault(){}});assert.equal(calls[0].data.excluded_seats,"1, 2, 4");
+  c.setImport({target:{value:"A\nA"}});await c.importRows({preventDefault(){}});assert.equal(calls[1].data.entries_text,"A\nA");assert.equal(c.importText,"");
+  const live=fs.readFileSync(path+"sorae-live-board.gjs","utf8");
+  assert.match(live,/review_status/);assert.match(live,/award-delivery\.json/);
+  console.log("PASS 045: distinct entries, filtering, paging, locks, import, Manager navigation, review/delivery wiring");
+})().catch(e=>{console.error(e);process.exitCode=1});

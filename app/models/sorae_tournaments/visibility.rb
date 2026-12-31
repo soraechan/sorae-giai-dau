@@ -44,16 +44,18 @@ module ::SoraeTournaments
       data.except!(:address, :fee_text, :fee_vnd, :fishing_type) unless f["location"]
       data[:status_label] = "Đang thi đấu" if !f["schedule"] && data[:status] == "running"
       data.except!(:starts_at, :ends_at, :starts_label, :ends_label, :starts_at_iso, :ends_at_iso, :actual_started_at, :stopped_at, :finished_at) unless f["schedule"]
-      data.delete(:capacity) unless f["capacity"]
+      data.except!(:capacity, :competition_capacity) unless f["capacity"]
       data.except!(:approved_count, :manual_count, :occupied_count, :reserved_count, :booked_count) unless f["booked"]
       data.except!(:available_count, :vacant_count) unless f["available"]
       data.except!(:weigh_count, :weighed_count, :fish_count, :eligible_count, :caught_seat_count, :latest_id, :latest_seat) unless f["fish_count"]
+      data.delete(:points_ranking) unless f["ranking"] && f["fish_count"]
       data.delete(:total_grams) unless f["total_weight"]
       data.delete(:bulk_only_count) unless f["fish_count"] && f["total_weight"]
       data.delete(:bulk_weights) unless f["total_weight"] && f["history"] && f["seats"] && f["fish_count"] && f["schedule"]
       Array(data[:history]).each { |r| r.except!(:count_eligible, :count_reason) unless f["fish_count"] && f["ranking"] }
       data.except!(:rules, :rules_blocks, :rules_html, :rules_markdown) unless f["rules"]
       unless f["awards"]
+        Array(data[:category_rankings]).each { |group| group.delete(:title) }
         data.except!(:award_mode, :award_biggest, :award_smallest, :award_categories, :awards, :prizes, :prizes_html, :prizes_markdown, :biggest, :smallest, :most, :one_award_per_seat, :award_photos)
         data[:media] = Array(data[:media]).reject { |m| m[:kind] == "award_photo" }
       end
@@ -100,10 +102,10 @@ module ::SoraeTournaments
         row.delete(:delivered_gifts) unless f["gifts"] && f["gift_history"] && f["gift_stock"]
         row.delete(:award_keys) unless f["awards"]
       end
-      data.except!(:seat_events, :operations, :change_logs, :registrations, :recurrence_days, :recurrence_auto)
+      data.except!(:seat_events, :operations, :change_logs, :registrations, :recurrence_days, :recurrence_auto, :competition_entries, :excluded_seats, :pending_reviews, :award_delivery_summary)
       # Omit cross-section indicators which could disclose disabled data.
       Array(data[:seats]).each do |s|
-        s.except!(:occupied, :reserved, :supplemented) unless f["booked"]
+        s.except!(:occupied, :reserved, :supplemented, :excluded) unless f["booked"]
         s.except!(:angler_label, :public_angler) unless f["names"]
         s.except!(:session_starts_at, :session_ends_at, :session_starts_iso, :session_ends_iso) unless f["sessions"]
         s.delete(:delivered_gifts) unless f["gifts"] && f["gift_history"] && f["gift_stock"]
@@ -112,6 +114,7 @@ module ::SoraeTournaments
         Array(s[:fish_summary]).each { |r| r.delete(:grams) } unless f["total_weight"]
         s.except!(:count, :eligible_fish_count, :count_rank) unless f["fish_count"]
         s.except!(:eligible_fish_count, :count_rank) unless f["ranking"]
+        s.delete(:score) unless f["ranking"] && f["fish_count"]
         s.except!(:weight_grams, :min_weight_grams) unless f["history"] || f["ranking"] || f["awards"]
         s.except!(:seat_max_weight_grams, :seat_min_weight_grams) unless f["history"] || f["ranking"]
         s.except!(:most_winner, :auto_awards, :manual_awards, :min_weight_grams, :historical_award_keys) unless f["awards"]
@@ -131,10 +134,13 @@ module ::SoraeTournaments
       rows += Array(data[:awards]).filter_map { |a| a["result"] }
       rows.each do |row|
         row.except!(:session_key, "session_key")
+        row.except!(:score, "score", :species_counts, "species_counts") unless f["ranking"] && f["fish_count"]
         row.except!(:session_label, "session_label") unless f["sessions"] && f["schedule"]
         row.except!(:public_angler, "public_angler") unless f["names"]
       end
       Array(data[:awards]).each do |a|
+        a.except!("delivery_conflict", "delivery_token", "delivery_cancel_token", "delivery_note")
+        a.delete("delivery_label") unless f["schedule"]
         r = a["result"]
         r&.delete("recipient") unless f["names"]
         if a["manual"] && r

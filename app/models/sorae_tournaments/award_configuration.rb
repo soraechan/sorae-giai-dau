@@ -81,8 +81,13 @@ module ::SoraeTournaments
         raise ArgumentError, "Trọng lượng tối thiểu không hợp lệ." unless minimum.nil? || (minimum.is_a?(Integer) && minimum.between?(0, 1_000_000))
         raise ArgumentError, "Ưu tiên phải từ 1 đến 20." unless priority.nil? || (priority.is_a?(Integer) && priority.between?(1, 20))
         raise ArgumentError, "Quy tắc đồng hạng không hợp lệ." unless %w[earliest latest].include?(tie)
+        maximum = AUTOMATIC.key?(kind) ? item["max_weight_grams"] : nil
+        strict = AUTOMATIC.key?(kind) && item["strict_min"] == true
+        raise ArgumentError, "Trọng lượng tối đa không hợp lệ." unless maximum.nil? || (maximum.is_a?(Integer) && maximum.between?(1, 1_000_000))
+        raise ArgumentError, "Khoảng trọng lượng không hợp lệ." if minimum && maximum && (minimum > maximum || (strict && minimum == maximum))
+        points = kind == "most" ? parse_points(item["species_points"]) : {}
         if AUTOMATIC.key?(kind)
-          signature = [kind, species.downcase, target, minimum, scope]
+          signature = [kind, species.downcase, target, minimum, scope, maximum, strict, points]
           raise ArgumentError, "Hạng mục tự động trùng tiêu chí." if auto.include?(signature)
           auto << signature
         end
@@ -92,11 +97,40 @@ module ::SoraeTournaments
           "criteria" => field(item["criteria"], 500), "species" => species, "target_grams" => target,
           "min_weight_grams" => minimum, "priority" => priority, "tie_break" => tie }
         row["species_scope"] = scope if scope
+        row["max_weight_grams"] = maximum if maximum
+        row["strict_min"] = true if strict
+        row["species_points"] = points if points.present?
         row["decision_mode"] = item["decision_mode"] == "automatic" ? "automatic" : "manual" if MANUAL_CONFIRM.include?(kind)
         row
       end
     rescue JSON::ParserError
       raise ArgumentError, "Dữ liệu hạng mục không hợp lệ."
+    end
+
+    # Exact species names and bounded integer points. An omitted map preserves
+    # the historical one-fish/one-point count; an explicit map excludes other species.
+    def self.parse_points(value)
+      return {} if value.nil? || value == {} || value == ""
+      if value.is_a?(String)
+        raise ArgumentError, "Bảng điểm quá dài." if value.length > 2000
+        pairs = value.lines.reject { |line| line.strip.empty? }.map do |line|
+          name, score = line.strip.split("=", -1)
+          raise ArgumentError, "Mỗi dòng điểm có dạng Tên cá=3." unless name.present? && score&.match?(/\A[0-9]{1,3}\z/) && line.count("=") == 1
+          [name, score.to_i]
+        end
+      elsif value.is_a?(Hash)
+        pairs = value.to_a
+      else
+        raise ArgumentError, "Bảng điểm không hợp lệ."
+      end
+      raise ArgumentError, "Tối đa 30 loại cá." if pairs.length > 30
+      points = {}
+      pairs.each do |name, score|
+        normalized = SpeciesMatch.names(field(name, 80))
+        raise ArgumentError, "Loại cá hoặc điểm không hợp lệ." unless normalized.one? && SpeciesMatch.known?(name) && score.is_a?(Integer) && score.between?(1, 100) && !points.key?(normalized.first)
+        points[normalized.first] = score
+      end
+      points
     end
 
     def self.field(value, max)

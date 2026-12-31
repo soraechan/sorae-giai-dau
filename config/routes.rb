@@ -31,6 +31,7 @@ SoraeTournaments::Engine.routes.draw do
   post "/:id/registrations/:registration_id/decision" => "tournaments#decision", defaults: { format: :json }
   post "/:id/registrations/:registration_id/result" => "tournaments#result", defaults: { format: :json }
   post "/:id/transition" => "tournaments#transition", defaults: { format: :json }
+  post "/:id/award-delivery" => "tournaments#award_delivery", defaults: { format: :json }
   post "/:id/manual-award" => "tournaments#manual_award", defaults: { format: :json }
   post "/:id/seat-status" => "tournaments#seat_status", defaults: { format: :json }
   post "/:id/live-count" => "tournaments#live_count", defaults: { format: :json }
@@ -38,6 +39,9 @@ SoraeTournaments::Engine.routes.draw do
   post "/:id/bulk-weights" => "tournaments#bulk_weight", defaults: { format: :json }
   post "/:id/bulk-weights/:bulk_id/void" => "tournaments#void_bulk_weight", defaults: { format: :json }
   post "/:id/most-criteria" => "tournaments#most_criteria", defaults: { format: :json }
+  post "/:id/competition-setup" => "tournaments#competition_setup", defaults: { format: :json }
+  post "/:id/entries" => "tournaments#manage_entries", defaults: { format: :json }
+  post "/:id/weighings/:weighing_id/review" => "tournaments#review_weighing", defaults: { format: :json }
   post "/:id/requalify" => "tournaments#requalify", defaults: { format: :json }
   post "/:id/weighings" => "tournaments#weigh", defaults: { format: :json }
   put "/:id/weighings/:weighing_id" => "tournaments#correct_weighing", defaults: { format: :json }

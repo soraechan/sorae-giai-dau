@@ -6,6 +6,8 @@ module ::SoraeTournaments
   # Presentation only. Raw before_data/after_data, permissions and dedup keys stay intact.
   class AuditPresentation
     LABELS = {
+      "max_weight_grams" => "Cân tối đa", "strict_min" => "Phải lớn hơn ngưỡng cân", "species_points" => "Điểm theo loài", "species_counts" => "Số cá từng loài", "score" => "Điểm",
+      "review_status" => "Trạng thái xét cá", "review_reason" => "Lý do xét cá", "reviewed_at" => "Giờ xét cá", "excluded_seats" => "Ô không thi đấu", "attendance" => "Kiểm phiếu", "payment_status" => "Trạng thái ghi thu", "sessions" => "Số ca", "deposit" => "Cọc đã ghi", "count" => "Số suất",
       "title" => "Tên", "pond_name" => "Tên hồ", "address" => "Địa chỉ", "fishing_type" => "Hình thức câu",
       "starts_at" => "Bắt đầu", "ends_at" => "Kết thúc", "stopped_at" => "Dừng thi đấu", "caught_at" => "Giờ lên cá",
       "capacity" => "Tổng số ô", "seat" => "Ô câu", "weight_grams" => "Trọng lượng", "fish_count" => "Số cá",
@@ -42,6 +44,9 @@ module ::SoraeTournaments
       "gift_stock" => "Số quà", "gift_history" => "Nhật ký quà", "rules" => "Điều lệ",
     }.freeze
     VALUES = {
+      "review_status" => { "automatic" => "Theo thể lệ", "valid" => "Đã xác nhận", "pending" => "Chờ xét", "invalid" => "Không hợp lệ" },
+      "attendance" => { "waiting" => "Chưa đến", "arrived" => "Đã đến", "absent" => "Vắng mặt" },
+      "payment_status" => { "unpaid" => "Chưa ghi thu", "deposit" => "Đã ghi cọc", "paid" => "Đã ghi đủ" },
       "status" => { "open" => "Đang nhận đặt ô", "closed" => "Đã đóng đăng ký", "running" => "Đang thi đấu", "settling" => "Đang tổng kết", "finished" => "Đã công bố", "cancelled" => "Đã hủy", "approved" => "Đã duyệt", "pending" => "Chờ duyệt", "rejected" => "Từ chối", "withdrawn" => "Đã rút" },
       "mode" => { "public" => "Công khai", "link" => "Ai có liên kết", "private" => "Riêng tư", "live" => "Trực tiếp", "registered" => "Đăng ký", "registration" => "Đăng ký" },
       "recording_mode" => { "count" => "Chỉ đếm cá", "weight" => "Cân từng con", "flexible" => "Báo cá có/không cân" },
@@ -51,7 +56,7 @@ module ::SoraeTournaments
       "decision_mode" => { "automatic" => "Tự động", "manual" => "Chủ hồ xác nhận" },
       "operation" => { "pause" => "Tạm dừng", "resume" => "Tiếp tục", "stop" => "Dừng", "add_stock" => "Bổ sung quà", "stock" => "Bổ sung quà", "edit" => "Chỉnh sửa", "deliver_all" => "Trao tất cả", "approve_batch" => "Duyệt các phần đã chọn", "deliver_batch" => "Trao các phần đã chọn", "adjust" => "Điều chỉnh số lượng", "deliver" => "Trao quà", "cancel" => "Hủy", "approve" => "Duyệt", "remove_photo" => "Gỡ ảnh", "photo" => "Cập nhật ảnh" },
     }.freeze
-    RESULT_FIELDS = %w[seat weight_grams fish_count species recipient note caught_at weighed_at confirmed_at owner_adjusted catch_time_confirmed].freeze
+    RESULT_FIELDS = %w[seat weight_grams fish_count score species_counts species recipient note caught_at weighed_at confirmed_at owner_adjusted catch_time_confirmed].freeze
     RESULT_ACTIONS = ["Cập nhật giải thủ công", "Gỡ giải thủ công bị trùng ô", "Xác nhận / sửa kết quả hạng mục", "Chốt kết quả tự động"].freeze
 
     def initialize(categories, gift_titles = {})
@@ -133,7 +138,7 @@ module ::SoraeTournaments
     end
 
     def award_summary(row)
-      %w[kind prize species species_scope min_weight_grams target_grams priority tie_break decision_mode criteria].filter_map do |key|
+      %w[kind prize species species_scope min_weight_grams max_weight_grams strict_min species_points target_grams priority tie_break decision_mode criteria].filter_map do |key|
         next if row[key].blank? && row[key] != 0
         "#{LABELS[key]}: #{value(key, row[key])}"
       end.join(" · ")

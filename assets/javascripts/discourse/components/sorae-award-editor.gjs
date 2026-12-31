@@ -29,11 +29,11 @@ export default class SoraeAwardEditor extends Component {
   constructor(...args) {
     super(...args);
     const configured = this.args.categories;
-    this.items = configured?.length ? configured.map((row) => ({ ...row, species: row.species || "", ...(row.kind==="most"?{species_scope:row.species_scope||"common"}:{}), target_kg: row.target_grams ? row.target_grams / 1000 : "", min_kg: row.min_weight_grams == null ? "" : String(row.min_weight_grams / 1000), priority: row.priority ?? "", tie_break: row.tie_break || "earliest" })) :
+    this.items = configured?.length ? configured.map((row) => ({ ...row, species: row.species || "", ...(row.kind==="most"?{species_scope:row.species_scope||"common"}:{}), target_kg: row.target_grams ? row.target_grams / 1000 : "", min_kg: row.min_weight_grams == null ? "" : String(row.min_weight_grams / 1000), max_kg: row.max_weight_grams == null ? "" : String(row.max_weight_grams/1000), pointsText: Object.entries(row.species_points || {}).map(([name,score])=>name+"="+score).join("\n"), priority: row.priority ?? "", tie_break: row.tie_break || "earliest" })) :
       ["biggest", "smallest"].map((kind) => ({ key: kind, kind, title: titles[kind], prize: "", criteria: "" }));
   }
 
-  get payload() { return JSON.stringify(this.items.map(({target_kg, min_kg, ...row}) => ({...row, ...(manualKinds.includes(row.kind)?{decision_mode:row.decision_mode||"manual"}:{}), target_grams: row.kind === "nearest" ? Math.round(Number(target_kg) * 1000) : null, min_weight_grams: min_kg == null || min_kg === "" ? null : Math.round(Number(min_kg)*1000), priority: row.priority ? Number(row.priority) : null, tie_break: row.tie_break || "earliest"}))); }
+  get payload() { return JSON.stringify(this.items.map(({target_kg, min_kg, max_kg, pointsText, ...row}) => ({...row, max_weight_grams: max_kg == null || max_kg === "" ? null : Math.round(Number(max_kg)*1000), species_points: row.kind==="most" ? (pointsText||"") : null, ...(manualKinds.includes(row.kind)?{decision_mode:row.decision_mode||"manual"}:{}), target_grams: row.kind === "nearest" ? Math.round(Number(target_kg) * 1000) : null, min_weight_grams: min_kg == null || min_kg === "" ? null : Math.round(Number(min_kg)*1000), priority: row.priority ? Number(row.priority) : null, tie_break: row.tie_break || "earliest"}))); }
   get full() { return this.items.length >= 20; }
   get last() { return this.items.length <= 1; }
   get orderedItems() {
@@ -84,6 +84,10 @@ export default class SoraeAwardEditor extends Component {
     this.items = this.items.filter((row) => row.key !== key);
   }
 
+  @action toggleStrict(key,event){
+    if(this.args.locked)return;
+    this.items=this.items.map(row=>row.key===key?{...row,strict_min:event.target.checked}:row);
+  }
   @action change(key, field, event) {
     if (this.args.locked && field !== "prize") { return; }
     this.items = this.items.map((row) => row.key === key ? { ...row, [field]: event.target.value, ...(field==="species_scope"&&event.target.value==="all"?{species:""}:{}) } : row);
@@ -124,6 +128,9 @@ export default class SoraeAwardEditor extends Component {
                   <input maxlength="80" disabled={{@locked}} value={{row.species}} {{on "input" (fn this.change row.key "species")}} placeholder="Ví dụ: Cá trắm" required={{row.scopeSpecific}} />
                 </label>{{/unless}}
                 <label>Ngưỡng cân riêng (kg; trống = theo chung; 0 = không yêu cầu cân)<input type="number" min="0" max="1000" step="0.001" disabled={{@locked}} value={{row.min_kg}} {{on "input" (fn this.change row.key "min_kg")}} /></label>
+                <label><input type="checkbox" disabled={{@locked}} checked={{row.strict_min}} {{on "change" (fn this.toggleStrict row.key)}} /> Phải lớn hơn ngưỡng tối thiểu (không tính bằng ngưỡng)</label>
+                <label>Trọng lượng tối đa (kg; trống = không giới hạn)<input type="number" min="0.001" max="1000" step="0.001" disabled={{@locked}} value={{row.max_kg}} {{on "input" (fn this.change row.key "max_kg")}} /></label>
+                {{#if row.isMost}}<label>Điểm quy đổi theo loài (mỗi dòng Tên cá=điểm; trống = đếm cá như cũ)<textarea rows="3" maxlength="2000" disabled={{@locked}} value={{row.pointsText}} {{on "input" (fn this.change row.key "pointsText")}} placeholder="Cá Chép=1"></textarea></label>{{/if}}
                 <label>Ưu tiên trao giải (1 cao nhất, trống = mặc định)<input type="number" min="1" max="20" step="1" disabled={{@locked}} value={{row.priority}} {{on "input" (fn this.change row.key "priority")}} /></label>
                 <label>Khi bằng thành tích<select disabled={{@locked}} {{on "change" (fn this.change row.key "tie_break")}}><option value="earliest" selected={{row.tieEarliest}}>Đạt sớm hơn</option><option value="latest" selected={{row.tieLatest}}>Đạt muộn hơn</option></select></label>
                 {{#if row.nearest}}

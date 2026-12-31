@@ -14,6 +14,9 @@ module ::SoraeTournaments
     validates :weigh_note, length: { maximum: 250 }
     validates :void_reason, length: { maximum: 200 }
 
+    validates :review_status, inclusion: { in: %w[automatic valid pending invalid] }
+    validates :review_reason, length: { maximum: 200 }
+
     scope :valid_records, -> { where(voided_at: nil) }
     scope :eligible, -> { valid_records.where(qualified: true) }
 

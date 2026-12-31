@@ -14,6 +14,12 @@ module ::SoraeTournaments
     belongs_to :pond, class_name: "SoraeTournaments::Pond", optional: true
     belongs_to :owner, class_name: "::User", optional: true
     has_many :operators, class_name: "SoraeTournaments::Operator", foreign_key: :tournament_id, dependent: :destroy
+    has_many :entries, class_name: "SoraeTournaments::Entry", foreign_key: :tournament_id, dependent: :destroy
+
+    def excluded_seat?(number)
+      Array(excluded_seats).include?(number.to_i)
+    end
+
     has_many :registrations, class_name: "SoraeTournaments::Registration", foreign_key: :tournament_id, dependent: :destroy
 
     has_many :bulk_weights, class_name: "SoraeTournaments::BulkWeight", foreign_key: :tournament_id, dependent: :destroy
