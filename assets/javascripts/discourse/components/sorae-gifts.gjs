@@ -328,13 +328,13 @@ export default class Gifts extends Component {
                 <div><span>Đã trao</span><strong>{{gift.delivered}}</strong></div>
               </div>
               {{#if gift.hasStockBar}}<progress class="sl-gift-progress" aria-label="Số phần quà đã ghi nhận" max={{gift.stock}} value={{gift.allocated}}></progress>{{/if}}
-              <p class="sl-muted">Đã ghi nhận {{gift.allocated}} phần</p>
+              <p class="sl-muted">Đã ghi nhận {{gift.allocated}} phần · Chờ duyệt {{gift.pendingApproval}} · Chờ trao {{gift.pendingDelivery}}</p>
             {{else}}
               <div class="sl-gift-metrics">
                 <div><span>Đã ghi nhận</span><strong class="sl-gift-remaining">{{gift.allocated}}</strong></div>
                 <div><span>Đã trao</span><strong>{{gift.delivered}}</strong></div>
               </div>
-              <p class="sl-muted">Không giới hạn số phần quà</p>
+              <p class="sl-muted">Không giới hạn số phần quà · Chờ duyệt {{gift.pendingApproval}} · Chờ trao {{gift.pendingDelivery}}</p>
             {{/if}}
             {{/if}}
             {{#if @data.display.gift_history}}<details class="sl-gift-grants"><summary>Nhật ký quà tặng</summary>

@@ -5,7 +5,7 @@ const code=source.replace(/^import .*$/gm,"").replace(/<template>[\s\S]*?<\/temp
 const calls=[];
 const Entries=new Function("Component","ajax","window",code+";return CompetitionEntries;")(class{constructor(_,args){this.args=args;}},async(url,opts)=>calls.push({url,data:opts.data}),{confirm:()=>true});
 (async()=>{
-  const data={id:7,status:"open",excluded_seats:[1,2],competition_entries:Array.from({length:13},(_,i)=>({id:i+1,name:i<2?"Cùng tên":"Khách "+i,attendance:i<2?"arrived":"waiting",seat:i===0?3:null,received_at:i===0?"2026-12-31":null,payment_status:"unpaid",sessions:1,deposit:0}))};
+  const data={id:7,status:"open",capacity:20,excluded_seats:[1,2],competition_entries:Array.from({length:13},(_,i)=>({id:i+1,name:i<2?"Cùng tên":"Khách "+i,attendance:i<2?"arrived":"waiting",seat:i===0?3:null,received_at:i===0?"2026-12-31":null,payment_status:"unpaid",sessions:1,deposit:0}))};
   const c=new Entries(null,{data,pondId:5,onRefresh:async()=>{}});
   assert.equal(c.summary.arrived,2);assert.equal(c.summary.received,1);assert.equal(c.visible.length,10);
   assert.match(c.visible[0].managerPath,/pond_id=5&seat=3&program_id=7/);

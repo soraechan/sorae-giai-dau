@@ -102,7 +102,7 @@ module ::SoraeTournaments
         row.delete(:delivered_gifts) unless f["gifts"] && f["gift_history"] && f["gift_stock"]
         row.delete(:award_keys) unless f["awards"]
       end
-      data.except!(:seat_events, :operations, :change_logs, :registrations, :recurrence_days, :recurrence_auto, :competition_entries, :excluded_seats, :pending_reviews, :award_delivery_summary)
+      data.except!(:seat_events, :operations, :change_logs, :registrations, :recurrence_days, :recurrence_auto, :competition_entries, :excluded_seats, :attendance_closed_at, :public_entry_list, :protected_seats, :manager_batch_supported, :pending_reviews, :award_delivery_summary)
       # Omit cross-section indicators which could disclose disabled data.
       Array(data[:seats]).each do |s|
         s.except!(:occupied, :reserved, :supplemented, :excluded) unless f["booked"]
@@ -159,7 +159,7 @@ module ::SoraeTournaments
       Array(data[:category_rankings]).each { |group| Array(group[:rows]).each { |r| r.delete(:photo_url) unless f["photos"] && f["history"] } }
       %i[biggest smallest].each { |key| data[key]&.delete(:photo_url) unless f["photos"] && f["history"] }
       Array(data[:gifts]).each do |g|
-        g.except!(:stock, :remaining, :allocated, :delivered) unless f["gift_stock"]
+        g.except!(:stock, :remaining, :allocated, :delivered, :pending_approval, :pending_delivery) unless f["gift_stock"]
         g[:status] = "Chương trình quà" unless f["gift_stock"] && f["schedule"]
         g.except!(:starts_at, :ends_at, :starts_label, :ends_label) unless f["schedule"]
         g.delete(:photo_url) unless f["photos"]

@@ -2530,3 +2530,20 @@ body:has(.sorae-live[data-view="public"] .sl-seat-overlay) { overflow:hidden; }
 }
 
 .sl-delivery-confirmed { color:var(--success); font-weight:700; margin:.25rem 0; }
+
+/* Registration, physical draw and spectator roster (0.1.46). */
+.sl-lock-map {display:grid;grid-template-columns:repeat(auto-fill,minmax(36px,1fr));gap:5px;width:100%;max-height:300px;overflow:auto}
+.sl-lock-map button {min-height:36px;background:var(--secondary);color:var(--primary);border:1px solid var(--primary-low);border-radius:5px;font-weight:600}
+.sl-lock-map button[data-locked="true"] {background:var(--danger-low);color:var(--danger);border-color:var(--danger)}
+.sl-lock-map button:disabled {opacity:.45;cursor:not-allowed}
+.sl-entry-group {display:flex;flex-wrap:wrap;align-items:center;gap:.5rem;padding:.75rem;border:1px solid var(--primary-low);border-radius:7px;margin:.5rem 0}
+.sl-entry-group small {flex:1 1 100%}
+.sl-public-roster {max-height:420px;overflow:auto;margin-top:.6rem}
+.sl-public-roster>div {display:grid;grid-template-columns:minmax(65px,auto) minmax(0,1fr) minmax(65px,auto);gap:.6rem;padding:.55rem;border-bottom:1px solid var(--primary-low);align-items:center}
+.sl-public-roster>div span:last-child {text-align:right}
+.sl-public-fish-row {border-bottom:1px solid var(--primary-low);padding:.55rem;min-width:0}
+.sl-public-fish-row summary {display:grid;grid-template-columns:minmax(0,1fr) auto;gap:.2rem .7rem;cursor:pointer}
+.sl-public-fish-row summary small {grid-column:1/-1;color:var(--primary-medium)}
+.sl-public-fish-detail {display:flex;flex-direction:column;gap:.4rem;padding:.65rem 0}
+.sl-public-fish-detail img {max-width:220px;max-height:160px;object-fit:contain;border-radius:5px}
+@media(max-width:600px){.sl-lock-map {grid-template-columns:repeat(auto-fill,minmax(32px,1fr));gap:4px}.sl-lock-map button {min-height:34px}.sl-public-roster>div{font-size:.9em;gap:.35rem}}

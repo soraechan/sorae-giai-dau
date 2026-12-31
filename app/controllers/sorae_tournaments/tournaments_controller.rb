@@ -901,8 +901,13 @@ module ::SoraeTournaments
         raw = params[:excluded_seats].to_s
         check!(raw.length <= 3000, "Danh sách ô quá dài.")
         parts = raw.split(/[\s,;]+/).reject(&:blank?)
-        check!(parts.all? { |p| /\A[0-9]+\z/.match?(p) }, "Nhập số ô cách nhau bằng dấu phẩy.")
-        seats = parts.map(&:to_i).uniq.sort
+        seats = parts.flat_map do |part|
+          check!(/\A[0-9]{1,3}(?:-[0-9]{1,3})?\z/.match?(part), "Nhập số ô hoặc khoảng, ví dụ 1, 5-10.")
+          first, last = part.split("-").map(&:to_i)
+          last ||= first
+          check!(first.between?(1, t.capacity) && last.between?(first, t.capacity), "Khoảng ô không hợp lệ.")
+          (first..last).to_a
+        end.uniq.sort
         check!(seats.all? { |n| n.between?(1, t.capacity) } && seats.size < t.capacity, "Số ô không hợp lệ.")
         check!(!t.seat_assignments.booked.where(seat: seats).exists? && !t.seat_events.where(seat: seats).exists? && !t.weighings.where(seat: seats).exists? && !t.entries.where(seat: seats).exists?, "Không khóa ô đã có dữ liệu hoặc đã bốc.")
         check!(t.entries.count <= t.capacity - seats.size && t.manual_count <= t.capacity - seats.size, "Số suất/ô đặt vượt số ô còn lại.")
@@ -918,14 +923,46 @@ module ::SoraeTournaments
         t = @tournament
         check!(t.live? && t.competition? && %w[open running].include?(t.status), "Chỉ quản lý danh sách trước hoặc trong giờ thi.")
         operation = params[:operation]
-        if operation == "import"
-          check!(t.status == "open", "Chỉ nhập danh sách trước giờ thi.")
-          raw = params[:entries_text].to_s
+        if operation == "public_list"
+          check!(owner_manager?(t), "Chỉ chủ hồ được công khai danh sách.")
+          before = t.public_entry_list
+          t.update!(public_entry_list: params[:enabled] == "true")
+          log_change!(t, "Cài đặt công khai danh sách thi đấu", { enabled: before }, { enabled: t.public_entry_list })
+        elsif operation == "close_attendance"
+          t.update!(attendance_closed_at: Time.current)
+          log_change!(t, "Chốt kiểm phiếu", {}, { arrived: t.entries.where(attendance: "arrived").count })
+        elsif operation == "receive_batch"
+          check!(!t.manager_managed? && Time.current < t.ends_at, "Chỉ nhận ô trước khi hết giờ; giải dùng Manager phải nhận qua Manager.")
+          numbers = params[:entry_numbers].to_s.split(",").map { |n| parse_number(n) }.uniq
+          check!(numbers.size.between?(1, 25), "Mỗi lượt nhận tối đa 25 suất.")
+          entries = t.entries.where(entry_number: numbers, attendance: "arrived", received_at: nil).where.not(seat: nil).to_a
+          check!(entries.size == numbers.size, "Danh sách vừa thay đổi. Tải lại rồi kiểm tra.")
+          start_at = Time.current
+          end_at = parse_datetime(params[:ends_at])
+          entries.each do |e|
+            check!(!t.excluded_seat?(e.seat) && !t.seat_assignments.booked.exists?(seat: e.seat), "Ô đã được nhận hoặc khóa.")
+            quick_check_in!(t, e.seat, reserved: false, start_at: start_at, end_at: end_at, name: e.name)
+          end
+          log_change!(t, "Nhận ô hàng loạt", {}, { entry_numbers: numbers })
+        elsif operation == "attendance_group"
+          key = params[:group_key].to_s
+          check!(key.present?, "Không tìm thấy nhóm.")
+          entries = t.entries.where(group_key: key, received_at: nil).to_a
+          check!(entries.any?, "Không còn suất chưa nhận ô.")
+          entries.each { |e| e.update!(attendance: "arrived", checked_in_at: Time.current) }
+          log_change!(t, "Kiểm phiếu nhóm", {}, { entry_ids: entries.map(&:id) })
+        elsif operation == "add" || operation == "import"
+          if operation == "add"
+            raw = [params[:name], params[:phone], "1", "0", "unpaid", params[:quantity]].map(&:to_s).join("|")
+            check!(!params[:name].to_s.match?(/[|\r\n]/) && !params[:phone].to_s.match?(/[|\r\n]/), "Tên/SĐT không chứa dấu | hoặc xuống dòng.")
+          else
+            raw = params[:entries_text].to_s
+          end
           check!(raw.bytesize <= 100_000, "Danh sách quá dài.")
           lines = raw.lines.map(&:strip).reject(&:blank?)
           check!(lines.any? && lines.size + t.entries.count <= t.capacity - Array(t.excluded_seats).size, "Số suất vượt số ô thi đấu còn lại.")
-          ids = lines.map do |line|
-            name, phone, sessions, deposit, payment = line.split("|", -1).map(&:strip)
+          ids = lines.flat_map do |line|
+            name, phone, sessions, deposit, payment, quantity = line.split("|", -1).map(&:strip)
             name = name.sub(/\A\d+[.)]\s*/, "").sub(/(?:✅\s*)+\z/, "").strip
             if phone.blank? && (match = name.match(/(?:0[0-9xX. _-]{8,14})(?=\s*\z)/))
               phone = match[0].strip
@@ -933,14 +970,42 @@ module ::SoraeTournaments
             end
             count = sessions.present? ? parse_number(sessions) : 1
             amount = deposit.present? ? parse_number(deposit) : 0
-            t.entries.create!(name: name, phone: phone.presence, sessions: count, deposit: amount, payment_status: payment.presence || (amount.positive? ? "deposit" : "unpaid")).id
+            qty = quantity.present? ? parse_number(quantity) : 1
+            check!(name.present?, "Nhập tên cần thủ hoặc người đăng ký.")
+            check!(qty.between?(1, t.capacity) && t.entries.count + qty <= t.capacity - Array(t.excluded_seats).size, "Số suất vượt số ô thi đấu còn lại.")
+            check!(qty == 1 || (amount.zero? && [nil, "", "unpaid"].include?(payment)), "Nhóm nhiều người: nhập tiền cọc từng suất để tránh ghi trùng.")
+            group = qty > 1 ? SecureRandom.uuid : nil
+            Array.new(qty) do |i|
+              t.entry_sequence += 1
+              label = qty == 1 ? name : "#{name} #{i + 1}"
+              t.entries.create!(entry_number: t.entry_sequence, group_key: group, group_name: (name if group), name: label, phone: phone.presence, sessions: count, deposit: amount, payment_status: payment.presence || (amount.positive? ? "deposit" : "unpaid")).id
+            end
           end
+          t.save!
           log_change!(t, "Nhập danh sách suất đăng ký", {}, { entry_ids: ids, count: ids.size })
         else
-          entry = t.entries.find(params[:entry_id])
+          entry = params[:entry_number].present? ? t.entries.find_by!(entry_number: parse_number(params[:entry_number])) : t.entries.find(params[:entry_id])
           check!(entry.received_at.nil?, "Suất đã nhận ô, xem lịch sử lượt câu.")
-          before = entry.attributes.slice("attendance", "seat", "payment_status", "deposit", "sessions")
+          before = entry.attributes.slice("attendance", "seat", "payment_status", "deposit", "sessions", "fee_due", "recorded_paid")
           case operation
+          when "edit"
+            entry.update!(name: params[:name].to_s.strip, phone: params[:phone].to_s.strip.presence)
+          when "delete"
+            reason = correction_reason!
+            check!(entry.deposit.zero? && entry.recorded_paid.to_i.zero? && entry.payment_status == "unpaid", "Suất đã ghi tiền; đối soát và chỉnh trạng thái trước khi xóa.")
+            entry.destroy!
+            log_change!(t, "Xóa STT #{entry.entry_number}", before, {}, reason)
+            next
+          when "swap"
+            other = t.entries.find_by!(entry_number: parse_number(params[:other_number]))
+            check!(other.id != entry.id && other.received_at.nil? && entry.seat && other.seat && entry.attendance == "arrived" && other.attendance == "arrived", "Hai suất phải đã kiểm phiếu, có ô và chưa nhận.")
+            check!(!t.seat_assignments.booked.where(seat: [entry.seat, other.seat]).exists?, "Ô đã được nhận.")
+            reason = correction_reason!
+            first, second = entry.seat, other.seat
+            entry.update!(seat: nil)
+            other.update!(seat: first)
+            entry.update!(seat: second)
+            log_change!(t, "Đổi ô STT #{entry.entry_number} ↔ #{other.entry_number}", { first: first, second: second }, { first: second, second: first }, reason)
           when "attendance"
             status = params[:attendance].to_s
             check!(%w[waiting arrived absent].include?(status), "Trạng thái kiểm phiếu không hợp lệ.")
@@ -953,11 +1018,15 @@ module ::SoraeTournaments
           when "unassign"
             entry.update!(seat: nil)
           when "payment"
-            entry.update!(payment_status: params[:payment_status].to_s, deposit: parse_number(params[:deposit].presence || "0"), sessions: parse_number(params[:sessions].presence || "1"))
+            amounts = {}
+            %i[fee_due recorded_paid].each do |key|
+              amounts[key] = params[key].present? ? parse_number(params[key]) : nil if params.key?(key)
+            end
+            entry.update!(payment_status: params[:payment_status].to_s, deposit: parse_number(params[:deposit].presence || "0"), sessions: parse_number(params[:sessions].presence || "1"), **amounts)
           else
             raise RuleViolation, "Thao tác danh sách không hợp lệ."
           end
-          log_change!(t, "Cập nhật suất ##{entry.id} (#{operation})", before, entry.attributes.slice("attendance", "seat", "payment_status", "deposit", "sessions"))
+          log_change!(t, "Cập nhật STT #{entry.entry_number} (#{operation})", before, entry.attributes.slice("attendance", "seat", "payment_status", "deposit", "sessions", "fee_due", "recorded_paid"))
         end
       end
       success
@@ -1672,6 +1741,8 @@ module ::SoraeTournaments
         { id: p.id, title: p.title, reward: p.reward, species: (p.species if manage), photo_url: (Discourse.store.cdn_url(p.photo_upload.url) if p.photo_upload && !p.photo_upload.secure?), starts_at: datetime_local(p.starts_at), ends_at: datetime_local(p.ends_at),
           starts_label: datetime_display(p.starts_at), ends_label: datetime_display(p.ends_at), stock: p.stock,
           remaining: p.stock && [p.stock - grants.size, 0].max, allocated: grants.size, delivered: delivered,
+          pending_approval: grants.count { |g| !g.delivered_at && !g.approved },
+          pending_delivery: grants.count { |g| !g.delivered_at && g.approved },
           stopped: p.stopped_at.present?, confirmed_cutoff: (datetime_local([p.ends_at, p.stopped_at, catch_cutoff(t)].compact.min) if manage), status: (p.stopped_at ? "Đã dừng" : Time.current >= p.ends_at ? "Hết giờ" : p.paused? ? "Tạm dừng" : Time.current < p.starts_at ? "Sắp diễn ra" : p.stock && grants.size >= p.stock ? "Hết quà" : "Đang diễn ra"),
           grants: (manage ? p.grants.to_a.sort_by(&:id) : grants.select(&:approved).sort_by(&:id).last(50)).map { |g|
             row = { time_label: datetime_display(g.delivered_at || g.created_at), id: g.id, seat: g.seat, approved: g.approved, delivered: g.delivered_at.present?, fish_count: g.fish_ids.size, reward: g.reward_label, program_title: g.title_label }
@@ -1697,8 +1768,6 @@ module ::SoraeTournaments
           can_resume: %w[open running].include?(t.status) && Time.current < [p.ends_at, t.ends_at].min && !p.permanently_stopped && (p.paused? || p.stopped_at.present?),
           can_edit: t.status != "cancelled", min_weight_kg: (p.min_weight_grams / 1000.0).to_s,
           fish_per_gift: p.fish_per_gift, seat_limit: p.seat_limit, manual: p.manual, stackable: p.stackable,
-          pending_approval: grants.count { |g| !g.delivered_at && !g.approved },
-          pending_delivery: grants.count { |g| !g.delivered_at && g.approved },
         } : {})
       end
     end
@@ -1714,6 +1783,10 @@ module ::SoraeTournaments
       case target
       when "running"
         check!(@tournament.status == "open", "Giải đã được bắt đầu hoặc đã kết thúc.")
+        if @tournament.competition? && @tournament.entries.exists?
+          incomplete = @tournament.entries.where(attendance: "waiting").exists? || @tournament.entries.where(attendance: "arrived", received_at: nil).exists?
+          check!(!incomplete || params[:entry_confirm] == "true", "Còn suất chưa kiểm phiếu hoặc chưa nhận ô. Xác nhận để bắt đầu.")
+        end
         @tournament.update!(status: "running", actual_started_at: Time.current)
         log_change!(@tournament, "Bắt đầu giờ thi đấu", { status: "open" }, { status: "running" })
       when "settling"
@@ -1807,16 +1880,16 @@ module ::SoraeTournaments
       event
     end
 
-    def quick_check_in!(t, seat)
+    def quick_check_in!(t, seat, reserved: params[:quick_reserved] == "true", start_at: nil, end_at: nil, name: params[:quick_name])
       row = t.seat_assignments.find_or_initialize_by(seat: seat)
       # Don't overwrite a different operator's check-in/reservation change.
       check!(!row.occupied?, "Ô vừa được nhận bởi người khác. Đóng tùy chọn nhận ô nhanh và kiểm tra lại.")
-      check!(row.reserved? == (params[:quick_reserved] == "true"), "Trạng thái đặt ô đã thay đổi. Kiểm tra lại trước khi nhận ô.")
-      start_at = parse_datetime(params[:quick_start])
+      check!(row.reserved? == reserved, "Trạng thái đặt ô đã thay đổi. Kiểm tra lại trước khi nhận ô.")
+      start_at ||= parse_datetime(params[:quick_start])
       check!(start_at <= Time.current + 60, "Giờ nhận ô thực tế không thể ở tương lai.")
-      end_at = params[:quick_end].present? ? parse_datetime(params[:quick_end]) : nil
+      end_at ||= params[:quick_end].present? ? parse_datetime(params[:quick_end]) : nil
       entry = t.entries.find_by(seat: seat, received_at: nil)
-      label = AwardConfiguration.field(params[:quick_name], entry ? 120 : 50)
+      label = AwardConfiguration.field(name, entry ? 120 : 50)
       label = entry.name if label.blank? && entry
       Entry.mark_received!(t, seat, label) if entry
       label = label.slice(0, 50) if entry
@@ -2494,7 +2567,11 @@ module ::SoraeTournaments
           data[:manager_fish_species] = profile.fish_types.where(catalog_active: true).order(:name).pluck(:name) if profile
         end
         if t.live? && t.competition?
-          data[:competition_entries] = t.entries.order(:id).map { |e| e.attributes.slice("id", "name", "phone", "sessions", "deposit", "payment_status", "attendance", "seat", "received_at", "checked_in_at") }
+          data[:competition_entries] = t.entries.order(:entry_number).map { |e| e.attributes.slice("id", "entry_number", "group_key", "group_name", "name", "phone", "sessions", "deposit", "fee_due", "recorded_paid", "payment_status", "attendance", "seat", "received_at", "checked_in_at") }
+          data[:attendance_closed_at] = t.attendance_closed_at
+          data[:public_entry_list] = t.public_entry_list
+          data[:manager_batch_supported] = t.manager_managed? && owner_manager?(t) && defined?(::SoraeManager::Operations) && ::SoraeManager::Operations::ACTIONS.include?("receive_competition_batch")
+          data[:protected_seats] = (t.seat_assignments.booked.pluck(:seat) + t.seat_events.pluck(:seat) + t.weighings.pluck(:seat) + t.entries.where.not(seat: nil).pluck(:seat)).uniq
           data[:excluded_seats] = t.excluded_seats
           data[:pending_reviews] = t.weighings.valid_records.where(review_status: "pending").count
         end
@@ -2503,7 +2580,12 @@ module ::SoraeTournaments
         data.merge(display: Visibility::FIELDS.index_with { true }, visibility_mode: t.visibility_mode,
           visibility_fields: Visibility.flags(t), share_path: Visibility.share_path(t))
       else
-        Visibility.filter(data, t)
+        result = Visibility.filter(data, t)
+        flags = Visibility.flags(t)
+        if t.live? && t.competition? && t.public_entry_list && flags["names"] && flags["seats"] && flags["booked"] && params[:tv] != "true"
+          result[:public_competition_entries] = t.entries.order(:entry_number).map { |e| e.attributes.slice("entry_number", "name", "seat") }
+        end
+        result
       end
     end
 
