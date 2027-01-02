@@ -1,4 +1,5 @@
 import GiftConsole from "../components/sorae-gift-console";
+import TournamentBoard from "../components/sorae-giai-dau-board";
 import LiveBoard from "../components/sorae-live-board";
 import { withPluginApi } from "discourse/lib/plugin-api";
 
@@ -10,6 +11,7 @@ export default {
       return;
     }
 
+    globalThis[Symbol.for("vn.sorae.component.sorae-event-admin-shared")] = TournamentBoard;
     globalThis[Symbol.for("vn.sorae.component.sorae-live-weigh-shared")] = LiveBoard;
     globalThis[Symbol.for("vn.sorae.component.sorae-gifts-shared")] = GiftConsole;
     withPluginApi("1.2.0", (api) => {

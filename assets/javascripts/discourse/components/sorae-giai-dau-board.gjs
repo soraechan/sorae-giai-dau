@@ -46,10 +46,10 @@ export default class TournamentBoard extends Component {
   }
   willDestroy(){super.willDestroy();clearInterval(this.directoryPoll);this.previewSequence++;}
   setPreviewURL(on){const url=new URL(window.location.href);if(on)url.searchParams.set("sorae_preview","1");else url.searchParams.delete("sorae_preview");window.history.replaceState(window.history.state,"",url);}
-  @action viewManage(){this.setPreviewURL(false);this.previewSequence++;this.preview=false;this.previewError="";requestAnimationFrame(()=>window.scrollTo(0,this.manageScroll||0));}
+  @action viewManage(){if(!this.args.inline)this.setPreviewURL(false);this.previewSequence++;this.preview=false;this.previewError="";requestAnimationFrame(()=>window.scrollTo(0,this.manageScroll||0));}
   @action async viewPublic(){
     if(!this.canSwitch)return;
-    this.setPreviewURL(true);
+    if(!this.args.inline)this.setPreviewURL(true);
     if(!this.preview)this.manageScroll=window.scrollY;this.preview=true;this.publicItem=null;this.previewError="";
     const seq=++this.previewSequence;
     try{
@@ -205,7 +205,7 @@ export default class TournamentBoard extends Component {
     const form=event.currentTarget;
     const data = Object.fromEntries(new FormData(form));
     if (!window.confirm("Công bố giải mới từ mẫu giải này? Không sao chép người tham gia, ô hay kết quả.")) { return; }
-    this.execute(`/giai-dau/${this.copyItem.id}/copy.json`, data, "POST", (result) => {clearDraft(form);window.location.assign(this.managerContext?this.managerDetail(result.id):result.public_path);});
+    this.execute(`/giai-dau/${this.copyItem.id}/copy.json`, data, "POST", (result) => {clearDraft(form);if(this.args.inline)this.args.onCreated?.(result.id);else window.location.assign(this.managerContext?this.managerDetail(result.id):result.public_path);});
   }
 
   @action openCreate() {
@@ -214,7 +214,7 @@ export default class TournamentBoard extends Component {
     this.error = "";
   }
 
-  @action async reloadMedia() { if(!this.item?.id)return; const access=new URLSearchParams(window.location.search).get("access"); const data=await ajax(`/giai-dau/${this.item.id}.json`,{data:{...this.managerQuery,...(access?{access}:{})}});if(!visibleEditor(document.querySelector(".sorae-giai-dau"),true))this.editSnapshot=data; }
+  @action async reloadMedia() { if(!this.item?.id)return; const access=new URLSearchParams(window.location.search).get("access"); const data=await ajax(`/giai-dau/${this.item.id}.json`,{data:{...this.managerQuery,...(access?{access}:{})}});if(this.args.inline||!visibleEditor(document.querySelector(".sorae-giai-dau"),true))this.editSnapshot=data; }
   @action openEdit() {
     if (this.busy || !this.item?.id) { return; }
     // The LIVE child polls independently. Always fetch the current status and
@@ -234,7 +234,7 @@ export default class TournamentBoard extends Component {
     if (this.busy || !window.confirm(`Xóa giải “${title}” khỏi Sorae.vn? Giải và kết quả sẽ không còn hiển thị công khai. Bạn hoặc quản trị viên có thể khôi phục từ thùng rác.`)) { return; }
     return this.execute(`/giai-dau/${id}.json`, { confirm: "true" }, "DELETE", () => {
       if (this.item) {
-        window.location.assign(this.managerContext?this.managerList:this.allLink);
+        if(this.args.inline)this.args.onClose?.();else window.location.assign(this.managerContext?this.managerList:this.allLink);
       } else {
         window.location.reload();
       }
@@ -247,7 +247,7 @@ export default class TournamentBoard extends Component {
   }
 
   @action cancelForm() {
-    if(this.creating&&this.managerContext){window.location.assign(this.managerList);return;}
+    if(this.creating&&this.managerContext){if(this.args.inline)this.args.onClose?.();else window.location.assign(this.managerList);return;}
     this.creating = false;
     this.editing = false;
     this.error = "";
@@ -300,7 +300,7 @@ export default class TournamentBoard extends Component {
       this.execute(`/giai-dau/${this.item.id}${suffix}.json`, { tournament, ...awardChange }, "PUT", async()=>{clearDraft(form);try{await this.reloadMedia();}finally{this.editing=false;}});
     } else {
       this.execute("/giai-dau/create.json", { tournament }, "POST", (data) => {
-        clearDraft(form); window.location.assign(this.managerContext?this.managerDetail(data.id):(data.public_path || `/giai-dau?id=${data.id}`));
+        clearDraft(form); if(this.args.inline){this.args.onCreated?.(data.id);}else window.location.assign(this.managerContext?this.managerDetail(data.id):(data.public_path || `/giai-dau?id=${data.id}`));
       });
     }
   }
@@ -357,8 +357,8 @@ export default class TournamentBoard extends Component {
 
   <template>
     <section class="sorae-giai-dau">
-      <div class="sorae-top sorae-top-0133">
-        {{#if this.managerContext}}<a href={{this.managerList}} class="sorae-kicker">← Danh sách giải đấu</a>{{#unless this.item}}{{#unless this.creating}}<a href={{this.managerHome}}>Điều hành hồ</a>{{/unless}}{{/unless}}{{else}}<a href="/giai-dau" class="sorae-kicker">Sorae Trực Tiếp</a>{{#if @model.manager_entry}}<a class="btn" href="/quan-ly-ho-cau">Quản lý hồ câu</a>{{/if}}{{/if}}
+      {{#unless @inline}}<div class="sorae-top sorae-top-0133">
+        {{#if this.managerContext}}<a href={{this.managerList}} class="sorae-kicker">← SORAE Manager</a>{{#unless this.item}}{{#unless this.creating}}<a href={{this.managerHome}}>Điều hành hồ</a>{{/unless}}{{/unless}}{{else}}<a href="/giai-dau" class="sorae-kicker">Sorae Trực Tiếp</a>{{#if @model.manager_entry}}<a class="btn" href="/quan-ly-ho-cau">Quản lý hồ câu</a>{{/if}}{{/if}}
         <div class="sorae-actions">
           {{#unless this.item}}
             {{#unless this.creating}}
@@ -373,6 +373,7 @@ export default class TournamentBoard extends Component {
         </div>
       </div>
 
+      {{/unless}}
       {{#if this.canSwitch}}
         <div class="sl052-view-switch">{{#if this.preview}}<button type="button" class="btn" {{on "click" this.viewManage}}>← Về điều hành</button>{{else}}<button type="button" class="btn" {{on "click" this.viewPublic}}>👁 Xem như cần thủ</button>{{/if}}</div>
         {{#if this.preview}}
@@ -388,7 +389,7 @@ export default class TournamentBoard extends Component {
         <details class="sorae-owner-menu sorae-owner-menu-0133"><summary>⚙ Quản lý giải đấu <span>Thiết lập &amp; thao tác</span></summary>
           <div class="sorae-owner-menu-actions">
             {{#if this.item.can_edit}}<button class="btn btn-primary" type="button" disabled={{this.busy}} {{on "click" this.openEdit}}>✎ Thông tin &amp; thiết lập giải</button>{{/if}}
-            {{#if this.managerContext}}<a class="btn" href={{this.managerFinance}}>↕ Thu chi &amp; đối soát</a><a class="btn" href={{this.managerList}}>🏆 Giải đấu của hồ</a>{{else}}{{#if this.item.manager_path}}<a class="btn" href={{this.item.manager_path}}>▦ Điều hành trong Manager</a>{{/if}}{{/if}}
+            {{#if this.managerContext}}{{#unless @inline}}<a class="btn" href={{this.managerList}}>🏆 Giải đấu của hồ</a>{{/unless}}{{else}}{{#if this.item.manager_path}}<a class="btn" href={{this.item.manager_path}}>▦ Điều hành trong Manager</a>{{/if}}{{/if}}
             {{#if this.item.can_delete}}<button type="button" class="btn" disabled={{this.busy}} {{on "click" this.toggleCopy}}>▣ Sao chép giải đấu</button><button type="button" class="btn btn-danger" disabled={{this.busy}} {{on "click" (fn this.deleteTournament this.item.id this.item.title)}}>🗑 Chuyển vào thùng rác</button>{{/if}}
           </div>
           {{#if this.item.can_manage_operators}}<Operators @item={{this.item}} />{{/if}}
@@ -402,7 +403,7 @@ export default class TournamentBoard extends Component {
       {{#if this.copying}}
         <form id="sorae-copy-form" class="sorae-form" {{draftForm this.copyScope "copy" true}} {{on "submit" this.copyTournament}}>
           <h2>Sao chép giải đấu</h2>
-          <p>Giữ điều lệ, logo, giá ca, ảnh phần thưởng và thể thức. Giải mới không có đăng ký, ô nhận, cân cá hay ảnh trao giải.</p>
+          <p>Giữ điều lệ, logo, ảnh phần thưởng và thể thức. Giải mới không có đăng ký, ô nhận, cân cá hay ảnh trao giải.</p>
           <label>Tên giải mới<input name="title" required maxlength="140" value={{this.copyItem.title}} /></label>
           <div class="sorae-form-grid">
             <label>Bắt đầu (giờ Việt Nam)<DateTime @name="starts_at" @required={{true}} /></label>

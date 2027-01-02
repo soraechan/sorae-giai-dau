@@ -202,9 +202,8 @@ export default class TournamentForm extends Component {
       {{#if this.scheduleDuration}}<small class="sorae-schedule-duration">{{this.scheduleDuration}}</small>{{/if}}
       {{#if this.limited}}<small class="sorae-note">Đổi giờ thi đấu có thể thay đổi cá tính giải; nhật ký cá vẫn được giữ.</small>{{/if}}
       {{else}}<small class="sorae-note">Không thể sửa giờ thi đấu và số ô ở trạng thái hiện tại.</small>{{/if}}
-      <label>Lệ phí / Giá ca câu (tùy chọn)
-        <textarea name="fee_text" rows="3" maxlength="2000" placeholder="1 ca 5 giờ / 400k&#10;2 ca 10 giờ / 600k">{{this.fee}}</textarea>
-      </label>
+
+      {{#if this.isRegistered}}<label>Lệ phí đăng ký (tùy chọn)<textarea name="fee_text" rows="3" maxlength="2000">{{this.fee}}</textarea></label>{{/if}}
       </section>
       {{#if this.isLive}}
         <section class="sorae-create-section"><h3>Cách ghi nhận cá</h3>
