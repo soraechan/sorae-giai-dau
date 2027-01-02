@@ -90,12 +90,12 @@ export default class BulkWeight extends Component {
 
   <template>
     <div class="sl-bulk-weight">
-      <button type="button" class="sl-btn" disabled={{this.busy}} {{on "click" this.toggle}}>{{if this.visible "− Đóng cân cuối ca" "⚖ Cân cuối ca / cân riêng"}}</button>
+      <button type="button" class="sl-btn" disabled={{this.busy}} {{on "click" this.toggle}}>{{if this.visible "− Đóng cân tổng kết" "⚖ Cân tổng kết"}}</button>
       {{#if this.visible}}
         {{#if this.error}}<p class="sl-bulk-error" role="alert">{{this.error}}</p>{{/if}}
         {{#if this.busy}}<p role="status">Đang cập nhật…</p>{{/if}}
         <form class="sl-bulk-form" {{on "submit" this.save}}>
-          <p class="sl-muted">Chọn đúng cá của ca cần cân. Cân chung giỏ có thể gồm cá đã cân riêng; hệ thống chỉ cộng phần chênh lệch. Cân cá to/nhỏ dùng nút Cân riêng.</p>
+          <p class="sl-muted">Chọn đúng cá của ca cần cân. Cân chung giỏ có thể gồm cá đã cân riêng; hệ thống chỉ cộng phần chênh lệch. Chỉ cân riêng cá cần xét hạng mục cá lớn/nhỏ; không báo lại đầu cá.</p>
           <div class="sl-bulk-actions">
             <button type="button" class="sl-btn" disabled={{this.busy}} {{on "click" this.selectMissing}}>Chọn cá chưa cân</button>
             <button type="button" class="sl-btn" disabled={{this.busy}} {{on "click" this.selectAll}}>Chọn cả giỏ</button>

@@ -40,14 +40,16 @@ export default class TournamentBoard extends Component {
   constructor(...args){
     super(...args);
     this.creating=Boolean(this.args.model.manager_context && this.args.model.can_create && this.args.model.open_create);
-    if(this.canSwitch && !this.managerContext) this.viewPublic();
+    if(this.canSwitch && new URLSearchParams(window.location.search).get("sorae_preview")==="1") this.viewPublic();
     this.directoryPoll=setInterval(()=>this.refreshDirectory(),60000);
     this.directoryPoll.unref?.();
   }
   willDestroy(){super.willDestroy();clearInterval(this.directoryPoll);this.previewSequence++;}
-  @action viewManage(){this.previewSequence++;this.preview=false;this.previewError="";requestAnimationFrame(()=>window.scrollTo(0,this.manageScroll||0));}
+  setPreviewURL(on){const url=new URL(window.location.href);if(on)url.searchParams.set("sorae_preview","1");else url.searchParams.delete("sorae_preview");window.history.replaceState(window.history.state,"",url);}
+  @action viewManage(){this.setPreviewURL(false);this.previewSequence++;this.preview=false;this.previewError="";requestAnimationFrame(()=>window.scrollTo(0,this.manageScroll||0));}
   @action async viewPublic(){
     if(!this.canSwitch)return;
+    this.setPreviewURL(true);
     if(!this.preview)this.manageScroll=window.scrollY;this.preview=true;this.publicItem=null;this.previewError="";
     const seq=++this.previewSequence;
     try{
@@ -372,10 +374,7 @@ export default class TournamentBoard extends Component {
       </div>
 
       {{#if this.canSwitch}}
-        <div class="sorae-view-switch" aria-label="Chế độ xem">
-          <button type="button" class={{if this.preview "btn" "btn btn-primary"}} aria-pressed={{if this.preview "false" "true"}} {{on "click" this.viewManage}}>⚙ Điều hành chủ hồ</button>
-          <button type="button" class={{if this.preview "btn btn-primary" "btn"}} aria-pressed={{this.preview}} {{on "click" this.viewPublic}}>👁 Xem như cần thủ</button>
-        </div>
+        <div class="sl052-view-switch">{{#if this.preview}}<button type="button" class="btn" {{on "click" this.viewManage}}>← Về điều hành</button>{{else}}<button type="button" class="btn" {{on "click" this.viewPublic}}>👁 Xem như cần thủ</button>{{/if}}</div>
         {{#if this.preview}}
           {{#if this.publicItem}}
             {{#if (if this.publicItem.share_path false true)}}<p class="sorae-note">Chương trình riêng tư: khách không thể truy cập. Đây là bản xem trước nội dung đã lọc.</p>{{/if}}
@@ -386,11 +385,11 @@ export default class TournamentBoard extends Component {
       {{/if}}
       <div class="sorae-mode-panel" hidden={{this.preview}}>
       {{#unless @model.tv}}{{#unless this.editing}}{{#if this.canOwnerMenu}}
-        <details class="sorae-owner-menu sorae-owner-menu-0133"><summary>⚙ Quản lý giải <span>Thiết lập &amp; thao tác</span></summary>
+        <details class="sorae-owner-menu sorae-owner-menu-0133"><summary>⚙ Quản lý giải đấu <span>Thiết lập &amp; thao tác</span></summary>
           <div class="sorae-owner-menu-actions">
             {{#if this.item.can_edit}}<button class="btn btn-primary" type="button" disabled={{this.busy}} {{on "click" this.openEdit}}>✎ Thông tin &amp; thiết lập giải</button>{{/if}}
             {{#if this.managerContext}}<a class="btn" href={{this.managerFinance}}>↕ Thu chi &amp; đối soát</a><a class="btn" href={{this.managerList}}>🏆 Giải đấu của hồ</a>{{else}}{{#if this.item.manager_path}}<a class="btn" href={{this.item.manager_path}}>▦ Điều hành trong Manager</a>{{/if}}{{/if}}
-            {{#if this.item.can_delete}}<button type="button" class="btn" disabled={{this.busy}} {{on "click" this.toggleCopy}}>▣ Sao chép giải đấu</button><button type="button" class="btn btn-danger" disabled={{this.busy}} {{on "click" (fn this.deleteTournament this.item.id this.item.title)}}>🗑 Xóa giải đấu</button>{{/if}}
+            {{#if this.item.can_delete}}<button type="button" class="btn" disabled={{this.busy}} {{on "click" this.toggleCopy}}>▣ Sao chép giải đấu</button><button type="button" class="btn btn-danger" disabled={{this.busy}} {{on "click" (fn this.deleteTournament this.item.id this.item.title)}}>🗑 Chuyển vào thùng rác</button>{{/if}}
           </div>
           {{#if this.item.can_manage_operators}}<Operators @item={{this.item}} />{{/if}}
         </details>

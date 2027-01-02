@@ -456,6 +456,11 @@ module ::SoraeTournaments
         check!(%w[event_logo pond_logo award_photo prize_photo].include?(kind), "Loại hình ảnh không hợp lệ.")
         caption = params[:caption].to_s.strip.presence
         check!(caption.nil? || caption.length <= 200, "Chú thích tối đa 200 ký tự.")
+        request_key = params[:request_key].to_s.presence if kind == "award_photo"
+        if request_key
+          check!(request_key.match?(/\A[a-zA-Z0-9-]{16,64}\z/), "Mã tải ảnh không hợp lệ.")
+          next if @tournament.media_items.where(kind: kind, request_key: request_key).exists?
+        end
         if kind == "award_photo"
           check!(@tournament.media_items.where(kind: kind).count < 12, "Mỗi giải tối đa 12 ảnh trao giải.")
         end
@@ -471,7 +476,7 @@ module ::SoraeTournaments
         elsif kind != "award_photo"
           @tournament.media_items.where(kind: kind).destroy_all
         end
-        @tournament.media_items.create!(kind: kind, award_key: award_key, upload: upload, caption: caption, created_by_id: current_user.id)
+        @tournament.media_items.create!(kind: kind, award_key: award_key, upload: upload, caption: caption, created_by_id: current_user.id, request_key: request_key)
         @tournament.update!(suppress_legacy_pond_logo: true) if kind == "pond_logo"
       end
       success
@@ -2116,7 +2121,7 @@ module ::SoraeTournaments
     end
 
     def operator_identity(user)
-      { id: user.id, username: user.username, avatar_url: owner_info(user)[:avatar_url] }
+      { id: user.id, username: user.username, name: user.name, avatar_url: owner_info(user)[:avatar_url] }
     end
 
     def operator_rows(t)

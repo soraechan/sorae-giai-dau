@@ -2819,3 +2819,58 @@ body:has(.sorae-live[data-view="public"] .sl-seat-overlay) { overflow:hidden; }
     .sl051-selection-actions .sl-btn { font-size:.85em; }
   }
 }
+
+/* 0.1.52 — compact spectator tabs, owner operations, draw and journals */
+.sorae-live[data-view="manage"][data-owner-panel="operations"] {
+  [data-owner-group="seats"] { display:block!important; order:-6; }
+}
+.sorae-live[data-view="public"]:not(.sorae-live-tv) {
+  @each $group in overview, awards, seats, gifts, ranking, history, gallery, info, roster {
+    &[data-public-panel="#{$group}"] [data-owner-group]:not([data-owner-group="#{$group}"]) { display:none!important; }
+  }
+  &[data-public-panel="overview"] [data-owner-group="awards"] {display:block!important;}
+  &[data-public-panel="overview"] [data-owner-group="roster"] {display:block!important;}
+  &:not([data-public-panel="overview"]) .sl052-overview-recent {display:none;}
+  &:not([data-public-panel="ranking"]):not([data-public-panel="history"]) [data-owner-results] {display:none!important;}
+  .sl-secondary-stats {display:none;}
+  .sl-results-grid {grid-template-columns:minmax(0,1fr);}
+}
+.sl052-public-tabs,.sl052-public-range {display:flex;flex-wrap:wrap;gap:.4rem;align-items:center;min-width:0;}
+.sl052-public-tabs .sl-btn[aria-pressed="true"],.sl052-public-range .sl-btn[aria-pressed="true"] {background:var(--tertiary);color:var(--secondary);}
+.sl052-public-range {margin-bottom:.6rem;}
+.sl052-public-range input {width:8rem;max-width:100%;margin:0;}
+.sl052-recent-row {display:flex;justify-content:space-between;gap:.5rem;padding:.5rem 0;border-bottom:1px solid var(--primary-low);}
+.sl052-draw-form {scroll-margin-top:5rem;align-items:end;}
+.sl052-draw-person {grid-column:1/-1;flex-basis:100%;padding:.75rem;background:var(--tertiary-low);border-radius:8px;border-inline-start:4px solid var(--tertiary);min-width:0;}
+.sl052-draw-person small,.sl052-draw-person strong {display:block;}
+.sl052-draw-person strong {font-size:1.25rem;overflow-wrap:anywhere;}
+.sl052-stt {min-width:44px;min-height:44px;}
+.sl052-view-switch {display:flex;justify-content:flex-end;margin:.35rem 0;}
+.sorae-owner-menu-0133 .sorae-owner-menu-actions > .btn-danger {background:transparent;color:var(--danger);border:1px solid var(--danger);}
+.sl052-media-queue {grid-column:1/-1;display:grid;grid-template-columns:repeat(auto-fill,minmax(100px,1fr));gap:.5rem;min-width:0;}
+.sl052-media-queue figure {margin:0;position:relative;min-width:0;border:1px solid var(--primary-low);border-radius:8px;overflow:hidden;}
+.sl052-media-queue img {width:100%;aspect-ratio:1;object-fit:cover;display:block;}
+.sl052-media-queue figcaption {padding:.35rem;font-size:.8rem;overflow-wrap:anywhere;}
+.sl052-media-queue button {position:absolute;right:.25rem;top:.25rem;}
+.sl052-media-queue figure[data-state="error"] {border-color:var(--danger);}
+.sl052-media-queue figure[data-state="saved"] {border-color:var(--success);}
+.sl052-audit-entry,.sl052-audit-line {padding:.55rem 0;border-bottom:1px solid var(--primary-low);}
+.sl052-audit-entry > summary {display:flex;align-items:center;gap:.5rem;cursor:pointer;}
+.sl052-audit-entry > summary::after {content:"›";margin-inline-start:auto;}
+.sl052-audit-entry[open] > summary::after {content:"⌄";}
+.sl052-audit-summary {display:block;font-weight:400;}
+.sl052-audit .sl052-audit-entry ul {display:grid;grid-template-columns:repeat(auto-fit,minmax(140px,1fr));gap:.35rem;}
+.sl052-audit .sl052-audit-entry li {margin:0;}
+.sl052-audit-pager {display:flex;align-items:center;justify-content:space-between;gap:.4rem;margin-top:.5rem;}
+@media(max-width:600px) {
+  .sl052-public-tabs {display:flex;overflow-x:auto;flex-wrap:nowrap;}
+  .sl052-public-tabs .sl-btn {flex-shrink:0;white-space:nowrap;}
+  .sl052-draw-form {display:flex;flex-wrap:wrap;}
+  .sl052-draw-form label {flex:1 1 100%;min-width:0;}
+  .sl052-draw-form input {width:100%;box-sizing:border-box;}
+  .sl052-audit-entry > summary {font-size:.9rem;}
+}
+.sorae-live[data-view="public"]:not(.sorae-live-tv) {
+  &[data-public-rank="weight"] [data-public-rank-kind="count"],
+  &[data-public-rank="count"] [data-public-rank-kind="weight"] {display:none!important;}
+}

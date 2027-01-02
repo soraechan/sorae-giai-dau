@@ -9,6 +9,9 @@ import { compressPhoto } from "../lib/sorae-photo";
 
 export default class TournamentMedia extends Component {
   get draftScope(){return scopeFor(this,this.args.data.id);}
+  @tracked queue=[];
+  @tracked uploaded=0;
+  @tracked completed=0;
   @tracked kind = "event_logo";
   @tracked data = "";
   @tracked preview = "";
@@ -38,7 +41,12 @@ export default class TournamentMedia extends Component {
   get isAward() { return this.kind === "award_photo"; }
   get isEventLogo() { return this.kind === "event_logo"; }
   get isPondLogo() { return this.kind === "pond_logo"; }
-  get disabled() { return this.busy || !this.data || (this.isAward && this.maxPhotos); }
+  get pendingPhotos(){return this.queue.filter(x=>x.state!=="saved");}
+  get disabled() { return this.busy || (this.isAward ? !this.pendingPhotos.length : !this.data); }
+  get uploadButton(){return this.busy?"Đang xử lý "+this.completed+"/"+this.queue.length:this.isAward?"Tải "+this.pendingPhotos.length+" ảnh":"Lưu ảnh";}
+  @action removeQueued(key){if(!this.busy)this.queue=this.queue.filter(x=>x.key!==key);}
+  updateQueued(key,fields){this.queue=this.queue.map(x=>x.key===key?{...x,...fields}:x);}
+
 
   willDestroy() { super.willDestroy(); this.sequence++; }
 
@@ -48,8 +56,8 @@ export default class TournamentMedia extends Component {
   }
   @action changeTarget(kind) {
     if(this.busy || this.kind===kind) return;
-    if(this.data && !window.confirm("Đổi loại ảnh? Ảnh chưa lưu sẽ bị bỏ.")) return;
-    this.kind = kind;
+    if((this.data||this.pendingPhotos.length) && !window.confirm("Đổi loại ảnh? Ảnh chưa lưu sẽ bị bỏ.")) return;
+    this.kind = kind;this.queue=[];this.completed=0;
     this.data = "";
     this.preview = "";
     this.caption = "";
@@ -95,9 +103,25 @@ export default class TournamentMedia extends Component {
   }
 
   @action async selectPhoto(e) {
-    const file = e.target.files?.[0];
+    const files=Array.from(e.target.files||[]);
+    const file = files[0];
     e.target.value = "";
     if (!file || this.busy) { return; }
+    if(this.isAward){
+      this.queue=this.pendingPhotos;
+      const remaining=Math.max(0,12-this.photos.length-this.queue.length);
+      const accepted=files.slice(0,remaining);
+      this.error=files.length>remaining?"Chỉ còn "+remaining+" chỗ trống trong album.":"";
+      this.success="";this.busy=true;
+      try{
+        for(const f of accepted){
+          const key=globalThis.crypto?.randomUUID?.()||("media-"+Date.now()+"-"+Math.random().toString(36).slice(2));
+          try{const compressed=await compressPhoto(f,{transparent:false});if(this.isDestroying)return;this.queue=[...this.queue,{key,data:compressed.data,name:f.name,state:"ready",status:"Sẵn sàng"}];}
+          catch(e){this.error=(this.error?this.error+" · ":"")+f.name+": "+(e.message||"Không đọc được ảnh");}
+        }
+      }finally{this.busy=false;}
+      return;
+    }
     const seq = ++this.sequence;
     this.busy = true;
     this.data = ""; this.preview = ""; this.error = ""; this.success = "";
@@ -115,6 +139,24 @@ export default class TournamentMedia extends Component {
     e.preventDefault();
     if (this.disabled) { return; }
     const form=e.currentTarget;
+    if(this.isAward){
+      this.busy=true;this.error="";this.success="";this.completed=0;
+      const pending=this.pendingPhotos;
+      try{
+        for(const row of pending){
+          this.updateQueued(row.key,{state:"uploading",status:"Đang tải…"});
+          try{
+            await ajax("/giai-dau/"+this.args.data.id+"/media.json",{type:"POST",data:{kind:"award_photo",photo_data:row.data,caption:this.caption,request_key:row.key}});
+            this.updateQueued(row.key,{state:"saved",status:"✓ Đã lưu"});this.completed++;
+          }catch(e){this.updateQueued(row.key,{state:"error",status:e?.jqXHR?.responseJSON?.errors?.join(". ")||"Chưa tải được · có thể thử lại"});}
+        }
+        this.success="Đã lưu "+this.completed+"/"+pending.length+" ảnh.";
+        if(this.pendingPhotos.length)this.error="Các ảnh chưa thành công được giữ lại để thử lại.";
+        else{clearDraft(form);this.caption="";}
+        await this.args.onRefresh?.();
+      }finally{this.busy=false;}
+      return;
+    }
     this.busy = true; this.error = ""; this.success = "";
     try {
       await ajax("/giai-dau/" + this.args.data.id + "/media.json", {
@@ -171,7 +213,7 @@ export default class TournamentMedia extends Component {
                 </select>
               </label>
               <label>Chọn ảnh
-                <input type="file" accept="image/*" disabled={{this.busy}} {{on "change" this.selectPhoto}} />
+                <input type="file" accept="image/*" multiple={{this.isAward}} disabled={{this.busy}} {{on "change" this.selectPhoto}} />
               </label>
               {{#if this.isAward}}
                 <label>Chụp ảnh trao giải
@@ -182,7 +224,8 @@ export default class TournamentMedia extends Component {
                 </label>
               {{/if}}
               {{#if this.data}}<div class="sorae-media-preview"><img src={{this.data}} alt="Xem trước ảnh" /><span>{{this.preview}}</span></div>{{/if}}
-              <button type="submit" class={{if @live "sl-btn sl-primary" "btn btn-primary"}} disabled={{this.disabled}}>{{if this.busy "Đang xử lý…" "Lưu ảnh"}}</button>
+              {{#if this.isAward}}<div class="sl052-media-queue">{{#each this.queue key="key" as |q|}}<figure data-state={{q.state}}><img src={{q.data}} alt={{q.name}} /><figcaption>{{q.status}}</figcaption><button type="button" class="btn" disabled={{this.busy}} {{on "click" (fn this.removeQueued q.key)}}>×</button></figure>{{/each}}</div>{{/if}}
+              <button type="submit" class={{if @live "sl-btn sl-primary" "btn btn-primary"}} disabled={{this.disabled}}>{{this.uploadButton}}</button>
             </form>
             {{#if this.isAward}}{{#if this.maxPhotos}}<p role="status">Album đã đủ 12 ảnh. Gỡ một ảnh trước khi thêm.</p>{{/if}}{{/if}}
             <small>Logo mới thay logo cũ cùng loại. Ảnh và logo hiển thị theo cài đặt quyền riêng tư của giải; có thể cập nhật sau khi giải kết thúc.</small>

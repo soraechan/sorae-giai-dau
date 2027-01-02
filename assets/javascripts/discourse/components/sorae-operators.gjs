@@ -55,21 +55,21 @@ export default class SoraeOperators extends Component {
   }
   <template>
     <details class="sorae-panel sorae-operators" {{on "toggle" this.toggle}}>
-      <summary>👥 Người đồng điều hành</summary>
-      <p class="sorae-note">Thành viên được cấp quyền điều hành chương trình này, không có quyền đổi quyền riêng tư, cấp quyền, sao chép, lịch tự tạo giải hoặc xóa giải.</p>
+      <summary>👥 Người đồng điều hành · {{this.members.length}}</summary>
+      <p class="sorae-note">Điều hành giải; không được cấp quyền, đổi riêng tư, sao chép hoặc xóa giải.</p>
       <div class="sorae-operator-list">
         {{#each this.members key="id" as |m|}}
           <div class="sorae-operator-row">
             {{#if m.avatar_url}}<img src={{m.avatar_url}} alt="" width="32" height="32" />{{/if}}
-            <strong>@{{m.username}}</strong>
+            <strong>{{#if m.name}}{{m.name}} · {{/if}}@{{m.username}}</strong>
             <button class="btn btn-danger" type="button" disabled={{this.busy}} {{on "click" (fn this.revoke m)}}>Gỡ quyền</button>
           </div>
         {{else}}<p class="sorae-note">Chưa có người đồng điều hành.</p>{{/each}}
       </div>
       <form class="sorae-operator-form" {{on "submit" this.grant}}>
-        <label>Username thành viên<input type="text" value={{this.query}} required maxlength="100" autocomplete="off" placeholder="Nhập Username" disabled={{this.busy}} {{on "input" this.input}} /></label>
+        <label>Tìm thành viên<input type="text" value={{this.query}} required maxlength="100" autocomplete="off" placeholder="Nhập Username" disabled={{this.busy}} {{on "input" this.input}} /></label>
         {{#if this.matches.length}}<div class="sorae-operator-list">{{#each this.matches key="id" as |m|}}<button type="button" class="btn sorae-operator-row" {{on "click" (fn this.choose m.username)}}>{{#if m.avatar_url}}<img src={{m.avatar_url}} alt="" width="28" height="28" />{{/if}}@{{m.username}}</button>{{/each}}</div>{{/if}}
-        <button type="submit" class="btn btn-primary" disabled={{this.busy}}>+ Thêm người điều hành</button>
+        <button type="submit" class="btn btn-primary" disabled={{this.busy}}>+ Cấp quyền</button>
       </form>
       {{#if this.message}}<p role="status" class="sorae-note">{{this.message}}</p>{{/if}}
       {{#if this.error}}<p role="alert" class="sorae-error">{{this.error}}</p>{{/if}}

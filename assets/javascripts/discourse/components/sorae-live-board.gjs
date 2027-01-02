@@ -46,6 +46,18 @@ import TournamentQR from "./sorae-tournament-qr";
 export default class LiveBoard extends Component {
   @tracked data;
   @tracked ownerPanelChoice="";
+  @tracked publicPanelChoice="overview";
+  get publicTabs(){return [{key:"overview",label:"Tổng quan"},...this.ownerTabDefs.filter(t=>!["prepare","operations"].includes(t.key)),...(this.showRoster?[{key:"roster",label:"Danh sách thi đấu"}]:[])].map(t=>({...t,active:t.key===this.publicPanel}));}
+  get publicPanel(){return this.publicPanelChoice;}
+  @tracked publicRankChoice="";
+  get publicRankOptions(){return [...(this.showMost?[{key:"count",label:"Nhiều cá"}]:[]),...(this.showWeightRanking?[{key:"weight",label:"Trọng lượng"}]:[])].map(t=>({...t,active:t.key===this.publicRank}));}
+  get publicRank(){return this.publicRankChoice||(this.showWeightRanking?"weight":"count");}
+  @action selectPublicRank(key){this.publicRankChoice=key;}
+  @action selectPublicPanel(key){this.publicPanelChoice=key;this.activeSeat=null;}
+  get publicRecent(){return this.history.slice(0,3);}
+  @tracked publicSeatQuery="";
+  @action searchPublicSeat(e){this.publicSeatQuery=e.target.value.trim();}
+
   get ownerPhase(){return this.isOpen?"prepare":this.isRunning?"live":(this.isSettling||this.isFinished)?"finish":"other";}
   get ownerTabDefs(){
     const tabs=[];
@@ -62,7 +74,7 @@ export default class LiveBoard extends Component {
   }
   get ownerPanel(){
     if(!this.showManage)return "";
-    const defaultPanel=this.ownerPhase==="prepare"&&this.data.competition?"prepare":this.ownerPhase==="live"&&this.showSeats?"seats":"operations";
+    const defaultPanel=this.ownerPhase==="prepare"&&this.data.competition?"prepare":"operations";
     return this.ownerTabDefs.some(t=>t.key===this.ownerPanelChoice)?this.ownerPanelChoice:defaultPanel;
   }
   get ownerTabs(){return this.ownerTabDefs.map(t=>({...t,active:t.key===this.ownerPanel}));}
@@ -76,7 +88,7 @@ export default class LiveBoard extends Component {
   ownerSeatState(s){return s.excluded?"excluded":s.occupied?(s.session_state==="expired"||s.expired?"late":["urgent","soon"].includes(s.session_state)?"soon":"active"):s.reserved?"reserved":s.supplemented?"supplemented":"empty";}
   get ownerSeatCounters(){const rows=this.visibleSeats;return [["all","Tất cả"],["active","Đang câu"],["soon","Sắp hết"],["late","Quá giờ"],["reserved","Đã đặt"],["excluded","Đã khóa"],["empty","Trống"],...(rows.some(s=>s.supplemented)?[["supplemented","Đã bổ sung"]]:[])].map(([key,label])=>({key,label,count:rows.filter(s=>key==="all"||this.ownerSeatState(s)===key).length,active:this.ownerSeatFilter===key}));}
   get ownerGridRows(){return this.visibleSeats.filter(s=>this.ownerAllSeats||(s.number>this.ownerSeatRange*40&&s.number<=(this.ownerSeatRange+1)*40)).map(s=>({...s,ownerState:this.ownerSeatState(s),dimmed:this.ownerSeatFilter!=="all"&&this.ownerSeatState(s)!==this.ownerSeatFilter}));}
-  get gridRows(){return this.showManage?this.ownerGridRows:this.visibleSeats;}
+  get gridRows(){return this.showManage?this.ownerGridRows:this.tv?this.visibleSeats:this.visibleSeats.filter(s=>this.publicSeatQuery?String(s.number)===this.publicSeatQuery:this.ownerAllSeats||(s.number>this.ownerSeatRange*40&&s.number<=(this.ownerSeatRange+1)*40));}
   @action changeOwnerSeatRange(i){this.ownerSeatRange=i;this.ownerAllSeats=false;}
   @action toggleOwnerAllSeats(){this.ownerAllSeats=!this.ownerAllSeats;}
   @action filterOwnerSeats(k){this.ownerSeatFilter=this.ownerSeatFilter===k?"all":k;}
@@ -213,16 +225,23 @@ export default class LiveBoard extends Component {
   @tracked repairMessage="";
   get canRequalify(){return this.showManage&&(this.isRunning||this.isSettling);}
   @tracked reviewId=null;
+  @tracked reviewReason="";
+  @tracked reviewTarget="invalid";
+  get reviewDisabled(){return this.busy||this.reviewReason.trim().length<3;}
+  get reviewTitle(){return this.reviewTarget==="invalid"?"Không tính giải":"Tính giải lại";}
+  @action changeReviewReason(e){this.reviewReason=e.target.value;}
+  @action cancelReview(){this.reviewId=null;this.reviewReason="";}
   @tracked reviewDraftState="automatic";
   @tracked reviewDraftReason="";
   get reviewReasonNeeded(){return this.reviewDraftState!=="automatic";}
   @action setReviewState(e){this.reviewDraftState=e.target.value;}
   @action setReviewReason(e){this.reviewDraftReason=e.target.value;}
-  @action toggleReview(id){this.reviewId=this.reviewId===id?null:id;}
+  @action toggleReview(row){if(this.reviewId===row.id){this.cancelReview();return;}this.reviewId=row.id;this.reviewReason="";this.reviewTarget=row.review_status==="invalid"?"automatic":"invalid";}
   @action saveReview(id,event){
     event.preventDefault();
-    const data=Object.fromEntries(new FormData(event.currentTarget));
-    this.perform(async()=>{await ajax("/giai-dau/"+this.data.id+"/weighings/"+id+"/review.json",{type:"POST",data});this.reviewId=null;});
+    if(this.reviewDisabled)return;
+    const data={review_status:this.reviewTarget,reason:this.reviewReason.trim()};
+    this.perform(async()=>{await ajax("/giai-dau/"+this.data.id+"/weighings/"+id+"/review.json",{type:"POST",data});this.cancelReview();});
   }
   @action handover(award){
     const note=window.prompt("Ghi chú trao giải (tùy chọn)",award.delivery_note||"");
@@ -409,7 +428,7 @@ export default class LiveBoard extends Component {
   get tvExit(){const u=new URL(window.location.href);u.searchParams.delete("tv");return u.pathname+u.search;}
   get seatStartLabel(){return (this.currentSeat?.session_starts_at||"").replace("T"," · ").replace(/^(\d{4})-(\d{2})-(\d{2})/,"$3/$2/$1");}
   get seatEndLabel(){return (this.currentSeat?.session_ends_at||"").replace("T"," · ").replace(/^(\d{4})-(\d{2})-(\d{2})/,"$3/$2/$1");}
-  get hasOpenEditor(){return this.showManage && (this.showWeigh||this.weighSuccess||this.activeAwardKey||this.mostCriteriaKey||this.correction||this.activeSeat||visibleEditor(document.querySelector(".sorae-mode-panel:not([hidden])")));}
+  get hasOpenEditor(){return this.showManage && (this.showWeigh||this.weighSuccess||this.activeAwardKey||this.mostCriteriaKey||this.correction||this.reviewId||this.activeSeat||visibleEditor(document.querySelector(".sorae-mode-panel:not([hidden])")));}
   get manualTimeEditorOpen(){
     return Boolean(this.activeAwardKey && (this.data.awards||[]).some(a=>a.key===this.activeAwardKey&&a.manual&&["first","last"].includes(a.kind)));
   }
@@ -697,7 +716,7 @@ export default class LiveBoard extends Component {
     const rows = (this.data.history || []).map((r) => ({
       ...this.decorate(r),
       ...this.journalStatus(r),
-      reviewOpen:this.reviewId===r.id, canReview:this.showManage&&this.data.competition&&(this.isRunning||this.isSettling)&&!r.voided,
+      reviewOpen:this.reviewId===r.id, reviewLabel:r.review_status==="invalid"?"Tính giải lại":"Không tính giải", canReview:this.showManage&&this.data.competition&&(this.isRunning||this.isSettling)&&!r.voided,
       can_correct: this.showManage && (this.isRunning || this.isSettling || this.isFinished) && !r.voided,
       can_void: this.showManage && (this.isRunning || this.isSettling || this.isFinished) && !r.voided && !r.in_bulk_weight,
       canAddWeight: this.showManage && !this.countOnly && !r.voided && r.weight_grams==null,
@@ -1038,7 +1057,7 @@ export default class LiveBoard extends Component {
     }
   }
 
-  @action restoreWeighDraft(event){const fields=event.detail;this.weighUnit=fields.weight_unit==="g"?"g":"kg";this.weighQuantity=typeof fields.fish_quantity==="string"?fields.fish_quantity:"1";if(typeof fields.species==="string"){this.weighSpecies=fields.species==="__custom__"?"":fields.species;this.weighSpeciesCustom=fields.species==="__custom__"||fields.species_choice==="__custom__";}this.weighWhen=fields.weighed_at||"";this.weighTime=Boolean(fields.weighed_at||fields.caught_at);this.catchGift=fields.catch_gift_id||"";this.lateConfirmed=fields.late_confirm===true;this.weighCaught=fields.caught_at||"";this.weighNote=fields.weigh_note||"";this.weighWeight=fields.weight_kg||"";this.reviewDraftState=fields.review_status||"automatic";this.reviewDraftReason=fields.review_reason||"";if(this.seats.some(s=>s.number===Number(fields.seat)&&!s.excluded))this.draftSeat=Number(fields.seat);this.quickReceive=fields.quick_receive==="true"||fields.quick_receive===true;this.quickStart=fields.quick_start||"";this.quickEnd=fields.quick_end||"";this.quickName=fields.quick_name||"";this.quickSupplementConfirmed=fields.quick_participation_confirm===true;const key=fields.request_key;if(typeof key==="string" && /^[a-zA-Z0-9-]{16,64}$/.test(key)){this.weighKey=key;this.error="Đã khôi phục nội dung nháp. Kiểm tra nhật ký nếu lần gửi trước chưa rõ kết quả; chọn lại ảnh nếu cần.";}}
+  @action restoreWeighDraft(event){const fields=event.detail;this.weighUnit=fields.weight_unit==="g"?"g":"kg";this.weighQuantity=typeof fields.fish_quantity==="string"?fields.fish_quantity:"1";if(typeof fields.species==="string"){this.weighSpecies=fields.species==="__custom__"?"":fields.species;this.weighSpeciesCustom=fields.species==="__custom__"||fields.species_choice==="__custom__";}this.weighWhen=fields.weighed_at||"";this.weighTime=Boolean(fields.weighed_at||fields.caught_at);this.catchGift=fields.catch_gift_id||"";this.lateConfirmed=fields.late_confirm===true;this.weighCaught=fields.caught_at||"";this.weighNote=fields.weigh_note||"";this.weighWeight=fields.weight_kg||"";this.reviewDraftState="automatic";this.reviewDraftReason="";if(this.seats.some(s=>s.number===Number(fields.seat)&&!s.excluded))this.draftSeat=Number(fields.seat);this.quickReceive=fields.quick_receive==="true"||fields.quick_receive===true;this.quickStart=fields.quick_start||"";this.quickEnd=fields.quick_end||"";this.quickName=fields.quick_name||"";this.quickSupplementConfirmed=fields.quick_participation_confirm===true;const key=fields.request_key;if(typeof key==="string" && /^[a-zA-Z0-9-]{16,64}$/.test(key)){this.weighKey=key;this.error="Đã khôi phục nội dung nháp. Kiểm tra nhật ký nếu lần gửi trước chưa rõ kết quả; chọn lại ảnh nếu cần.";}}
   @action setWeighSeat(event) {
     const value = Number(event.target.value);
     if(this.draftSeat!==value){this.quickReceive=false;this.quickStart="";this.quickEnd="";this.quickName="";this.quickSupplementConfirmed=false;}
@@ -1098,7 +1117,7 @@ export default class LiveBoard extends Component {
     fd.delete("library_photo");
     const fields=Object.fromEntries(fd);
     fields.species=this.weighSpecies;delete fields.species_choice;
-    if(this.data.competition){fields.review_status=this.reviewDraftState;fields.review_reason=this.reviewDraftReason;}
+    if(this.data.competition){fields.review_status="automatic";delete fields.review_reason;}
     if(this.lateReport)fields.late_report="true";
     if(this.quickReceive && this.canQuickReceive && !this.pendingWeighPayload){
       if(this.lateReport){
@@ -1173,7 +1192,7 @@ export default class LiveBoard extends Component {
     this.error = "";
   }
   @action openSeatCorrection(row){
-    this.activeSeat=null;this.openCorrection(row);
+    this.activeSeat=null;this.ownerPanelChoice="history";this.openCorrection(row);
     requestAnimationFrame(()=>document.querySelector(".sorae-correction-form")?.scrollIntoView({block:"start"}));
   }
   @action setCorrectionField(field,e){if(this.correction)this.correction={...this.correction,[field]:e.target.value};}
@@ -1199,7 +1218,7 @@ export default class LiveBoard extends Component {
 
   @action chooseSeat(n) {
     if(this.tv || this.busy) return;
-    if(this.showManage)this.ownerPanelChoice="seats";
+    if(this.showManage&&this.ownerPanel!=="operations")this.ownerPanelChoice="seats";
     this.activeSeat = n;
     this.sessionMode = "";
     this.showReservation = false;
@@ -1254,7 +1273,7 @@ export default class LiveBoard extends Component {
   }
 
   <template>
-    <section class={{if this.tv "sorae-live sorae-live-tv" "sorae-live"}} data-tv-theme={{this.tvTheme}} data-view={{this.viewMode}} data-owner-panel={{this.ownerPanel}} data-owner-phase={{this.ownerPhase}} id={{if this.tv "sorae-live-tv" (if @preview "sorae-public-detail" "sorae-live-detail")}}>
+    <section class={{if this.tv "sorae-live sorae-live-tv" "sorae-live"}} data-tv-theme={{this.tvTheme}} data-view={{this.viewMode}} data-owner-panel={{this.ownerPanel}} data-public-panel={{this.publicPanel}} data-public-rank={{this.publicRank}} data-owner-phase={{this.ownerPhase}} id={{if this.tv "sorae-live-tv" (if @preview "sorae-public-detail" "sorae-live-detail")}}>
       {{#if this.tv}}
         <div class="sl-tv-stage" data-expanded={{if this.tvExpanded "true" "false"}}>
           <header class="sl-tv-header">
@@ -1329,17 +1348,7 @@ export default class LiveBoard extends Component {
             {{#if this.isFinished}}{{#if this.showAwards}}<button class="sl-btn" type="button" {{on "click" (fn this.selectOwnerPanel "awards")}}>Kết quả &amp; trao giải</button>{{/if}}<button class="sl-btn" type="button" {{on "click" (fn this.selectOwnerPanel "gallery")}}>Ảnh trao giải</button>{{/if}}
           </div></div>
         {{else}}
-        <nav class="sl-section-nav" {{sectionNav}} aria-label="Đi tới nội dung chương trình">
-          {{#if this.showManage}}{{#if this.data.competition}}<a href="#sorae-competition-section"><span>📋</span>Quản lý giải đấu</a>{{/if}}<a href="#sorae-management-section"><span>⚙</span>Điều hành</a>{{/if}}
-          {{#if this.showAwards}}<a href={{if @preview "#sorae-public-award-section" "#sorae-award-section"}}><span aria-hidden="true">🏆</span>Giải thưởng</a>{{/if}}
-          {{#if this.showSeats}}<a href={{if @preview "#sorae-public-seat-section" "#sorae-seat-section"}}><span aria-hidden="true">▦</span>Sơ đồ ô</a>{{/if}}
-          {{#if this.showGiftSection}}<a href={{if @preview "#sorae-public-gift-section" "#sorae-gift-section"}}><span aria-hidden="true">🎁</span>Rung &amp; quà</a>{{/if}}
-          {{#if this.showRanking}}<a href={{if this.showWeightRanking (if @preview "#sorae-public-ranking-section" "#sorae-ranking-section") (if @preview "#sorae-public-count-ranking-section" "#sorae-count-ranking-section")}}><span aria-hidden="true">≡</span>Xếp hạng</a>{{/if}}
-          {{#if this.showRoster}}<a href="#sorae-roster-section">Danh sách thi đấu</a>{{/if}}
-          {{#if this.showHistory}}<a href={{if @preview "#sorae-public-history-section" "#sorae-history-section"}}><span aria-hidden="true">🐟</span>Nhật ký cá</a>{{/if}}
-          {{#if this.showGalleryLink}}<a href={{if @preview "#sorae-public-award-media" "#sorae-award-media"}}><span aria-hidden="true">▧</span>Ảnh</a>{{/if}}
-          {{#if this.display.rules}}<a href={{if @preview "#sorae-public-info-section" "#sorae-info-section"}}><span aria-hidden="true">▤</span>Điều lệ / giá ca</a>{{else if this.display.location}}<a href={{if @preview "#sorae-public-info-section" "#sorae-info-section"}}><span aria-hidden="true">▤</span>Giá ca</a>{{/if}}
-        </nav>
+        <nav class="sl-section-nav sl052-public-tabs" aria-label="Nội dung giải đấu">{{#each this.publicTabs key="key" as |t|}}<button type="button" class="sl-btn" aria-pressed={{t.active}} {{on "click" (fn this.selectPublicPanel t.key)}}>{{t.label}}</button>{{/each}}</nav>
         {{/if}}
       {{/unless}}
 <div class="sl-scoreboard-hero {{unless this.showManage "sl-spectator-hero"}}">
@@ -1514,7 +1523,8 @@ export default class LiveBoard extends Component {
             <button type="button" class="sl-btn" {{on "click" this.closeAwardEditor}} disabled={{this.busy}}>Đóng</button>
           </div>
         </div>{{/if}}{{/if}}{{/each}}{{/if}}
-      {{#if this.showRoster}}<section class="sl-panel" id="sorae-roster-section"><details open><summary>Danh sách thi đấu &amp; kết quả bốc ô</summary><label>Tìm STT, tên hoặc ô<input type="search" value={{this.rosterQuery}} {{on "input" this.searchRoster}} /></label><div class="sl-public-roster">{{#each this.roster key="entry_number" as |r|}}<div><strong>STT {{r.entry_number}}</strong><span>{{r.name}}</span><span>{{if r.seat "Ô" "Chưa bốc"}} {{r.seat}}</span></div>{{else}}<p>Không tìm thấy suất.</p>{{/each}}</div></details></section>{{/if}}
+      {{#unless this.showManage}}{{#if this.showHistory}}<section class="sl-panel sl052-overview-recent"><h2>🐟 Cá vừa lên</h2>{{#each this.publicRecent key="id" as |r|}}<div class="sl052-recent-row"><strong>Ô {{r.seat}}</strong><span>{{r.clock}}</span><strong>{{r.weight_label}}</strong></div>{{else}}<p>Chưa có lượt cá.</p>{{/each}}<button type="button" class="sl-btn" {{on "click" (fn this.selectPublicPanel "history")}}>Xem nhật ký cá</button></section>{{/if}}{{/unless}}
+      {{#if this.showRoster}}<section data-owner-group="roster" class="sl-panel" id="sorae-roster-section"><details open><summary>Danh sách thi đấu &amp; kết quả bốc ô</summary><label>Tìm STT, tên hoặc ô<input type="search" value={{this.rosterQuery}} {{on "input" this.searchRoster}} /></label><div class="sl-public-roster">{{#each this.roster key="entry_number" as |r|}}<div><strong>STT {{r.entry_number}}</strong><span>{{r.name}}</span><span>{{if r.seat "Ô" "Chưa bốc"}} {{r.seat}}</span></div>{{else}}<p>Không tìm thấy suất.</p>{{/each}}</div></details></section>{{/if}}
       {{#unless this.data.competition}}
       {{#if this.showGiftSection}}
         <div class="sl049-gift-group" data-owner-group="gifts"><Gifts @preview={{@preview}} @data={{this.data}} @manage={{this.showManage}} @onRefresh={{this.refreshMedia}} /></div>
@@ -1523,6 +1533,7 @@ export default class LiveBoard extends Component {
       {{/unless}}
       {{#if this.showManage}}{{#if this.data.competition}}<div data-owner-group="prepare"><CompetitionEntries @data={{this.data}} @pondId={{@managerPondId}} @onRefresh={{this.refreshMedia}} @onSeat={{this.chooseSeat}} /></div>{{/if}}{{/if}}
       {{#if this.showSeats}}<section data-owner-group="seats" class="sl-panel" id={{if @preview "sorae-public-seat-section" "sorae-seat-section"}} data-tv-section="seats">
+        {{#unless this.showManage}}<div class="sl052-public-range"><input type="search" inputmode="numeric" placeholder="Tìm số ô" aria-label="Tìm số ô" value={{this.publicSeatQuery}} {{on "input" this.searchPublicSeat}} />{{#each this.ownerSeatGroups as |g|}}<button type="button" class="sl-btn" aria-pressed={{g.active}} {{on "click" (fn this.changeOwnerSeatRange g.i)}}>{{g.label}}</button>{{/each}}<button type="button" class="sl-btn" aria-pressed={{this.ownerAllSeats}} {{on "click" this.toggleOwnerAllSeats}}>Tất cả</button></div>{{/unless}}
         <div class="sl-section-head"><h2>▦ Sơ đồ {{#if this.display.capacity}}{{this.data.capacity}} {{/if}}ô câu</h2><div class="sl-header-actions">{{#if this.showManage}}{{#if this.data.competition}}{{#if this.isOpen}}<button type="button" class="sl-btn" {{on "click" this.openCompetitionLocks}}>🔒 Khóa ô câu</button>{{/if}}{{/if}}{{/if}}<span class="sl-muted">Bấm ô để xem nhật ký</span></div></div>
         <div class="sl-seat-legend" data-owner-legacy="true">
           {{#if this.display.booked}}<span><i data-state="empty"></i>Trống</span><span><i data-state="reserved"></i>Đã đặt</span><span><i data-state="active"></i>Đang câu</span>{{#if this.hasSupplementedSeats}}<span><i data-state="supplemented"></i>Đã bổ sung</span>{{/if}}{{#if this.display.sessions}}<span><i data-state="late"></i>Quá giờ</span>{{/if}}{{/if}}
@@ -1695,8 +1706,9 @@ export default class LiveBoard extends Component {
         <section data-owner-group="gifts" class="sl-panel" data-tv-section="awards"><SpontaneousGifts @data={{this.data}} @manage={{this.showManage}} @onRefresh={{this.refreshMedia}} /></section>
       {{/if}}
       {{/if}}
+      {{#unless this.showManage}}{{#if this.showRanking}}<div data-owner-group="ranking" class="sl052-public-tabs">{{#each this.publicRankOptions key="key" as |t|}}<button type="button" class="sl-btn" aria-pressed={{t.active}} {{on "click" (fn this.selectPublicRank t.key)}}>{{t.label}}</button>{{/each}}</div>{{/if}}{{/unless}}
       {{#if this.showRanking}}{{#if this.showMost}}
-        <section data-owner-group="ranking" class="sl-panel" id={{if @preview "sorae-public-count-ranking-section" "sorae-count-ranking-section"}} data-tv-section="ranking">
+        <section data-owner-group="ranking" data-public-rank-kind="count" class="sl-panel" id={{if @preview "sorae-public-count-ranking-section" "sorae-count-ranking-section"}} data-tv-section="ranking">
           <div class="sl-section-head"><h2>🏅 {{if this.data.points_ranking "Xếp hạng điểm quy đổi" "Xếp hạng số cá đủ điều kiện"}}</h2><span class="sl-muted">{{if this.isFinished "Theo nhật ký" "Tạm thời"}}</span></div>
           <div class="sl-rank-toolbar"><span class="sl-muted">{{this.countRankView.total}} kết quả</span><div class="sl-compact-controls"><select aria-label="Số hạng hiển thị" {{on "change" (fn this.changeRankLimit this.countRankView.key)}}><option value="3" selected={{this.countRankView.selected.v3}}>Top 3</option><option value="5" selected={{this.countRankView.selected.v5}}>Top 5</option><option value="10" selected={{this.countRankView.selected.v10}}>Top 10</option></select><button type="button" class="sl-btn" aria-expanded={{if this.countRankView.collapsed false true}} {{on "click" (fn this.toggleRank this.countRankView.key)}}>{{if this.countRankView.collapsed "Mở" "Thu gọn"}}</button></div></div>{{#unless this.countRankView.collapsed}}          <div class="sl-table-wrap">
             <table class="sl-table sl-rank-responsive">
@@ -1714,7 +1726,7 @@ export default class LiveBoard extends Component {
       {{/if}}
       <div class="sl-results-grid" data-owner-results="true" data-tv-section="ranking">
         {{#if this.showWeightRanking}}
-        <section data-owner-group="ranking" class="sl-panel sl-ranking-panel" id={{if @preview "sorae-public-ranking-section" "sorae-ranking-section"}}>
+        <section data-owner-group="ranking" data-public-rank-kind="weight" class="sl-panel sl-ranking-panel" id={{if @preview "sorae-public-ranking-section" "sorae-ranking-section"}}>
           <div class="sl-section-head"><h2>🏅 {{this.rankingTitle}}</h2><span class="sl-muted">{{if this.isFinished "Chính thức" "Tạm thời"}}</span></div>
           {{#if this.multiRanking}}<div class="sl-category-rank-grid">{{#each this.categoryRankViews key="key" as |group|}}<article class="sl-category-rank-card"><h3>{{group.title}}</h3><div class="sl-rank-toolbar"><span class="sl-muted">{{group.total}} kết quả</span><div class="sl-compact-controls"><select aria-label="Số hạng hiển thị" {{on "change" (fn this.changeRankLimit group.key)}}><option value="3" selected={{group.selected.v3}}>Top 3</option><option value="5" selected={{group.selected.v5}}>Top 5</option><option value="10" selected={{group.selected.v10}}>Top 10</option></select><button type="button" class="sl-btn" aria-expanded={{if group.collapsed false true}} {{on "click" (fn this.toggleRank group.key)}}>{{if group.collapsed "Mở" "Thu gọn"}}</button></div></div>{{#unless group.collapsed}}<div class="sl-table-wrap"><table class="sl-table sl-rank-responsive"><thead><tr><th>Hạng</th><th>Ô câu</th><th>Trọng lượng</th><th>Thời gian</th></tr></thead><tbody>{{#each group.rows as |r|}}<tr data-rank={{r.rank}} data-latest={{r.latest}}>
       <td class="sl-rank-position"><span class="sl-ranking-medal">{{r.rankLabel}}</span></td>
@@ -1793,10 +1805,10 @@ export default class LiveBoard extends Component {
                   {{#if r.in_bulk_weight}}<small class="sl-muted">Thuộc lượt cân tổng; muốn hủy cá cần hủy cân tổng trước.</small>{{/if}}
                 </div><div class="sl-journal-actions">
                   {{#if r.can_correct}}<button type="button" class="sl-text-btn sl-edit-fish" disabled={{this.busy}} {{on "click" (fn this.openCorrection r)}}>{{if r.canAddWeight "Bổ sung cân" "Đính chính"}}</button>{{/if}}
-                  {{#if r.canReview}}<button class="sl-text-btn sl-review-fish" type="button" disabled={{this.busy}} {{on "click" (fn this.toggleReview r.id)}}>Xét hợp lệ</button>{{/if}}
+                  {{#if r.canReview}}<button class="sl-text-btn sl-review-fish" type="button" disabled={{this.busy}} {{on "click" (fn this.toggleReview r)}}>{{r.reviewLabel}}</button>{{/if}}
                   {{#if r.can_void}}<button type="button" class="sl-text-btn sl-void-fish" disabled={{this.busy}} {{on "click" (fn this.voidWeighing r.id)}}>Hủy báo cá</button>{{/if}}
                 </div>
-                {{#if r.reviewOpen}}{{#if r.canReview}}<form class="sl-review-form sl-competition-form" {{on "submit" (fn this.saveReview r.id)}}><label>Trạng thái xác nhận<select name="review_status" value={{r.review_status}}><option value="automatic">Theo điều kiện tự động</option><option value="valid">Đã xác nhận (vẫn áp dụng thể lệ)</option><option value="pending">Chờ xác nhận</option><option value="invalid">Vi phạm / không hợp lệ</option></select></label><label>Lý do<input name="reason" value={{r.review_reason}} minlength="3" maxlength="200" required /></label><button class="sl-btn sl-primary" disabled={{this.busy}} type="submit">Lưu xác nhận</button></form>{{/if}}{{/if}}
+                {{#if r.reviewOpen}}{{#if r.canReview}}<form class="sl-review-form sl-competition-form" data-sorae-draft="normal" {{on "submit" (fn this.saveReview r.id)}}><strong>{{this.reviewTitle}}</strong><label>Lý do<input name="reason" value={{this.reviewReason}} maxlength="200" {{on "input" this.changeReviewReason}} placeholder="Nhập lý do (ít nhất 3 ký tự)" /></label><button class="sl-btn sl-primary" disabled={{this.reviewDisabled}} type="submit">Lưu</button><button class="sl-btn" type="button" {{on "click" this.cancelReview}}>Hủy</button></form>{{/if}}{{/if}}
               </article>{{/unless}}
             {{else}}
               <p class="sl-muted">Không có lượt cá phù hợp.</p>
@@ -1809,12 +1821,7 @@ export default class LiveBoard extends Component {
 
       {{#if this.showManage}}
         <section data-owner-group="operations" class="sl-panel">
-          <details class="sl-seat-events">
-            <summary>Nhật ký nhận ô / nối ca / ca mới / trả ô (20 thao tác gần nhất)</summary>
-            {{#each this.seatEvents as |e|}}
-              <div class="sl-seat-event">{{e.time_label}} · {{e.label}} · Ô {{e.seat}}{{#if e.actor}} · @{{e.actor}}{{/if}}{{#if e.target_seat}} → Ô {{e.target_seat}}{{/if}} {{#if e.angler_label}} · {{e.angler_label}}{{/if}}{{#if e.session_end_label}} · Hết ca {{e.session_end_label}}{{/if}}</div>
-            {{else}}<p class="sl-muted">Chưa có thao tác nhận chỗ.</p>{{/each}}
-          </details>
+          <ChangeLog @entries={{this.seatEvents}} @seatEvents={{true}} />
         </section>
       {{/if}}
 
@@ -1867,7 +1874,7 @@ export default class LiveBoard extends Component {
                 {{#if this.canBatch}}<div class="sl-fish-quantity"><label for="sorae-fish-quantity">Số cá</label><div><button type="button" class="sl-btn" aria-label="Giảm số cá" {{on "click" (fn this.adjustFishQuantity -1)}}>−</button><input id="sorae-fish-quantity" name="fish_quantity" type="number" required min="1" max="50" step="1" value={{this.weighQuantity}} {{on "input" this.setQuantity}} inputmode="numeric" /><button type="button" class="sl-btn" aria-label="Tăng số cá" {{on "click" (fn this.adjustFishQuantity 1)}}>+</button></div></div>{{/if}}
                 {{#unless this.countOnly}}<div class="sl-weigh-weight" hidden={{if this.showWeighWeight false true}}><label>Trọng lượng {{#unless this.weightRequired}}(tùy chọn){{/unless}}<input name="weight_kg" type="number" disabled={{if this.showWeighWeight false true}} required={{this.weightRequired}} min={{this.weighMin}} max={{this.weighMax}} step={{this.weighStep}} value={{this.weighWeight}} {{on "input" (fn this.setWeighField "weighWeight")}} placeholder="0.00" inputmode="decimal" /></label><select name="weight_unit" aria-label="Đơn vị" {{on "change" this.setUnit}}><option value="kg" selected={{if this.weightUnitGrams false true}}>kg</option><option value="g" selected={{this.weightUnitGrams}}>g</option></select></div>{{/unless}}
               </div>
-              {{#if this.data.competition}}<details class="sl-weigh-optional"><summary>✓ Xác nhận tính hợp lệ (tùy chọn)</summary><label>Trạng thái<select name="review_status" value={{this.reviewDraftState}} {{on "change" this.setReviewState}}><option value="automatic">Tự động theo thể lệ</option><option value="valid">Đã xác nhận</option><option value="pending">Chờ xét</option><option value="invalid">Vi phạm / không hợp lệ</option></select></label>{{#if this.reviewReasonNeeded}}<label>Lý do xác nhận<input name="review_reason" maxlength="200" minlength="3" required value={{this.reviewDraftReason}} {{on "input" this.setReviewReason}} /></label>{{/if}}</details>{{/if}}
+              
               <div class="sl-weigh-time-box">
                 <div class="sl-time-edit"><span>◷ {{this.weighWhenLabel}}</span><button type="button" class="sl-btn" {{on "click" this.toggleWeighTime}}>✎ Sửa giờ</button></div>
                 <div class="sl-weigh-extra" hidden={{if this.showWeighTime false true}}><label>Giờ ghi nhận / cân (trống = hiện tại)<DateTime @name="weighed_at" @value={{this.weighWhen}} @onChange={{this.setWeighWhen}} /></label><label>Giờ lên cá (nếu khác)<DateTime @name="caught_at" @value={{this.weighCaught}} @onChange={{fn this.setWeighField "weighCaught"}} /></label></div>
