@@ -71,6 +71,16 @@ export default class LiveBoard extends Component {
 
   @tracked busy = false;
   @tracked seatDisplay = "";
+  @tracked ownerSeatRange=0; @tracked ownerAllSeats=false; @tracked ownerSeatFilter="all";
+  get ownerSeatGroups(){return Array.from({length:Math.ceil(this.data.capacity/40)},(_,i)=>({i,label:(i*40+1)+"–"+Math.min((i+1)*40,this.data.capacity),active:i===this.ownerSeatRange&&!this.ownerAllSeats}));}
+  ownerSeatState(s){return s.excluded?"excluded":s.occupied?(s.session_state==="expired"||s.expired?"late":["urgent","soon"].includes(s.session_state)?"soon":"active"):s.reserved?"reserved":s.supplemented?"supplemented":"empty";}
+  get ownerSeatCounters(){const rows=this.visibleSeats;return [["all","Tất cả"],["active","Đang câu"],["soon","Sắp hết"],["late","Quá giờ"],["reserved","Đã đặt"],["excluded","Đã khóa"],["empty","Trống"],...(rows.some(s=>s.supplemented)?[["supplemented","Đã bổ sung"]]:[])].map(([key,label])=>({key,label,count:rows.filter(s=>key==="all"||this.ownerSeatState(s)===key).length,active:this.ownerSeatFilter===key}));}
+  get ownerGridRows(){return this.visibleSeats.filter(s=>this.ownerAllSeats||(s.number>this.ownerSeatRange*40&&s.number<=(this.ownerSeatRange+1)*40)).map(s=>({...s,ownerState:this.ownerSeatState(s),dimmed:this.ownerSeatFilter!=="all"&&this.ownerSeatState(s)!==this.ownerSeatFilter}));}
+  get gridRows(){return this.showManage?this.ownerGridRows:this.visibleSeats;}
+  @action changeOwnerSeatRange(i){this.ownerSeatRange=i;this.ownerAllSeats=false;}
+  @action toggleOwnerAllSeats(){this.ownerAllSeats=!this.ownerAllSeats;}
+  @action filterOwnerSeats(k){this.ownerSeatFilter=this.ownerSeatFilter===k?"all":k;}
+
   @tracked catchGift = "";
   @tracked lateConfirmed = false;
   @tracked lateReport = false;
@@ -172,13 +182,13 @@ export default class LiveBoard extends Component {
       return list.filter(r=>r.score>0).sort((a,b)=>b.score-a.score||a.number-b.number).map((r,i)=>({...r,rank:mode==="fish"&&this.display.ranking?i+1:null,rankBadge:mode==="fish"&&this.display.ranking?rankText(i+1):""}));
     }
     const value=s=>mode==="fish"?s.count:mode==="most"?(s.score??s.eligible_fish_count):mode==="max"?s.maxGrams:mode==="min"?s.minGrams:mode==="gift"?s.delivered_gifts:mode==="award"?s.awardLabels.length:mode==="time"?Date.parse(s.session_ends_iso):0;
-    const list=rows.filter(s=>mode==="seat"?Boolean(s.occupied||s.reserved||s.supplemented||s.count||s.awardLabels.length):mode==="time"?Boolean(s.occupied&&s.session_ends_iso):Number(value(s))>0);
+    const list=rows.filter(s=>mode==="seat"?Boolean(s.occupied||s.reserved||s.supplemented||s.count||s.awardLabels.length):mode==="time"?Boolean(s.occupied&&s.session_ends_iso&&(!this.showManage||["urgent","soon","expired"].includes(s.session_state)||s.expired)):Number(value(s))>0);
     return list.map(r=>({...r,resultKey:"seat:"+r.number})).sort((a,b)=>a.rank&&b.rank?a.rank-b.rank:mode==="seat"?a.number-b.number:["min","time"].includes(mode)?value(a)-value(b)||a.number-b.number:value(b)-value(a)||a.number-b.number);
   }
   @tracked seatResultLimit=3;
   get seatRankingMode(){return ["max","min","most"].includes(this.seatMode);}
   get seatLimitSelected(){return {["v"+this.seatResultLimit]:true};}
-  get seatLimit(){return this.seatRankingMode?this.seatResultLimit:this.seatListMode?this.seatPageLimit:8;}
+  get seatLimit(){return this.showManage&&this.seatMode==="time"?this.seatResults.length:this.seatRankingMode?this.seatResultLimit:this.seatListMode?this.seatPageLimit:8;}
   @action changeSeatLimit(e){const n=Number(e.target.value);if([3,5,10].includes(n)){this.seatResultLimit=n;this.fullSeatResults=false;}}
   get shownSeatResults(){return this.fullSeatResults?this.seatResults:this.seatResults.slice(0,this.seatLimit);}
   get moreSeatResults(){return this.seatResults.length>this.seatLimit;}
@@ -1514,13 +1524,14 @@ export default class LiveBoard extends Component {
       {{#if this.showManage}}{{#if this.data.competition}}<div data-owner-group="prepare"><CompetitionEntries @data={{this.data}} @pondId={{@managerPondId}} @onRefresh={{this.refreshMedia}} @onSeat={{this.chooseSeat}} /></div>{{/if}}{{/if}}
       {{#if this.showSeats}}<section data-owner-group="seats" class="sl-panel" id={{if @preview "sorae-public-seat-section" "sorae-seat-section"}} data-tv-section="seats">
         <div class="sl-section-head"><h2>▦ Sơ đồ {{#if this.display.capacity}}{{this.data.capacity}} {{/if}}ô câu</h2><div class="sl-header-actions">{{#if this.showManage}}{{#if this.data.competition}}{{#if this.isOpen}}<button type="button" class="sl-btn" {{on "click" this.openCompetitionLocks}}>🔒 Khóa ô câu</button>{{/if}}{{/if}}{{/if}}<span class="sl-muted">Bấm ô để xem nhật ký</span></div></div>
-        <div class="sl-seat-legend">
+        <div class="sl-seat-legend" data-owner-legacy="true">
           {{#if this.display.booked}}<span><i data-state="empty"></i>Trống</span><span><i data-state="reserved"></i>Đã đặt</span><span><i data-state="active"></i>Đang câu</span>{{#if this.hasSupplementedSeats}}<span><i data-state="supplemented"></i>Đã bổ sung</span>{{/if}}{{#if this.display.sessions}}<span><i data-state="late"></i>Quá giờ</span>{{/if}}{{/if}}
         </div>
         <div class="sl-seat-modes">{{#each this.seatModes as |m|}}<button type="button" class={{if m.active "sl-btn sl-primary" "sl-btn"}} aria-pressed={{m.active}} {{on "click" (fn this.setSeatMode m.key)}}><span aria-hidden="true">{{m.icon}}</span> {{m.label}}</button>{{/each}}</div>
+        {{#if this.showManage}}{{#if this.seatListMode}}<div class="sl050-seat-counters">{{#each this.ownerSeatCounters key="key" as |c|}}<button type="button" data-state={{c.key}} aria-pressed={{c.active}} {{on "click" (fn this.filterOwnerSeats c.key)}}><small>{{c.label}}</small><strong>{{c.count}}</strong></button>{{/each}}</div><div class="sl050-ranges">{{#each this.ownerSeatGroups key="i" as |g|}}<button type="button" class={{if g.active "sl-btn sl-primary" "sl-btn"}} {{on "click" (fn this.changeOwnerSeatRange g.i)}}>{{g.label}}</button>{{/each}}<button type="button" class="sl-btn" aria-pressed={{this.ownerAllSeats}} {{on "click" this.toggleOwnerAllSeats}}>{{if this.ownerAllSeats "Chia nhóm" "Xem toàn bộ"}}</button></div>{{/if}}{{/if}}
         <div class="sl-seats sl-seats-v3 sl-seats-compact" data-mode={{this.seatMode}}>
-          {{#each this.visibleSeats key="number" as |s|}}
-            <div class="sl-seat-tile" data-state={{s.tileState}} data-rank={{s.rank}} data-award={{s.hasAward}} data-latest={{if s.latest "yes" "no"}}>
+          {{#each this.gridRows key="number" as |s|}}
+            <div class="sl-seat-tile" data-state={{s.tileState}} data-owner-state={{s.ownerState}} data-dimmed={{s.dimmed}} data-rank={{s.rank}} data-award={{s.hasAward}} data-latest={{if s.latest "yes" "no"}}>
               <button type="button" class="sl-seat sl-seat-v3" aria-label={{s.aria_label}} aria-pressed={{s.selected}} {{on "click" (fn this.chooseSeat s.number)}}>
                 <strong>{{s.number}}</strong>{{#if s.excluded}}<span aria-label="Không thi đấu">🔒</span>{{/if}}{{#if s.rankBadge}}<span class="sl-seat-rank">{{s.rankBadge}}</span>{{/if}}{{#if s.hasAward}}<span class="sl-seat-award-icon" aria-label="Có giải">🏆</span>{{/if}}{{#if s.metric}}<span class="sl-seat-metric">{{s.metric}}</span>{{/if}}
               </button>

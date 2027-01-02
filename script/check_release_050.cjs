@@ -1,0 +1,13 @@
+const fs=require("node:fs"),assert=require("node:assert/strict");
+const path=__dirname+"/../assets/javascripts/discourse/components/";
+const raw=fs.readFileSync(path+"sorae-competition-entries.gjs","utf8");
+const code=raw.replace(/^import .*$/gm,"").replace(/<template>[\s\S]*?<\/template>/g,"").replace(/@(tracked|action)\s+/g,"").replace("export default class","class");
+const {CompetitionEntries,timeRange}=new Function("Component",code+";return {CompetitionEntries,timeRange};")(class{constructor(_,args){this.args=args;}});
+const c=new CompetitionEntries(null,{data:{status:"open",capacity:130,excluded_seats:[33,105],protected_seats:[1],competition_entries:[{id:1,entry_number:1,name:"A",seat:1},{id:2,entry_number:2,name:"B"}]}});
+assert.equal(c.mapGroups.length,4);c.chooseMapPage(3);assert.equal(c.lockPage.length,10);assert.equal(c.drawPage[0].n,121);
+c.lockInput="12, 15, 21-25";c.addLockInput();assert.equal(c.lockedSeats.length,9);c.lockInput="1";c.addLockInput();assert.equal(c.lockedSeats.length,9);c.resetLocks();assert.equal(c.openCount,128);
+c.drawSeat="33";assert.equal(c.drawSeatValid,false);c.drawSeat="130";assert.equal(c.drawSeatValid,true);
+assert.equal(timeRange("2027-01-02T20:00","2027-01-03T06:00","2027-01-02T12:00"),"20:00 → 06:00 (+1 ngày)");
+assert.equal(timeRange("2027-01-03T08:00","2027-01-03T13:00","2027-01-02T12:00"),"03/01 · 08:00 → 13:00");
+const board=fs.readFileSync(path+"sorae-live-board.gjs","utf8");assert.match(board,/get gridRows\(\)\{return this.showManage\?this.ownerGridRows:this.visibleSeats/);
+console.log("PASS 050: 130-seat ranges, protected locks, draw validation, short dates, midnight, owner-only grid");
