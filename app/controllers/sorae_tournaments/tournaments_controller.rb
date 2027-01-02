@@ -2653,7 +2653,22 @@ module ::SoraeTournaments
           data[:manager_fish_species] = profile.fish_types.where(catalog_active: true).order(:name).pluck(:name) if profile
         end
         if t.live? && t.competition?
-          data[:competition_entries] = t.entries.order(:entry_number).map { |e| e.attributes.slice("id", "entry_number", "group_key", "group_name", "name", "registrant_name", "actual_angler", "phone", "sessions", "deposit", "fee_due", "recorded_paid", "payment_status", "attendance", "seat", "received_at", "checked_in_at") }
+          entries = t.entries.order(:entry_number).to_a
+          receipt_visits = {}
+          receipt_lines = {}
+          if defined?(::SoraeManager::Visit) && defined?(::SoraeManager::Line) && t.pond_id && manager_links(t)
+            ids = entries.filter_map(&:manager_visit_id)
+            receipt_visits = ::SoraeManager::Visit.where(id: manager_links(t).where(visit_id: ids).select(:visit_id)).index_by(&:id)
+            receipt_lines = ::SoraeManager::Line.where(visit_id: receipt_visits.keys, kind: "fishing", voided_at: nil).order(:id).group_by(&:visit_id)
+          end
+          data[:competition_entries] = entries.map do |e|
+            row = e.attributes.slice("id", "entry_number", "group_key", "group_name", "name", "registrant_name", "actual_angler", "phone", "sessions", "deposit", "fee_due", "recorded_paid", "payment_status", "attendance", "seat", "received_at", "checked_in_at")
+            if (visit = receipt_visits[e.manager_visit_id])
+              line = receipt_lines[visit.id]&.first
+              row.merge!(receipt_started_at: datetime_local(visit.started_at), receipt_ends_at: datetime_local(visit.ends_at), receipt_plan_id: line&.source_id, receipt_plan_name: line&.name, receipt_minutes: line&.minutes, receipt_price: line && line.unit_price * line.quantity)
+            end
+            row
+          end
           data[:attendance_closed_at] = t.attendance_closed_at
           data[:entry_order_locked_at] = t.entry_order_locked_at
           data[:public_entry_list] = t.public_entry_list

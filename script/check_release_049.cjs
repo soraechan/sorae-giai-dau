@@ -1,0 +1,27 @@
+const assert=require("node:assert/strict"),fs=require("node:fs");
+const dir=__dirname+"/../assets/javascripts/discourse/components/";
+const strip=s=>s.replace(/^import .*$/gm,"").replace(/<template>[\s\S]*?<\/template>/g,"").replace(/@(tracked|action)\s+/g,"").replace("export default class","class");
+const calls=[];
+const plans=[{id:1,name:"5 giờ",active:true,minutes:300,price:300000},{id:2,name:"10 giờ",active:true,minutes:600,price:500000}];
+const {CompetitionEntries,localDisplay}=new Function("Component","ajax","window","crypto",strip(fs.readFileSync(dir+"sorae-competition-entries.gjs","utf8"))+";return {CompetitionEntries,localDisplay};")(class{constructor(_,args){this.args=args;}},async(url,opts)=>{calls.push({url,data:opts?.data});return {profile:{revision:calls.length},plans};},{confirm:()=>true},require("node:crypto"));
+(async()=>{
+ const rows=[{id:1,entry_number:1,name:"Cường",seat:8},{id:2,entry_number:2,name:"Hiếu",seat:1},{id:3,entry_number:3,name:"Nam",seat:3}];
+ const c=new CompetitionEntries(null,{data:{id:5,status:"open",capacity:130,competition_entries:rows,manager_managed:true,manager_batch_supported:true,manager_pond_id:1},onRefresh:async()=>{}});
+ await c.loadPlans();c.start="2027-01-02T20:00";
+ c.receiveQuery="001";assert.equal(c.filteredReceive.length,1);
+ c.clearReceiveSelection();c.toggleAll({target:{checked:true}});assert.deepEqual(c.selectedReceive.map(r=>r.id),[1]);
+ c.setDefault("planId",{target:{value:"2"}});c.applyDefaults();
+ assert.equal(c.receiveRows[0].end,"2027-01-03T06:00");
+ assert.equal(c.receiveRows[1].end,"2027-01-03T01:00");
+ assert.equal(c.selectionPrice,500000);assert.equal(localDisplay(c.receiveRows[0].end),"06:00 · 03/01/2027");
+ c.receiveQuery="";c.receiveSort="seat";assert.deepEqual(c.filteredReceive.map(r=>r.seat),[1,3,8]);
+ c.receivePlan="2";assert.deepEqual(c.filteredReceive.map(r=>r.id),[1]);
+ await c.receiveBatch();assert.equal(c.batchProgress.done,1);assert.equal(c.ready.length,2);assert.equal(c.selectedReceive.length,0);
+ c.receiveStatus="received";assert.equal(c.filteredReceive[0].received,true);
+ const board=fs.readFileSync(dir+"sorae-live-board.gjs","utf8");
+ assert.match(board,/data-owner-panel=\{\{this.ownerPanel\}\}/);
+ assert.match(board,/before.status!==result.status/);
+ assert.match(board,/\{\{sectionNav\}\}/);
+ for(const g of ["prepare","operations","seats","awards","gifts","ranking","history","gallery","info"])assert.ok(board.includes('data-owner-group="'+g+'"'),g);
+ console.log("PASS 049: padded STT search, selection isolation, plan/price filters, midnight, receipt confirmation and owner panel wiring");
+})().catch(e=>{console.error(e);process.exitCode=1});

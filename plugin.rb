@@ -2,7 +2,7 @@
 
 # name: sorae-giai-dau
 # about: SORAE TRỰC TIẾP – giải câu, sự kiện Rung, tặng quà và quản lý hồ
-# version: 0.1.48.1
+# version: 0.1.49
 # authors: Sorae.vn
 
 enabled_site_setting :sorae_giai_dau_bat
