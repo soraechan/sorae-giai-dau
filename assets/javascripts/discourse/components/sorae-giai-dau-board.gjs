@@ -356,7 +356,7 @@ export default class TournamentBoard extends Component {
   }
 
   <template>
-    <section class="sorae-giai-dau">
+    <section class="sorae-giai-dau" data-preview={{this.preview}} data-inline={{@inline}}>
       {{#unless @inline}}<div class="sorae-top sorae-top-0133">
         {{#if this.managerContext}}<a href={{this.managerList}} class="sorae-kicker">← SORAE Manager</a>{{#unless this.item}}{{#unless this.creating}}<a href={{this.managerHome}}>Điều hành hồ</a>{{/unless}}{{/unless}}{{else}}<a href="/giai-dau" class="sorae-kicker">Sorae Trực Tiếp</a>{{#if @model.manager_entry}}<a class="btn" href="/quan-ly-ho-cau">Quản lý hồ câu</a>{{/if}}{{/if}}
         <div class="sorae-actions">
@@ -374,8 +374,9 @@ export default class TournamentBoard extends Component {
       </div>
 
       {{/unless}}
+      {{#if @inline}}<div class="sl054-toolbar"><button type="button" class="btn" {{on "click" @onClose}}>← Danh sách giải</button>{{#if this.canSwitch}}<div class="sl052-view-switch">{{#if this.preview}}<button type="button" class="btn" {{on "click" this.viewManage}}>← Về điều hành</button>{{else}}<button type="button" class="btn" {{on "click" this.viewPublic}}>👁 Xem như cần thủ</button>{{/if}}</div>{{/if}}{{#unless this.preview}}{{#unless this.editing}}{{#if this.canOwnerMenu}}<details class="sl054-inline-settings"><summary>⚙ Thiết lập</summary><div class="sl054-settings-body">{{#if this.item.can_edit}}<button class="btn btn-primary" type="button" disabled={{this.busy}} {{on "click" this.openEdit}}>✎ Thông tin &amp; thiết lập giải</button>{{/if}}{{#if this.item.can_manage_operators}}<Operators @item={{this.item}} />{{/if}}{{#if this.item.can_manage_privacy}}<Privacy @item={{this.item}} @onRefresh={{this.reloadMedia}} />{{/if}}{{#if this.item.can_delete}}<button type="button" class="btn" disabled={{this.busy}} {{on "click" this.toggleCopy}}>▣ Sao chép giải đấu</button><button type="button" class="btn btn-danger" disabled={{this.busy}} {{on "click" (fn this.deleteTournament this.item.id this.item.title)}}>🗑 Chuyển vào thùng rác</button>{{/if}}</div></details>{{/if}}{{/unless}}{{/unless}}</div>{{/if}}
       {{#if this.canSwitch}}
-        <div class="sl052-view-switch">{{#if this.preview}}<button type="button" class="btn" {{on "click" this.viewManage}}>← Về điều hành</button>{{else}}<button type="button" class="btn" {{on "click" this.viewPublic}}>👁 Xem như cần thủ</button>{{/if}}</div>
+        {{#unless @inline}}<div class="sl052-view-switch">{{#if this.preview}}<button type="button" class="btn" {{on "click" this.viewManage}}>← Về điều hành</button>{{else}}<button type="button" class="btn" {{on "click" this.viewPublic}}>👁 Xem như cần thủ</button>{{/if}}</div>{{/unless}}
         {{#if this.preview}}
           {{#if this.publicItem}}
             {{#if (if this.publicItem.share_path false true)}}<p class="sorae-note">Chương trình riêng tư: khách không thể truy cập. Đây là bản xem trước nội dung đã lọc.</p>{{/if}}
@@ -385,16 +386,16 @@ export default class TournamentBoard extends Component {
         {{/if}}
       {{/if}}
       <div class="sorae-mode-panel" hidden={{this.preview}}>
-      {{#unless @model.tv}}{{#unless this.editing}}{{#if this.canOwnerMenu}}
+      {{#unless @inline}}{{#unless @model.tv}}{{#unless this.editing}}{{#if this.canOwnerMenu}}
         <details class="sorae-owner-menu sorae-owner-menu-0133"><summary>⚙ Quản lý giải đấu <span>Thiết lập &amp; thao tác</span></summary>
           <div class="sorae-owner-menu-actions">
             {{#if this.item.can_edit}}<button class="btn btn-primary" type="button" disabled={{this.busy}} {{on "click" this.openEdit}}>✎ Thông tin &amp; thiết lập giải</button>{{/if}}
             {{#if this.managerContext}}{{#unless @inline}}<a class="btn" href={{this.managerList}}>🏆 Giải đấu của hồ</a>{{/unless}}{{else}}{{#if this.item.manager_path}}<a class="btn" href={{this.item.manager_path}}>▦ Điều hành trong Manager</a>{{/if}}{{/if}}
             {{#if this.item.can_delete}}<button type="button" class="btn" disabled={{this.busy}} {{on "click" this.toggleCopy}}>▣ Sao chép giải đấu</button><button type="button" class="btn btn-danger" disabled={{this.busy}} {{on "click" (fn this.deleteTournament this.item.id this.item.title)}}>🗑 Chuyển vào thùng rác</button>{{/if}}
           </div>
-          {{#if this.item.can_manage_operators}}<Operators @item={{this.item}} />{{/if}}
+          {{#if this.item.can_manage_operators}}<Operators @item={{this.item}} />{{/if}}{{#if this.item.manager_managed}}{{#if this.item.can_manage_privacy}}<Privacy @item={{this.item}} @onRefresh={{this.reloadMedia}} />{{/if}}{{/if}}
         </details>
-      {{/if}}{{/unless}}{{/unless}}
+      {{/if}}{{/unless}}{{/unless}}{{/unless}}
       {{#if this.error}}
         <div class="sorae-error" role="alert">{{this.error}}</div>
       {{/if}}
