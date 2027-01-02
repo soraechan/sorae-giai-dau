@@ -2975,3 +2975,15 @@ body:has(.sorae-live[data-view="public"] .sl-seat-overlay) { overflow:hidden; }
 .sorae-live.sorae-live-tv {
   @media(max-width:700px),(max-aspect-ratio:1/1) {overflow-y:auto;align-items:flex-start;justify-content:flex-start}
 }
+
+/* 0.1.55: compact weighing and explicit late confirmation. */
+.sorae-live .sl-weigh-modal {
+  .sl-fish-quantity > div {display:grid!important;grid-template-columns:40px minmax(0,1fr) 40px!important;align-items:center;gap:.25rem}
+  .sl-weigh-weight {grid-template-columns:minmax(0,1fr) auto!important}
+  .sl055-kg {align-self:end;padding:.75rem .35rem;font-weight:700}
+  .sl055-settling {background:#59451e;color:#ffdc91;padding:.55rem;border-radius:6px}
+  .sl055-event-name {font-weight:600;color:#d9ad54;padding:.25rem 0}
+  .sorae-late-confirm {display:flex!important;flex-direction:row!important;justify-content:flex-start!important;align-items:center!important;gap:.5rem}
+  .sorae-late-confirm input {width:1.2rem!important;flex:0 0 1.2rem!important;margin:0!important}
+  @media(max-width:420px) {.sl-weigh-fields > .sl-fish-quantity,.sl-weigh-fields > .sl-weigh-weight {grid-column:1/-1}}
+}

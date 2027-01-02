@@ -68,7 +68,7 @@ module ::SoraeTournaments
       programs = t.gift_programs.order(:id).to_a
       return if programs.empty?
       all_fish = t.weighings.to_a.index_by(&:id)
-      fish = all_fish.values.reject(&:voided_at).sort_by { |r| [r.caught_at || r.weighed_at, r.id] }
+      fish = all_fish.values.reject { |r| r.voided_at || (r.review_status == "invalid" && r.review_reason == "Không xác nhận cá lên hợp lệ trong giờ thi đấu") }.sort_by { |r| [r.caught_at || r.weighed_at, r.id] }
       sessions = Sessions.new(t)
       used = Hash.new { |h,k| h[k] = [] }
       programs.each do |p|

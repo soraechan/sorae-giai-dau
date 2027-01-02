@@ -766,10 +766,18 @@ module ::SoraeTournaments
         late_report = params[:late_report] == "true" || params[:quick_supplement] == "true"
         if late_report
           check!(late_supplement_allowed?(@tournament), "Chỉ bổ sung sau khi hết giờ hoặc đang tổng kết.")
-          check!(confirmed, "Nhà hồ cần xác nhận cá lên trong thời gian quy định.")
         end
+        # The actual server state decides whether an attestation is needed, even
+        # if a report dialog was opened before the cutoff.
+        late_phase = late_supplement_allowed?(@tournament) || weighed_at > cutoff
+        outside = late_phase && !confirmed
         confirmed_from = confirmed_until = nil
-        if params[:caught_at].present?
+        if outside
+          # No invented catch time. Keep the actual entry time and explicitly
+          # exclude this report from awards and gifts.
+          caught_at = nil
+          weighed_at = Time.current
+        elsif params[:caught_at].present?
           caught_at = parse_datetime(params[:caught_at])
         elsif late_report || weighed_at > cutoff || params[:catch_gift_id].present?
           check!(confirmed, "Xác nhận cá lên đúng thời gian quy định hoặc nhập giờ lên cá.")
@@ -792,7 +800,7 @@ module ::SoraeTournaments
           check!(caught_at <= weighed_at, "Giờ lên cá không được sau giờ cân.")
           check!(caught_at >= @tournament.starts_at && caught_at <= cutoff, "Giờ lên cá phải trong thời gian tính giải.")
         end
-        check!(weighed_at <= cutoff || confirmed, "Xác nhận cá đã lên trong thời gian thi đấu trước khi cân muộn.")
+        check!(outside || weighed_at <= cutoff || confirmed, "Xác nhận cá đã lên trong thời gian thi đấu trước khi cân muộn.")
         note = qualification_note(@tournament, species, grams, caught_at)
         review_status = params[:review_status].presence || "automatic"
         check!(%w[automatic valid pending invalid].include?(review_status) && (@tournament.competition? || review_status == "automatic"), "Trạng thái xét cá không hợp lệ.")
@@ -800,16 +808,35 @@ module ::SoraeTournaments
         check!(review_status == "automatic" || review_reason.length >= 3, "Nhập lý do xác nhận cá.")
         note = "Chờ xác nhận hợp lệ" if review_status == "pending"
         note = "Cá không hợp lệ" if review_status == "invalid"
+        if outside
+          review_status = "invalid"
+          review_reason = "Không xác nhận cá lên hợp lệ trong giờ thi đấu"
+          note = review_reason
+        end
         photo = receive_photo(params[:photo_data])
         check!(!@tournament.photo_required || photo.present?, "Giải này yêu cầu ảnh xác nhận khi cân cá.")
-        visit_id = manager_catch_visit(@tournament, seat, caught_at, confirmed_from, confirmed_until)
+        # A late attestation with no exact catch time may identify a unique
+        # linked participation. Narrow its window to that participation rather
+        # than inventing a timestamp or assigning to a different angler.
+        if confirmed_from && confirmed_until
+          candidates = manager_links(@tournament)&.where(seat: seat)&.includes(:visit)&.select do |link|
+            link.visit.started_at <= confirmed_until && (!link.released_at || link.released_at >= confirmed_from)
+          end
+          if candidates&.one?
+            link = candidates.first
+            confirmed_from = [confirmed_from, link.visit.started_at].max
+            confirmed_until = [confirmed_until, link.released_at].compact.min
+          end
+        end
+        visit_id = manager_catch_visit(@tournament, seat, outside ? weighed_at : caught_at, confirmed_from, confirmed_until)
         if @tournament.manager_managed? || visit_id || manager_booking?(@tournament, seat)
           check!(params[:quick_receive] != "true", "Nhận hoặc liên kết ô trong Manager trước khi báo cá.")
           # A late historical report may exist without a financial visit. Explicitly
           # marked supplementation is permitted, and reported as unlinked for reconciliation.
           historical = late_supplement_allowed?(@tournament) && !manager_seat_linked?(@tournament, seat) &&
             !manager_booking?(@tournament, seat) && (params[:quick_supplement] == "true" ||
-              @tournament.seat_events.exists?(seat: seat, action: "supplement"))
+              @tournament.seat_events.exists?(seat: seat, action: "supplement") ||
+              (outside && manager_links(@tournament)&.where(seat: seat)&.exists?))
           check!(visit_id.present? || historical, "Chưa xác định lượt câu trong Manager. Nhận/ liên kết ô hoặc bổ sung lịch sử khi tổng kết.")
           check!(params[:quick_supplement] != "true" || historical, "Ô đã có lượt Manager. Báo cá theo lượt.")
         end
@@ -834,7 +861,7 @@ module ::SoraeTournaments
         end
         reconcile_manual_awards!(@tournament)
         GiftAllocation.refresh!(@tournament)
-        log_change!(@tournament, "Báo cá / cân cá", {}, { seat: seat, fish_count: quantity, species: species, weight_grams: grams, caught_at: caught_at&.iso8601, weighed_at: weighed_at.iso8601, photo_upload_id: photo&.id, review_status: review_status, review_reason: (review_reason if review_status != "automatic"), request_key: key, operation_at: Time.current.iso8601(6) })
+        log_change!(@tournament, "Báo cá / cân cá", {}, { seat: seat, fish_count: quantity, species: species, weight_grams: grams, caught_at: caught_at&.iso8601, weighed_at: weighed_at.iso8601, photo_upload_id: photo&.id, review_status: review_status, review_reason: (review_reason if review_status != "automatic"), catch_confirmed_from: confirmed_from&.iso8601, catch_confirmed_until: confirmed_until&.iso8601, request_key: key, operation_at: Time.current.iso8601(6) })
       end
       success
     end
