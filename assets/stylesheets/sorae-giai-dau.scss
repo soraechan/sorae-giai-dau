@@ -2770,3 +2770,52 @@ body:has(.sorae-live[data-view="public"] .sl-seat-overlay) { overflow:hidden; }
     .sl050-seat-counters {grid-template-columns:repeat(3,minmax(0,1fr))}
   }
 }
+
+/* 0.1.51 — compact batch selection, independently applied defaults, 24-hour inline edits */
+.sl049-receive {
+  .sl051-common-grid { display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:12px; }
+  .sl051-common-grid > div { display:flex;flex-direction:column;align-items:stretch;gap:6px;min-width:0; }
+  .sl051-common-grid label,.sl051-row label,.sl051-quick-actions label { display:flex;flex-direction:column;gap:4px;min-width:0;font-size:.85em; }
+  .sl051-common-grid input,.sl051-common-grid select,.sl051-row input:not([type=checkbox]),.sl051-row select,.sl051-quick input,.sl051-quick select,.sl051-selection > input { box-sizing:border-box;width:100%;min-width:0;max-width:100%;min-height:36px;margin:0; }
+  .sl051-selection { display:flex;flex-direction:column;gap:8px;margin:12px 0;padding:10px;border:1px solid var(--primary-low);border-radius:8px; }
+  .sl051-selection-actions,.sl051-chip-heading { display:flex;align-items:center;flex-wrap:wrap;gap:8px; }
+  .sl051-chip-heading strong { margin-right:auto; }
+  .sl051-quick { display:flex;flex-direction:column;gap:8px; }
+  .sl051-quick-actions { display:grid;grid-template-columns:minmax(100px,1fr) minmax(0,2fr) auto;align-items:end;gap:8px; }
+  .sl051-quick-map { display:grid;grid-template-columns:repeat(auto-fill,minmax(46px,1fr));gap:5px; }
+  .sl051-quick-map button { min-width:0;min-height:42px;white-space:nowrap;border:1px solid var(--primary-low);border-radius:5px;background:var(--secondary);color:var(--primary); }
+  .sl051-quick-map button[data-state=selected] { background:var(--tertiary);color:var(--secondary);font-weight:700; }
+  .sl051-quick-map button[data-state=locked] { background:var(--danger-low);color:var(--danger); }
+  .sl051-quick-map button:disabled:not([data-state=selected]):not([data-state=locked]) { opacity:.48; }
+  .sl051-quick-map small { margin-left:2px; }
+  .sl051-chips { display:flex;flex-wrap:wrap;gap:5px; }
+  .sl051-chips[data-expanded=true] { max-height:176px;overflow:auto;align-content:flex-start; }
+  .sl051-chip { display:inline-flex;align-items:center;gap:5px;white-space:nowrap;background:var(--tertiary-low);color:var(--tertiary);border:1px solid var(--tertiary);border-radius:6px;padding:5px 8px;min-height:32px;font-weight:600; }
+  .sl051-chip span { font-size:1.18em;line-height:1; }
+  .sl051-more { background:var(--secondary); }
+  .sl051-row { display:grid;grid-template-columns:auto minmax(120px,1.45fr) minmax(130px,1.2fr) minmax(75px,.7fr) minmax(70px,.65fr) minmax(85px,.7fr);gap:10px;align-items:start;border:1px solid var(--primary-low);border-radius:7px;background:var(--secondary);padding:9px;margin:6px 0; }
+  .sl051-row[data-selected=true] { border-left:3px solid var(--tertiary); }
+  .sl051-row > div { min-width:0;display:flex;flex-direction:column;gap:3px;overflow-wrap:anywhere; }
+  .sl051-row .sl051-row-seat { flex-direction:row;align-items:center;gap:5px; }
+  .sl051-row .sl049-seat { min-width:38px;white-space:nowrap; }
+  .sl051-row summary { font-size:.78em;cursor:pointer; }
+  .sl051-row [aria-invalid=true] { border-color:var(--danger); }
+  .sl051-row-end strong,.sl051-row-price strong { font-variant-numeric:tabular-nums; }
+  @media(max-width:1050px) {
+    .sl051-row { grid-template-columns:auto minmax(0,1fr) minmax(0,1fr); }
+    .sl051-row-person { grid-column:2/span 2; }
+    .sl051-row-plan { grid-column:1/span 2; }
+    .sl051-row-start { grid-column:3; }
+    .sl051-row-end { grid-column:1/span 2; }
+    .sl051-row-price { grid-column:3; }
+  }
+  @media(max-width:550px) {
+    .sl051-common-grid,.sl051-quick-actions { grid-template-columns:minmax(0,1fr); }
+    .sl051-row { grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:7px;padding:8px; }
+    .sl051-row-seat { grid-column:1; }.sl051-row-person { grid-column:2; }
+    .sl051-row-plan { grid-column:1; }.sl051-row-start { grid-column:2; }
+    .sl051-row-end { grid-column:1; }.sl051-row-price { grid-column:2; }
+    .sl051-quick-map { grid-template-columns:repeat(auto-fill,minmax(42px,1fr)); }
+    .sl051-selection-actions .sl-btn { font-size:.85em; }
+  }
+}

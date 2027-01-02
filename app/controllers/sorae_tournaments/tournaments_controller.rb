@@ -925,7 +925,11 @@ module ::SoraeTournaments
 
     # Keep immutable record IDs, even when the displayed registration order changes.
     def entry_order_editable?(t)
-      t.status == "open" && t.entry_order_locked_at.nil? && !t.entries.where.not(seat: nil).exists? && !t.entries.where.not(received_at: nil).exists?
+      t.status == "open" && t.entry_order_locked_at.nil?
+    end
+
+    def registration_labels_editable?(t)
+      entry_order_editable?(t) && !t.entries.where.not(seat: nil).exists? && !t.entries.where.not(received_at: nil).exists?
     end
 
     def renumber_entries!(t, ordered)
@@ -938,10 +942,24 @@ module ::SoraeTournaments
     def refresh_registration_labels!(t, new_ids = [])
       rows = t.entries.order(:entry_number).to_a
       groups = rows.group_by { |e| [(e.registrant_name || e.group_name || e.name).strip.unicode_normalize(:nfc).downcase, e.phone.to_s.gsub(/[\s.-]/, "")] }
+      relabel = registration_labels_editable?(t)
       groups.each_value do |group|
-        group.each_with_index do |e, i|
-          next unless e.registrant_name.present? && (entry_order_editable?(t) || new_ids.include?(e.id)) && e.received_at.nil?
-          suffix = group.length > 1 ? " - Suất #{i + 1}" : ""
+        if relabel
+          # Keep assigned suffixes independent from STT; only allocate missing suffixes.
+          group = group.sort_by(&:id)
+        end
+        mutable = group.select { |e| e.registrant_name.present? && (relabel || new_ids.include?(e.id)) && e.received_at.nil? }
+        used = group.filter_map { |e| e.name[/ - Suất (\d+)\z/, 1]&.to_i }
+        mutable.each do |e|
+          next if group.size > 1 && e.name.match?(/ - Suất \d+\z/) && !new_ids.include?(e.id)
+          if group.size > 1
+            n = 1
+            n += 1 while used.include?(n)
+            used << n
+            suffix = " - Suất #{n}"
+          else
+            suffix = ""
+          end
           e.update!(name: e.registrant_name.slice(0, 120 - suffix.length) + suffix)
         end
       end
@@ -960,20 +978,21 @@ module ::SoraeTournaments
         elsif operation == "lock_order"
           check!(t.status == "open", "Chỉ chốt STT trước khi thi đấu.")
           if params[:enabled] == "false"
-            check!(!t.entries.where.not(seat: nil).exists? && !t.entries.where.not(received_at: nil).exists?, "Đã xếp ô hoặc nhận ô, không đổi lại STT.")
             t.update!(entry_order_locked_at: nil)
           else
             t.update!(entry_order_locked_at: Time.current)
           end
           log_change!(t, "Chốt / mở STT", {}, { locked: t.entry_order_locked_at.present? })
         elsif operation == "reorder"
-          check!(entry_order_editable?(t), "STT đã chốt hoặc đã xếp ô.")
+          check!(entry_order_editable?(t), "STT đã chốt hoặc giải đã bắt đầu.")
           ids = params[:entry_ids].to_s.split(",").map { |n| parse_number(n) }
           current = t.entries.order(:entry_number).to_a
           check!(ids.uniq == ids && ids.sort == current.map(&:id).sort, "Danh sách vừa thay đổi. Tải lại trước khi sắp xếp.")
           before = current.map(&:id)
+          if params[:previous_entry_ids].present?
+            check!(params[:previous_entry_ids].to_s.split(",").map { |n| parse_number(n) } == before, "STT vừa thay đổi. Tải lại trước khi sắp xếp.")
+          end
           renumber_entries!(t, ids.map { |id| current.find { |row| row.id == id } })
-          refresh_registration_labels!(t)
           log_change!(t, "Sắp xếp STT", { entry_ids: before }, { entry_ids: ids })
         elsif operation == "close_attendance"
           t.update!(attendance_closed_at: Time.current)
@@ -1041,7 +1060,10 @@ module ::SoraeTournaments
           refresh_registration_labels!(t, ids)
           log_change!(t, "Nhập danh sách suất đăng ký", {}, { entry_ids: ids, count: ids.size })
         else
-          entry = params[:entry_number].present? ? t.entries.find_by!(entry_number: parse_number(params[:entry_number])) : t.entries.find(params[:entry_id])
+          entry = params[:entry_id].present? ? t.entries.find(params[:entry_id]) : t.entries.find_by!(entry_number: parse_number(params[:entry_number]))
+          if operation == "assign" && params[:entry_number].present?
+            check!(entry.entry_number == parse_number(params[:entry_number]), "STT vừa thay đổi. Tải lại trước khi xếp ô.")
+          end
           check!(entry.received_at.nil?, "Suất đã nhận ô, xem lịch sử lượt câu.")
           before = entry.attributes.slice("attendance", "seat", "payment_status", "deposit", "sessions", "fee_due", "recorded_paid")
           case operation
@@ -1052,7 +1074,7 @@ module ::SoraeTournaments
             reason = correction_reason!
             check!(entry.deposit.zero? && entry.recorded_paid.to_i.zero? && entry.payment_status == "unpaid", "Suất đã ghi tiền; đối soát và chỉnh trạng thái trước khi xóa.")
             entry.destroy!
-            renumber_entries!(t, t.entries.order(:entry_number).to_a) if entry_order_editable?(t)
+            renumber_entries!(t, t.entries.order(:entry_number).to_a) if registration_labels_editable?(t)
             refresh_registration_labels!(t)
             log_change!(t, "Xóa STT #{entry.entry_number}", before, {}, reason)
             next
@@ -1073,7 +1095,6 @@ module ::SoraeTournaments
           when "assign"
             n = parse_number(params[:seat])
             check!(n.between?(1, t.capacity) && !t.excluded_seat?(n), "Chọn ô được thi đấu.")
-            t.update!(entry_order_locked_at: Time.current) unless t.entry_order_locked_at
             check!(!t.entries.where.not(id: entry.id).exists?(seat: n) && !t.seat_assignments.booked.exists?(seat: n), "Ô đã có suất khác hoặc đã được nhận.")
             entry.update!(seat: n)
           when "unassign"

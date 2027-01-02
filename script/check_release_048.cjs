@@ -8,7 +8,7 @@ assert.equal(endOf("2026-12-31T20:00",600),"2027-01-01T06:00");
 const rows=Array.from({length:30},(_,i)=>({id:i+1,entry_number:i+1,name:"Khách "+i,seat:i+1,attendance:"waiting",received_at:null}));
 const data={id:7,status:"open",capacity:45,competition_capacity:41,excluded_seats:[41,42,43,44],protected_seats:[1],competition_entries:rows,manager_managed:true,manager_batch_supported:true,manager_pond_id:9};
 const c=new CompetitionEntries(null,{data,onRefresh:async()=>{}});
-assert.equal(c.ready.length,30);assert.equal(c.orderEditable,false);assert.equal(c.drawMap[40].disabled,true);
+assert.equal(c.ready.length,30);assert.equal(c.orderEditable,true);assert.equal(c.drawMap[40].disabled,true);
 c.importText="Anh Cường - 09xxxxxxxx\nAnh Cường - 09xxxxxxxx\nAnh Hiếu";assert.equal(c.importCount,3);assert.equal(c.parsed[0].phone,"09xxxxxxxx");assert.equal(c.importValid,true);
 await c.loadPlans();c.start="2026-12-31T07:00";c.planId="1";c.configs={2:{planId:"2",name:"Anh B"}};assert.equal(c.receiveRows[0].end,"2026-12-31T12:00");assert.equal(c.receiveRows[1].end,"2026-12-31T17:00");
 await c.receiveBatch();const batch=calls.filter(x=>x.data?.operation==="receive_competition_batch").map(x=>JSON.parse(x.data.payload));
